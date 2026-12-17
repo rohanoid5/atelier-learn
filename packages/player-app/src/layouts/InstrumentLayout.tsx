@@ -9,6 +9,8 @@ export function InstrumentLayout({
   nodes,
   activeNodeId,
   onSelectNode,
+  topSlot,
+  footerSlot,
 }: ShellLayoutProps) {
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -127,6 +129,12 @@ export function InstrumentLayout({
                   <span className="al-instrument__nav-title">{node.title}</span>
                   <span className="al-instrument__nav-meta">
                     {node.code} · {node.estimatedMinutes}m
+                    {node.masteryStatus === "pre-mastered"
+                      ? " · PRE-MASTERED"
+                      : node.masteryStatus === "mastered"
+                        ? " · MASTERED"
+                        : ""}
+                    {node.isPruned ? " · OPT" : ""}
                   </span>
                 </span>
               </button>
@@ -194,17 +202,38 @@ export function InstrumentLayout({
           </div>
         </header>
 
+        {topSlot ? (
+          <div className="al-instrument__top-slot">{topSlot}</div>
+        ) : null}
+
         {/* 2-Pane High-Density Workbench */}
         <main className="al-instrument__panes" data-has-stage={activeNode.stage ? "true" : "false"}>
           <section className="al-instrument__pane al-instrument__pane--narrative">
             <div className="al-instrument__pane-head">
               <span>SPECIFICATION &amp; PROSE</span>
-              <span className="al-tabular">{activeNode.estimatedMinutes} MIN</span>
+              <span className="al-tabular">
+                {activeNode.dayIndex ? `DAY ${activeNode.dayIndex} · ` : ""}
+                {activeNode.estimatedMinutes} MIN
+              </span>
             </div>
             <div className="al-instrument__pane-body">
               <h1 className="al-instrument__node-title">{activeNode.title}</h1>
               <p className="al-instrument__node-sub">{activeNode.subtitle}</p>
               <div className="al-instrument__tags">
+                {activeNode.masteryStatus &&
+                activeNode.masteryStatus !== "unstarted" ? (
+                  <span
+                    className="al-mastery-pill"
+                    data-status={activeNode.masteryStatus}
+                  >
+                    {activeNode.masteryStatus}
+                  </span>
+                ) : null}
+                {activeNode.isPruned ? (
+                  <span className="al-shell-badge" data-status="pruned">
+                    OPTIONAL
+                  </span>
+                ) : null}
                 {activeNode.tags.map((tag) => (
                   <span key={tag} className="al-instrument__tag">
                     {tag}
@@ -212,6 +241,9 @@ export function InstrumentLayout({
                 ))}
               </div>
               <div className="al-instrument__prose">{activeNode.narrative}</div>
+              {footerSlot ? (
+                <div className="al-instrument__footer-slot">{footerSlot}</div>
+              ) : null}
             </div>
           </section>
 

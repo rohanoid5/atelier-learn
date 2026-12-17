@@ -6,11 +6,20 @@ export interface RetrievalGateOption {
   diagnosticFeedback: string;
 }
 
+export interface RetrievalGateState {
+  selectedId: string | null;
+  attempts: number;
+  revealed: boolean;
+}
+
 export interface RetrievalGateProps {
   timing: "pre-test" | "interleaved-check";
   prompt: string;
   options: RetrievalGateOption[];
   correctOptionId: string;
+  /** Optional controlled state (for hoisted persistence across layout switches) */
+  state?: RetrievalGateState;
+  onStateChange?: (state: RetrievalGateState) => void;
   onAnswer?: (result: {
     selectedId: string;
     correct: boolean;
@@ -26,12 +35,26 @@ export function RetrievalGate({
   prompt,
   options,
   correctOptionId,
+  state,
+  onStateChange,
   onAnswer,
   className,
 }: RetrievalGateProps) {
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [attempts, setAttempts] = useState(0);
-  const [revealed, setRevealed] = useState(false);
+  const [internalState, setInternalState] = useState<RetrievalGateState>({
+    selectedId: null,
+    attempts: 0,
+    revealed: false,
+  });
+
+  const currentState = state ?? internalState;
+  const { selectedId, attempts, revealed } = currentState;
+
+  const updateState = (next: RetrievalGateState) => {
+    if (state === undefined) {
+      setInternalState(next);
+    }
+    onStateChange?.(next);
+  };
 
   const selectedOption = options.find((opt) => opt.id === selectedId) ?? null;
   const correctOption = options.find((opt) => opt.id === correctOptionId) ?? null;
@@ -39,9 +62,11 @@ export function RetrievalGate({
 
   const handleSelect = (optionId: string) => {
     const nextAttempts = attempts + 1;
-    setSelectedId(optionId);
-    setAttempts(nextAttempts);
-    setRevealed(false);
+    updateState({
+      selectedId: optionId,
+      attempts: nextAttempts,
+      revealed: false,
+    });
     onAnswer?.({
       selectedId: optionId,
       correct: optionId === correctOptionId,
@@ -50,9 +75,11 @@ export function RetrievalGate({
   };
 
   const handleReset = () => {
-    setSelectedId(null);
-    setAttempts(0);
-    setRevealed(false);
+    updateState({
+      selectedId: null,
+      attempts: 0,
+      revealed: false,
+    });
   };
 
   const activeFeedback = revealed ? correctOption : selectedOption;
@@ -133,7 +160,9 @@ export function RetrievalGate({
               <button
                 type="button"
                 className="al-gate__action"
-                onClick={() => setRevealed(true)}
+                onClick={() =>
+                  updateState({ selectedId, attempts, revealed: true })
+                }
               >
                 Reveal rationale
               </button>

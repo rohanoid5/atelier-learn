@@ -14,6 +14,13 @@ export interface FaultAssertionResult {
   durationMs?: number;
 }
 
+export interface FaultSandboxState {
+  code: string;
+  revealedHints: number;
+  results: FaultAssertionResult[] | null;
+  runCount: number;
+}
+
 export interface FaultSandboxProps {
   runtime: FaultSandboxRuntime;
   scenarioTitle: string;
@@ -21,6 +28,10 @@ export interface FaultSandboxProps {
   hintLadder: string[];
   assertionsDescription: string;
   runAssertions?: (code: string) => FaultAssertionResult[];
+  /** Optional controlled state (for hoisted persistence across layout switches) */
+  state?: FaultSandboxState;
+  onStateChange?: (state: FaultSandboxState) => void;
+  onEditorFocus?: () => void;
   onPass?: (code: string) => void;
   className?: string;
 }
@@ -99,13 +110,28 @@ export function FaultSandbox({
   hintLadder,
   assertionsDescription,
   runAssertions,
+  state,
+  onStateChange,
+  onEditorFocus,
   onPass,
   className,
 }: FaultSandboxProps) {
-  const [code, setCode] = useState(brokenCode);
-  const [revealedHints, setRevealedHints] = useState(0);
-  const [results, setResults] = useState<FaultAssertionResult[] | null>(null);
-  const [runCount, setRunCount] = useState(0);
+  const [internalState, setInternalState] = useState<FaultSandboxState>({
+    code: brokenCode,
+    revealedHints: 0,
+    results: null,
+    runCount: 0,
+  });
+
+  const currentState = state ?? internalState;
+  const { code, revealedHints, results, runCount } = currentState;
+
+  const updateState = (next: FaultSandboxState) => {
+    if (state === undefined) {
+      setInternalState(next);
+    }
+    onStateChange?.(next);
+  };
 
   const clampedHints = useMemo(() => hintLadder.slice(0, 3), [hintLadder]);
   const lineNumbers = useMemo(() => {
@@ -121,18 +147,24 @@ export function FaultSandbox({
     const nextResults = runAssertions
       ? runAssertions(code)
       : defaultRunner(runtime, code, brokenCode);
-    setResults(nextResults);
-    setRunCount((prev) => prev + 1);
+    updateState({
+      code,
+      revealedHints,
+      results: nextResults,
+      runCount: runCount + 1,
+    });
     if (nextResults.length > 0 && nextResults.every((r) => r.passed)) {
       onPass?.(code);
     }
   };
 
   const handleReset = () => {
-    setCode(brokenCode);
-    setResults(null);
-    setRevealedHints(0);
-    setRunCount(0);
+    updateState({
+      code: brokenCode,
+      revealedHints: 0,
+      results: null,
+      runCount: 0,
+    });
   };
 
   const handleEditorKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -147,7 +179,7 @@ export function FaultSandbox({
       const start = target.selectionStart;
       const end = target.selectionEnd;
       const updated = `${code.slice(0, start)}  ${code.slice(end)}`;
-      setCode(updated);
+      updateState({ ...currentState, code: updated });
       requestAnimationFrame(() => {
         target.selectionStart = start + 2;
         target.selectionEnd = start + 2;
@@ -209,7 +241,8 @@ export function FaultSandbox({
           autoCorrect="off"
           value={code}
           rows={Math.max(6, lineNumbers.length + 1)}
-          onChange={(e) => setCode(e.target.value)}
+          onFocus={() => onEditorFocus?.()}
+          onChange={(e) => updateState({ ...currentState, code: e.target.value })}
           onKeyDown={handleEditorKeyDown}
         />
       </div>
@@ -224,7 +257,7 @@ export function FaultSandbox({
               <button
                 type="button"
                 className="al-sandbox__btn"
-                onClick={() => setRevealedHints(0)}
+                onClick={() => updateState({ ...currentState, revealedHints: 0 })}
               >
                 Hide Hints
               </button>
@@ -234,7 +267,10 @@ export function FaultSandbox({
               className="al-sandbox__btn"
               disabled={revealedHints >= clampedHints.length}
               onClick={() =>
-                setRevealedHints((prev) => Math.min(clampedHints.length, prev + 1))
+                updateState({
+                  ...currentState,
+                  revealedHints: Math.min(clampedHints.length, revealedHints + 1),
+                })
               }
             >
               {revealedHints >= clampedHints.length

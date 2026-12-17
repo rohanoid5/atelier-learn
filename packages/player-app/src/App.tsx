@@ -3,6 +3,7 @@ import { DesignSystemSwitcher } from "./components/DesignSystemSwitcher";
 import { DesignSystemProvider } from "./design-system";
 import { HomePage } from "./pages/HomePage";
 import { KitchenSinkPage } from "./pages/KitchenSinkPage";
+import { CoursePlayerPage } from "./pages/course/CoursePlayerPage";
 import { NewCoursePage } from "./pages/new/NewCoursePage";
 import { PREVIEW_FRAME_PATH, PreviewFramePage } from "./pages/new/PreviewFramePage";
 
@@ -23,9 +24,23 @@ function usePathname(): [string, (nextPath: string) => void] {
 
   const navigate = useCallback((nextPath: string) => {
     if (typeof window === "undefined") return;
-    const search = window.location.search;
-    window.history.pushState(null, "", `${nextPath}${search}`);
-    setPathname(normalizePath(nextPath));
+    if (nextPath.includes("?")) {
+      const url = new URL(nextPath, window.location.origin);
+      window.history.pushState(null, "", `${url.pathname}${url.search}${url.hash}`);
+      setPathname(normalizePath(url.pathname));
+    } else if (nextPath.startsWith("/course/")) {
+      const current = new URLSearchParams(window.location.search);
+      const nextParams = new URLSearchParams();
+      const modeParam = current.get("mode");
+      if (modeParam) nextParams.set("mode", modeParam);
+      const qs = nextParams.toString();
+      window.history.pushState(null, "", qs ? `${nextPath}?${qs}` : nextPath);
+      setPathname(normalizePath(nextPath));
+    } else {
+      const search = window.location.search;
+      window.history.pushState(null, "", `${nextPath}${search}`);
+      setPathname(normalizePath(nextPath));
+    }
     window.scrollTo?.(0, 0);
   }, []);
 
@@ -44,6 +59,8 @@ export function App() {
     );
   }
 
+  const courseMatch = /^\/course\/([^/]+)$/.exec(pathname);
+
   let page: React.ReactNode;
   if (pathname === "/") {
     page = <HomePage navigate={navigate} />;
@@ -51,6 +68,13 @@ export function App() {
     page = <NewCoursePage navigate={navigate} />;
   } else if (pathname === "/kitchen-sink") {
     page = <KitchenSinkPage />;
+  } else if (courseMatch?.[1]) {
+    page = (
+      <CoursePlayerPage
+        slug={decodeURIComponent(courseMatch[1])}
+        navigate={navigate}
+      />
+    );
   } else {
     page = (
       <main className="al-not-found">

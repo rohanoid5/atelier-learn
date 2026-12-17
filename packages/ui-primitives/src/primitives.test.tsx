@@ -8,6 +8,8 @@ import {
   RetrievalGate,
   ScrubbableNumber,
   SimulationFrame,
+  type FaultSandboxState,
+  type RetrievalGateState,
 } from "./index";
 
 describe("@atelier/ui-primitives", () => {
@@ -222,5 +224,72 @@ describe("@atelier/ui-primitives", () => {
     fireEvent.click(screen.getByRole("button", { name: "Run Assertions" }));
     expect(screen.getByText("1/1 PASS · RUN 02")).toBeInTheDocument();
     expect(onPass).toHaveBeenCalledWith('{"maxRetries": 3}');
+  });
+
+  it("supports controlled hoisted state in RetrievalGate and FaultSandbox across remounts", () => {
+    const onEditorFocus = vi.fn();
+
+    function ControlledHarness() {
+      const [shellKey, setShellKey] = useState(0);
+      const [gateState, setGateState] = useState<RetrievalGateState>({
+        selectedId: null,
+        attempts: 0,
+        revealed: false,
+      });
+      const [sandboxState, setSandboxState] = useState<FaultSandboxState>({
+        code: '{"retries": 6}',
+        revealedHints: 0,
+        results: null,
+        runCount: 0,
+      });
+
+      return (
+        <div>
+          <button type="button" onClick={() => setShellKey((k) => k + 1)}>
+            Remount Shell
+          </button>
+          <div key={shellKey}>
+            <RetrievalGate
+              timing="interleaved-check"
+              prompt="Which option is safe?"
+              correctOptionId="ok"
+              state={gateState}
+              onStateChange={setGateState}
+              options={[
+                { id: "ok", label: "Bounded retries", diagnosticFeedback: "Verified." },
+                { id: "no", label: "Infinite retries", diagnosticFeedback: "Unsafe." },
+              ]}
+            />
+            <FaultSandbox
+              runtime="json-payload"
+              scenarioTitle="Hoisted sandbox"
+              brokenCode='{"retries": 6}'
+              hintLadder={["Hint 1", "Hint 2"]}
+              assertionsDescription="Modify retries"
+              state={sandboxState}
+              onStateChange={setSandboxState}
+              onEditorFocus={onEditorFocus}
+            />
+          </div>
+        </div>
+      );
+    }
+
+    render(<ControlledHarness />);
+    fireEvent.click(screen.getByText("Bounded retries"));
+    const editor = screen.getByLabelText("Hoisted sandbox code editor");
+    fireEvent.focus(editor);
+    fireEvent.change(editor, { target: { value: '{"retries": 2}' } });
+    fireEvent.click(screen.getByRole("button", { name: "Reveal Hint (1/2)" }));
+
+    // Force full child remount (simulating layout shell switch)
+    fireEvent.click(screen.getByRole("button", { name: "Remount Shell" }));
+
+    expect(onEditorFocus).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Verified.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Hoisted sandbox code editor")).toHaveValue(
+      '{"retries": 2}',
+    );
+    expect(screen.getByText("Hint 1")).toBeInTheDocument();
   });
 });

@@ -1,0 +1,29 @@
+{
+  "slug": "redis",
+  "topic": "Redis",
+  "goal": "build-from-scratch",
+  "timeBudget": {
+    "days": 30,
+    "minutesPerDay": 45
+  },
+  "priorKnowledge": "intermediate",
+  "modeWeights": {
+    "explorable": 35,
+    "make-it-stick": 25,
+    "deliberate-practice": 15,
+    "bloom-2sigma": 10,
+    "teach-back": 10,
+    "ultralearning": 5
+  },
+  "sources": {
+    "useWebSearch": true,
+    "useContext7": true,
+    "confluenceSpaces": [],
+    "jiraProjects": [],
+    "slackChannels": [],
+    "githubRepos": [],
+    "localPaths": []
+  },
+  "preferredStudio": "editorial",
+  "allowDynamicStudioSwitch": true
+}

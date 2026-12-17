@@ -8,11 +8,17 @@ export function EditorialLayout({
   nodes,
   activeNodeId,
   onSelectNode,
+  topSlot,
+  footerSlot,
 }: ShellLayoutProps) {
   const totalMinutes = nodes.reduce((acc, node) => acc + node.estimatedMinutes, 0);
 
   return (
     <div className="al-editorial" data-layout="editorial">
+      {topSlot ? (
+        <div className="al-editorial__top-slot">{topSlot}</div>
+      ) : null}
+
       <header className="al-editorial__masthead">
         <div className="al-editorial__column">
           <div className="al-editorial__kicker">
@@ -33,6 +39,7 @@ export function EditorialLayout({
                   href={`#editorial-${node.id}`}
                   className="al-editorial__toc-item"
                   data-active={active ? "true" : "false"}
+                  data-mastery={node.masteryStatus}
                   onClick={(event) => {
                     event.preventDefault();
                     onSelectNode(node.id);
@@ -42,6 +49,17 @@ export function EditorialLayout({
                 >
                   <span className="al-editorial__toc-code">{node.code}</span>
                   <span>{node.title}</span>
+                  {node.masteryStatus === "mastered" ||
+                  node.masteryStatus === "pre-mastered" ? (
+                    <span className="al-shell-badge" data-status={node.masteryStatus}>
+                      {node.masteryStatus === "pre-mastered" ? "PRE" : "✓"}
+                    </span>
+                  ) : null}
+                  {node.isPruned ? (
+                    <span className="al-shell-badge" data-status="pruned">
+                      OPT
+                    </span>
+                  ) : null}
                   <span className="al-editorial__toc-min">{node.estimatedMinutes}m</span>
                 </a>
               );
@@ -63,7 +81,20 @@ export function EditorialLayout({
             <div className="al-editorial__column">
               <div className="al-editorial__section-meta">
                 <span className="al-editorial__section-code">{node.code}</span>
+                {node.dayIndex ? (
+                  <span className="al-tabular">DAY {node.dayIndex}</span>
+                ) : null}
                 <span className="al-tabular">{node.estimatedMinutes} MIN</span>
+                {node.masteryStatus && node.masteryStatus !== "unstarted" ? (
+                  <span className="al-mastery-pill" data-status={node.masteryStatus}>
+                    {node.masteryStatus}
+                  </span>
+                ) : null}
+                {node.isPruned ? (
+                  <span className="al-shell-badge" data-status="pruned">
+                    OPTIONAL
+                  </span>
+                ) : null}
                 {node.tags.map((tag) => (
                   <span key={tag} className="al-editorial__tag">
                     {tag}
@@ -80,6 +111,12 @@ export function EditorialLayout({
             ) : null}
           </article>
         ))}
+
+        {footerSlot ? (
+          <div className="al-editorial__column al-editorial__footer-slot">
+            {footerSlot}
+          </div>
+        ) : null}
       </main>
     </div>
   );

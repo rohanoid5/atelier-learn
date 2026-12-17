@@ -15,10 +15,12 @@ export {
   RetrievalGate,
   type RetrievalGateOption,
   type RetrievalGateProps,
+  type RetrievalGateState,
 } from "./components/RetrievalGate";
 export {
   FaultSandbox,
   type FaultAssertionResult,
   type FaultSandboxProps,
   type FaultSandboxRuntime,
+  type FaultSandboxState,
 } from "./components/FaultSandbox";

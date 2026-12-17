@@ -1,5 +1,11 @@
 import type React from "react";
 
+export type ShellMasteryStatus =
+  | "unstarted"
+  | "in-progress"
+  | "mastered"
+  | "pre-mastered";
+
 export interface ShellNode {
   id: string;
   index: number;
@@ -10,6 +16,10 @@ export interface ShellNode {
   prerequisites: string[];
   position: { x: number; y: number };
   tags: string[];
+  dayIndex?: number;
+  masteryStatus?: ShellMasteryStatus;
+  isPruned?: boolean;
+  pruneReason?: string;
   narrative: React.ReactNode;
   stage?: React.ReactNode;
 }
@@ -21,4 +31,6 @@ export interface ShellLayoutProps {
   nodes: ShellNode[];
   activeNodeId: string;
   onSelectNode: (nodeId: string) => void;
+  topSlot?: React.ReactNode;
+  footerSlot?: React.ReactNode;
 }

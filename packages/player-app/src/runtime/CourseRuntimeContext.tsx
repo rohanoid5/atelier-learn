@@ -1,0 +1,828 @@
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import type { CourseManifest, DesignStudio } from "@atelier/schema";
+import type { FaultSandboxState, RetrievalGateState } from "@atelier/ui-primitives";
+import { readUrlStudioParam, useDesignSystem } from "../design-system";
+import {
+  loadCourseStateFromIdb,
+  loadCourseStateSync,
+  saveCourseState,
+  type FeynmanBlockState,
+  type NodeMasteryStatus,
+  type PersistedCourseState,
+} from "./persistence";
+import {
+  completeNodeReview,
+  isReviewDue,
+  scheduleNodeReview,
+  sortReviewQueue,
+  type ReviewOutcome,
+  type SpacedReviewItem,
+} from "./spacedReview";
+
+export type CourseActivitySignal =
+  | "fault-sandbox"
+  | "dag-map"
+  | "long-form-prose";
+
+export interface StudioAdaptationSuggestion {
+  activity: CourseActivitySignal;
+  targetStudio: DesignStudio;
+  reason: string;
+}
+
+export type ActiveCourseView = "nodes" | "capstone";
+
+export function makeBlockKey(nodeId: string, blockIndex: number): string {
+  return `${nodeId}::${blockIndex}`;
+}
+
+export function defaultFeynmanState(): FeynmanBlockState {
+  return {
+    explanation: "",
+    probeResponses: {},
+    revealedProbes: 1,
+    checkedRubricIndices: [],
+  };
+}
+
+export function defaultRetrievalState(): RetrievalGateState {
+  return {
+    selectedId: null,
+    attempts: 0,
+    revealed: false,
+  };
+}
+
+export function defaultSandboxState(brokenCode: string): FaultSandboxState {
+  return {
+    code: brokenCode,
+    revealedHints: 0,
+    results: null,
+    runCount: 0,
+  };
+}
+
+function collectInitialNodeParams(
+  node: CourseManifest["nodes"][number],
+): Record<string, number> {
+  const merged: Record<string, number> = {};
+  for (const block of node.blocks) {
+    if (block.kind === "interactive-widget") {
+      for (const [key, value] of Object.entries(block.initialParams)) {
+        if (merged[key] === undefined) {
+          merged[key] = value;
+        }
+      }
+    }
+  }
+  return merged;
+}
+
+function computeAutoMastery(
+  node: CourseManifest["nodes"][number],
+  state: PersistedCourseState,
+): NodeMasteryStatus {
+  const existing = state.mastery[node.id];
+  if (existing === "pre-mastered" || existing === "mastered") {
+    return existing;
+  }
+
+  let requiredGates = 0;
+  let passedGates = 0;
+  let touched = existing === "in-progress";
+
+  node.blocks.forEach((block, index) => {
+    const key = makeBlockKey(node.id, index);
+    if (block.kind === "retrieval-gate") {
+      requiredGates += 1;
+      const gate = state.retrievalGates[key];
+      if (gate && gate.attempts > 0) touched = true;
+      if (gate && gate.selectedId === block.correctOptionId) {
+        passedGates += 1;
+      }
+    } else if (block.kind === "fault-sandbox") {
+      requiredGates += 1;
+      const sb = state.sandboxDrafts[key];
+      if (sb && (sb.runCount > 0 || sb.code !== block.brokenCode)) touched = true;
+      if (
+        sb &&
+        sb.results &&
+        sb.results.length > 0 &&
+        sb.results.every((r) => r.passed)
+      ) {
+        passedGates += 1;
+      }
+    } else if (block.kind === "feynman-challenger") {
+      requiredGates += 1;
+      const feynman = state.feynmanDrafts[key];
+      if (feynman && feynman.explanation.trim().length > 0) touched = true;
+      if (
+        feynman &&
+        feynman.explanation.trim().length > 0 &&
+        feynman.checkedRubricIndices.length >= block.rubricKeyPoints.length
+      ) {
+        passedGates += 1;
+      }
+    }
+  });
+
+  if (requiredGates > 0 && passedGates === requiredGates) {
+    return "mastered";
+  }
+  if (touched || state.widgetParams[node.id]) {
+    return "in-progress";
+  }
+  return "unstarted";
+}
+
+interface CourseRuntimeContextValue {
+  manifest: CourseManifest;
+  state: PersistedCourseState;
+  visibleNodes: CourseManifest["nodes"];
+  prunedCount: number;
+  activeNodeId: string;
+  activeView: ActiveCourseView;
+  setActiveNodeId: (nodeId: string) => void;
+  setActiveView: (view: ActiveCourseView) => void;
+  getNodeParams: (nodeId: string) => Record<string, number>;
+  getNodeInitialParams: (nodeId: string) => Record<string, number>;
+  setNodeParam: (nodeId: string, name: string, value: number) => void;
+  resetNodeParams: (nodeId: string) => void;
+  getRetrievalState: (blockKey: string) => RetrievalGateState;
+  setRetrievalState: (
+    nodeId: string,
+    blockKey: string,
+    next: RetrievalGateState,
+  ) => void;
+  getSandboxState: (blockKey: string, brokenCode: string) => FaultSandboxState;
+  setSandboxState: (
+    nodeId: string,
+    blockKey: string,
+    next: FaultSandboxState,
+  ) => void;
+  getFeynmanState: (blockKey: string) => FeynmanBlockState;
+  setFeynmanState: (
+    nodeId: string,
+    blockKey: string,
+    next: FeynmanBlockState,
+  ) => void;
+  getNodeMastery: (nodeId: string) => NodeMasteryStatus;
+  toggleNodeMastered: (nodeId: string) => void;
+  calibrationOpen: boolean;
+  setCalibrationOpen: (open: boolean) => void;
+  submitCalibration: (answers: Record<string, number>) => {
+    correctCount: number;
+    preMasteredIds: string[];
+  };
+  skipCalibration: () => void;
+  setShowPrunedNodes: (show: boolean) => void;
+  setAutoAdaptStudio: (enabled: boolean) => void;
+  suggestion: StudioAdaptationSuggestion | null;
+  signalActivity: (activity: CourseActivitySignal) => void;
+  acceptSuggestion: () => void;
+  dismissSuggestion: () => void;
+  reviewQueue: SpacedReviewItem[];
+  dueReviewCount: number;
+  recordReviewOutcome: (nodeId: string, outcome: ReviewOutcome) => void;
+  toggleCapstoneRubric: (index: number) => void;
+  setCapstoneNotes: (notes: string) => void;
+}
+
+const CourseRuntimeContext = createContext<CourseRuntimeContextValue | null>(null);
+
+const ACTIVITY_SUGGESTIONS: Record<
+  CourseActivitySignal,
+  { targetStudio: DesignStudio; reason: string }
+> = {
+  "fault-sandbox": {
+    targetStudio: "instrument",
+    reason:
+      "Precision Instrument places specification prose and the Fault Sandbox side-by-side for keyboard-first debugging.",
+  },
+  "dag-map": {
+    targetStudio: "spatial",
+    reason:
+      "Spatial Studio turns the full prerequisite DAG into a pan-and-zoom drafting canvas.",
+  },
+  "long-form-prose": {
+    targetStudio: "editorial",
+    reason:
+      "Editorial Lab offers a distraction-free serif reading column with margin provenance notes.",
+  },
+};
+
+export function CourseRuntimeProvider({
+  manifest,
+  children,
+}: {
+  manifest: CourseManifest;
+  children: React.ReactNode;
+}) {
+  const slug = manifest.request.slug;
+  const { design, setDesign, setCourseStudio, initializeCourseDesign } =
+    useDesignSystem();
+
+  const [state, setState] = useState<PersistedCourseState>(() =>
+    loadCourseStateSync(slug),
+  );
+  const [activeView, setActiveView] = useState<ActiveCourseView>("nodes");
+  const [calibrationOpen, setCalibrationOpen] = useState<boolean>(() => {
+    const initial = loadCourseStateSync(slug);
+    return (
+      manifest.calibrationQuestions.length > 0 &&
+      !initial.calibration.completed &&
+      !initial.calibration.skipped
+    );
+  });
+  const [suggestion, setSuggestion] = useState<StudioAdaptationSuggestion | null>(
+    null,
+  );
+  const dismissedActivitiesRef = useRef<Set<CourseActivitySignal>>(new Set());
+
+  const nodeMap = useMemo(
+    () => new Map(manifest.nodes.map((node) => [node.id, node])),
+    [manifest.nodes],
+  );
+
+  const initialParamsByNode = useMemo(() => {
+    const map = new Map<string, Record<string, number>>();
+    for (const node of manifest.nodes) {
+      map.set(node.id, collectInitialNodeParams(node));
+    }
+    return map;
+  }, [manifest.nodes]);
+
+  // Reload state when navigating to a different course slug
+  const prevSlugRef = useRef(slug);
+  useEffect(() => {
+    if (prevSlugRef.current !== slug) {
+      prevSlugRef.current = slug;
+      const loaded = loadCourseStateSync(slug);
+      setState(loaded);
+      setActiveView("nodes");
+      setSuggestion(null);
+      dismissedActivitiesRef.current.clear();
+      setCalibrationOpen(
+        manifest.calibrationQuestions.length > 0 &&
+          !loaded.calibration.completed &&
+          !loaded.calibration.skipped,
+      );
+    }
+  }, [manifest.calibrationQuestions.length, slug]);
+
+  // Hydrate asynchronously from IndexedDB if newer than localStorage
+  useEffect(() => {
+    let cancelled = false;
+    void loadCourseStateFromIdb(slug).then((idbState) => {
+      if (cancelled || !idbState) return;
+      setState((current) => {
+        if (idbState.updatedAt > current.updatedAt) {
+          return idbState;
+        }
+        return current;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [slug]);
+
+  // Initialize <html data-design="..."> from ?studio= > persisted override > manifest.request.preferredStudio
+  useEffect(() => {
+    const urlStudio = readUrlStudioParam();
+    const persisted = loadCourseStateSync(slug).studioOverride;
+    const resolved: DesignStudio = urlStudio
+      ? urlStudio
+      : manifest.request.allowDynamicStudioSwitch && persisted
+        ? persisted
+        : manifest.request.preferredStudio;
+    initializeCourseDesign(resolved);
+    // Run on course slug / manifest studio settings change
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slug, manifest.request.preferredStudio, manifest.request.allowDynamicStudioSwitch]);
+
+  const mutateState = useCallback(
+    (updater: (prev: PersistedCourseState) => PersistedCourseState) => {
+      setState((prev) => {
+        const next = updater(prev);
+        saveCourseState(next);
+        return next;
+      });
+    },
+    [],
+  );
+
+  const handleCourseStudioChange = useCallback(
+    (nextStudio: DesignStudio) => {
+      setSuggestion((prev) => (prev?.targetStudio === nextStudio ? null : prev));
+      mutateState((prev) => ({
+        ...prev,
+        studioOverride: nextStudio,
+      }));
+    },
+    [mutateState],
+  );
+
+  const setAutoAdaptStudio = useCallback(
+    (enabled: boolean) => {
+      if (!enabled) {
+        setSuggestion(null);
+      } else {
+        dismissedActivitiesRef.current.clear();
+      }
+      mutateState((prev) => ({
+        ...prev,
+        autoAdaptStudio: enabled,
+      }));
+    },
+    [mutateState],
+  );
+
+  // Register course studio settings with top-bar DesignSystemSwitcher
+  useEffect(() => {
+    setCourseStudio({
+      preferredStudio: manifest.request.preferredStudio,
+      allowDynamicStudioSwitch: manifest.request.allowDynamicStudioSwitch,
+      autoAdaptStudio: state.autoAdaptStudio,
+      onToggleAutoAdapt: setAutoAdaptStudio,
+      onStudioChange: handleCourseStudioChange,
+    });
+    return () => setCourseStudio(null);
+  }, [
+    handleCourseStudioChange,
+    manifest.request.allowDynamicStudioSwitch,
+    manifest.request.preferredStudio,
+    setAutoAdaptStudio,
+    setCourseStudio,
+    state.autoAdaptStudio,
+  ]);
+
+  const prunedCount = useMemo(
+    () => manifest.nodes.filter((n) => n.prunedByTimeBudget).length,
+    [manifest.nodes],
+  );
+
+  const visibleNodes = useMemo(() => {
+    const filtered = state.showPrunedNodes
+      ? manifest.nodes
+      : manifest.nodes.filter((n) => !n.prunedByTimeBudget);
+    return filtered.length > 0 ? filtered : manifest.nodes;
+  }, [manifest.nodes, state.showPrunedNodes]);
+
+  const activeNodeId = useMemo(() => {
+    if (
+      state.activeNodeId &&
+      visibleNodes.some((n) => n.id === state.activeNodeId)
+    ) {
+      return state.activeNodeId;
+    }
+    return visibleNodes[0]?.id ?? "";
+  }, [state.activeNodeId, visibleNodes]);
+
+  const setActiveNodeId = useCallback(
+    (nodeId: string) => {
+      setActiveView("nodes");
+      mutateState((prev) => ({
+        ...prev,
+        activeNodeId: nodeId,
+      }));
+    },
+    [mutateState],
+  );
+
+  const getNodeInitialParams = useCallback(
+    (nodeId: string): Record<string, number> => {
+      return initialParamsByNode.get(nodeId) ?? {};
+    },
+    [initialParamsByNode],
+  );
+
+  const getNodeParams = useCallback(
+    (nodeId: string): Record<string, number> => {
+      const defaults = initialParamsByNode.get(nodeId) ?? {};
+      const overrides = state.widgetParams[nodeId];
+      if (!overrides) return defaults;
+      return { ...defaults, ...overrides };
+    },
+    [initialParamsByNode, state.widgetParams],
+  );
+
+  const setNodeParam = useCallback(
+    (nodeId: string, name: string, value: number) => {
+      mutateState((prev) => {
+        const defaults = initialParamsByNode.get(nodeId) ?? {};
+        const prevParams = prev.widgetParams[nodeId] ?? defaults;
+        const nextMastery = { ...prev.mastery };
+        if (!nextMastery[nodeId] || nextMastery[nodeId] === "unstarted") {
+          nextMastery[nodeId] = "in-progress";
+        }
+        return {
+          ...prev,
+          mastery: nextMastery,
+          widgetParams: {
+            ...prev.widgetParams,
+            [nodeId]: {
+              ...prevParams,
+              [name]: value,
+            },
+          },
+        };
+      });
+    },
+    [initialParamsByNode, mutateState],
+  );
+
+  const resetNodeParams = useCallback(
+    (nodeId: string) => {
+      mutateState((prev) => {
+        const defaults = initialParamsByNode.get(nodeId) ?? {};
+        return {
+          ...prev,
+          widgetParams: {
+            ...prev.widgetParams,
+            [nodeId]: { ...defaults },
+          },
+        };
+      });
+    },
+    [initialParamsByNode, mutateState],
+  );
+
+  const withMasterySync = useCallback(
+    (nodeId: string, candidate: PersistedCourseState): PersistedCourseState => {
+      const node = nodeMap.get(nodeId);
+      if (!node) return candidate;
+      const computed = computeAutoMastery(node, candidate);
+      const nextMastery = {
+        ...candidate.mastery,
+        [nodeId]: computed,
+      };
+      const nextReviews = { ...candidate.spacedReviews };
+      if (
+        (computed === "mastered" || computed === "pre-mastered") &&
+        !nextReviews[nodeId]
+      ) {
+        nextReviews[nodeId] = scheduleNodeReview(nodeId);
+      }
+      return {
+        ...candidate,
+        mastery: nextMastery,
+        spacedReviews: nextReviews,
+      };
+    },
+    [nodeMap],
+  );
+
+  const getRetrievalState = useCallback(
+    (blockKey: string): RetrievalGateState => {
+      return state.retrievalGates[blockKey] ?? defaultRetrievalState();
+    },
+    [state.retrievalGates],
+  );
+
+  const setRetrievalState = useCallback(
+    (nodeId: string, blockKey: string, next: RetrievalGateState) => {
+      mutateState((prev) =>
+        withMasterySync(nodeId, {
+          ...prev,
+          retrievalGates: {
+            ...prev.retrievalGates,
+            [blockKey]: next,
+          },
+        }),
+      );
+    },
+    [mutateState, withMasterySync],
+  );
+
+  const getSandboxState = useCallback(
+    (blockKey: string, brokenCode: string): FaultSandboxState => {
+      return state.sandboxDrafts[blockKey] ?? defaultSandboxState(brokenCode);
+    },
+    [state.sandboxDrafts],
+  );
+
+  const setSandboxState = useCallback(
+    (nodeId: string, blockKey: string, next: FaultSandboxState) => {
+      mutateState((prev) =>
+        withMasterySync(nodeId, {
+          ...prev,
+          sandboxDrafts: {
+            ...prev.sandboxDrafts,
+            [blockKey]: next,
+          },
+        }),
+      );
+    },
+    [mutateState, withMasterySync],
+  );
+
+  const getFeynmanState = useCallback(
+    (blockKey: string): FeynmanBlockState => {
+      return state.feynmanDrafts[blockKey] ?? defaultFeynmanState();
+    },
+    [state.feynmanDrafts],
+  );
+
+  const setFeynmanState = useCallback(
+    (nodeId: string, blockKey: string, next: FeynmanBlockState) => {
+      mutateState((prev) =>
+        withMasterySync(nodeId, {
+          ...prev,
+          feynmanDrafts: {
+            ...prev.feynmanDrafts,
+            [blockKey]: next,
+          },
+        }),
+      );
+    },
+    [mutateState, withMasterySync],
+  );
+
+  const getNodeMastery = useCallback(
+    (nodeId: string): NodeMasteryStatus => {
+      const node = nodeMap.get(nodeId);
+      if (!node) return "unstarted";
+      return computeAutoMastery(node, state);
+    },
+    [nodeMap, state],
+  );
+
+  const toggleNodeMastered = useCallback(
+    (nodeId: string) => {
+      mutateState((prev) => {
+        const current = prev.mastery[nodeId];
+        const isDone = current === "mastered" || current === "pre-mastered";
+        const nextStatus: NodeMasteryStatus = isDone ? "in-progress" : "mastered";
+        const nextReviews = { ...prev.spacedReviews };
+        if (nextStatus === "mastered" && !nextReviews[nodeId]) {
+          nextReviews[nodeId] = scheduleNodeReview(nodeId);
+        }
+        return {
+          ...prev,
+          mastery: {
+            ...prev.mastery,
+            [nodeId]: nextStatus,
+          },
+          spacedReviews: nextReviews,
+        };
+      });
+    },
+    [mutateState],
+  );
+
+  const submitCalibration = useCallback(
+    (answers: Record<string, number>) => {
+      const preMasteredIds: string[] = [];
+      let correctCount = 0;
+
+      for (const q of manifest.calibrationQuestions) {
+        if (answers[q.id] === q.correctIndex) {
+          correctCount += 1;
+          preMasteredIds.push(q.unlocksNodeId);
+        }
+      }
+
+      mutateState((prev) => {
+        const nextMastery = { ...prev.mastery };
+        const nextReviews = { ...prev.spacedReviews };
+        for (const nodeId of preMasteredIds) {
+          nextMastery[nodeId] = "pre-mastered";
+          if (!nextReviews[nodeId]) {
+            nextReviews[nodeId] = scheduleNodeReview(nodeId);
+          }
+        }
+        // Advance activeNodeId to the first non-pre-mastered visible node if helpful
+        const firstUnmastered = visibleNodes.find(
+          (n) =>
+            nextMastery[n.id] !== "pre-mastered" && nextMastery[n.id] !== "mastered",
+        );
+        return {
+          ...prev,
+          activeNodeId: firstUnmastered?.id ?? prev.activeNodeId,
+          calibration: {
+            completed: true,
+            skipped: false,
+            answers: { ...answers },
+          },
+          mastery: nextMastery,
+          spacedReviews: nextReviews,
+        };
+      });
+
+      return { correctCount, preMasteredIds };
+    },
+    [manifest.calibrationQuestions, mutateState, visibleNodes],
+  );
+
+  const skipCalibration = useCallback(() => {
+    setCalibrationOpen(false);
+    mutateState((prev) => ({
+      ...prev,
+      calibration: {
+        ...prev.calibration,
+        skipped: true,
+      },
+    }));
+  }, [mutateState]);
+
+  const setShowPrunedNodes = useCallback(
+    (show: boolean) => {
+      mutateState((prev) => ({
+        ...prev,
+        showPrunedNodes: show,
+      }));
+    },
+    [mutateState],
+  );
+
+  const signalActivity = useCallback(
+    (activity: CourseActivitySignal) => {
+      if (!manifest.request.allowDynamicStudioSwitch || !state.autoAdaptStudio) {
+        return;
+      }
+      if (dismissedActivitiesRef.current.has(activity)) return;
+      const spec = ACTIVITY_SUGGESTIONS[activity];
+      if (design === spec.targetStudio) {
+        setSuggestion(null);
+        return;
+      }
+      setSuggestion({
+        activity,
+        targetStudio: spec.targetStudio,
+        reason: spec.reason,
+      });
+    },
+    [design, manifest.request.allowDynamicStudioSwitch, state.autoAdaptStudio],
+  );
+
+  const acceptSuggestion = useCallback(() => {
+    if (!suggestion) return;
+    setDesign(suggestion.targetStudio);
+    setSuggestion(null);
+  }, [setDesign, suggestion]);
+
+  const dismissSuggestion = useCallback(() => {
+    if (suggestion) {
+      dismissedActivitiesRef.current.add(suggestion.activity);
+    }
+    setSuggestion(null);
+  }, [suggestion]);
+
+  const reviewQueue = useMemo(
+    () => sortReviewQueue(Object.values(state.spacedReviews)),
+    [state.spacedReviews],
+  );
+
+  const dueReviewCount = useMemo(
+    () => reviewQueue.filter((item) => isReviewDue(item)).length,
+    [reviewQueue],
+  );
+
+  const recordReviewOutcome = useCallback(
+    (nodeId: string, outcome: ReviewOutcome) => {
+      mutateState((prev) => {
+        const existing = prev.spacedReviews[nodeId] ?? scheduleNodeReview(nodeId);
+        return {
+          ...prev,
+          spacedReviews: {
+            ...prev.spacedReviews,
+            [nodeId]: completeNodeReview(existing, outcome),
+          },
+        };
+      });
+    },
+    [mutateState],
+  );
+
+  const toggleCapstoneRubric = useCallback(
+    (index: number) => {
+      mutateState((prev) => {
+        const set = new Set(prev.capstone.checkedRubricIndices);
+        if (set.has(index)) {
+          set.delete(index);
+        } else {
+          set.add(index);
+        }
+        return {
+          ...prev,
+          capstone: {
+            ...prev.capstone,
+            checkedRubricIndices: [...set].sort((a, b) => a - b),
+          },
+        };
+      });
+    },
+    [mutateState],
+  );
+
+  const setCapstoneNotes = useCallback(
+    (notes: string) => {
+      mutateState((prev) => ({
+        ...prev,
+        capstone: {
+          ...prev.capstone,
+          notes,
+        },
+      }));
+    },
+    [mutateState],
+  );
+
+  const value = useMemo<CourseRuntimeContextValue>(
+    () => ({
+      manifest,
+      state,
+      visibleNodes,
+      prunedCount,
+      activeNodeId,
+      activeView,
+      setActiveNodeId,
+      setActiveView,
+      getNodeParams,
+      getNodeInitialParams,
+      setNodeParam,
+      resetNodeParams,
+      getRetrievalState,
+      setRetrievalState,
+      getSandboxState,
+      setSandboxState,
+      getFeynmanState,
+      setFeynmanState,
+      getNodeMastery,
+      toggleNodeMastered,
+      calibrationOpen,
+      setCalibrationOpen,
+      submitCalibration,
+      skipCalibration,
+      setShowPrunedNodes,
+      setAutoAdaptStudio,
+      suggestion,
+      signalActivity,
+      acceptSuggestion,
+      dismissSuggestion,
+      reviewQueue,
+      dueReviewCount,
+      recordReviewOutcome,
+      toggleCapstoneRubric,
+      setCapstoneNotes,
+    }),
+    [
+      acceptSuggestion,
+      activeNodeId,
+      activeView,
+      calibrationOpen,
+      dismissSuggestion,
+      dueReviewCount,
+      getFeynmanState,
+      getNodeInitialParams,
+      getNodeMastery,
+      getNodeParams,
+      getRetrievalState,
+      getSandboxState,
+      manifest,
+      prunedCount,
+      recordReviewOutcome,
+      resetNodeParams,
+      reviewQueue,
+      setActiveNodeId,
+      setAutoAdaptStudio,
+      setCapstoneNotes,
+      setFeynmanState,
+      setNodeParam,
+      setRetrievalState,
+      setSandboxState,
+      setShowPrunedNodes,
+      signalActivity,
+      skipCalibration,
+      state,
+      submitCalibration,
+      suggestion,
+      toggleCapstoneRubric,
+      toggleNodeMastered,
+      visibleNodes,
+    ],
+  );
+
+  return (
+    <CourseRuntimeContext.Provider value={value}>
+      {children}
+    </CourseRuntimeContext.Provider>
+  );
+}
+
+export function useCourseRuntime(): CourseRuntimeContextValue {
+  const ctx = useContext(CourseRuntimeContext);
+  if (!ctx) {
+    throw new Error("useCourseRuntime must be used inside CourseRuntimeProvider");
+  }
+  return ctx;
+}

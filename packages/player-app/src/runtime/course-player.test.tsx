@@ -1,0 +1,567 @@
+import React from "react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { CourseManifest } from "@atelier/schema";
+import { ParameterBar, SimulationFrame } from "@atelier/ui-primitives";
+import { App } from "../App";
+import {
+  setCourseRegistrySource,
+  type CourseWidgetProps,
+} from "./courseRegistry";
+import {
+  completeNodeReview,
+  isReviewDue,
+  scheduleNodeReview,
+} from "./spacedReview";
+
+function MockPartitionWidget({
+  params,
+  setParam,
+  resetParams,
+  caption,
+}: CourseWidgetProps) {
+  const partitions = params.partitions ?? 6;
+  const replication = params.replicationFactor ?? 3;
+  return (
+    <SimulationFrame
+      title="Partition Ring Visualizer"
+      caption={caption}
+      onReset={resetParams}
+      controls={
+        <ParameterBar
+          parameters={[
+            {
+              id: "partitions",
+              label: "Partitions",
+              value: partitions,
+              min: 1,
+              max: 32,
+              step: 1,
+              onChange: (v) => setParam("partitions", v),
+            },
+          ]}
+          readouts={[
+            {
+              label: "Total Replicas",
+              value: `${partitions * replication}`,
+              tone: "accent",
+            },
+          ]}
+        />
+      }
+    >
+      <div data-testid="mock-widget-readout">
+        RING partitions={partitions} rf={replication}
+      </div>
+    </SimulationFrame>
+  );
+}
+
+function buildTestManifest(
+  overrides?: Partial<CourseManifest["request"]>,
+): CourseManifest {
+  return {
+    version: "1.0",
+    compiledAt: "2026-12-17T10:00:00Z",
+    request: {
+      slug: "kafka-internals",
+      topic: "Kafka Replication & Consumer Groups",
+      goal: "on-call-readiness",
+      timeBudget: { days: 3, minutesPerDay: 45 },
+      priorKnowledge: "intermediate",
+      modeWeights: {
+        explorable: 30,
+        "make-it-stick": 20,
+        "deliberate-practice": 20,
+        "teach-back": 15,
+        "bloom-2sigma": 10,
+        ultralearning: 5,
+      },
+      sources: {
+        useWebSearch: true,
+        useContext7: true,
+        confluenceSpaces: [],
+        jiraProjects: [],
+        slackChannels: [],
+        githubRepos: [],
+        localPaths: [],
+      },
+      preferredStudio: "editorial",
+      allowDynamicStudioSwitch: true,
+      ...overrides,
+    },
+    citations: [
+      {
+        id: "cit-old",
+        sourceType: "confluence",
+        title: "2024 Broker Runbook (min.insync.replicas=1)",
+        timestamp: "2024-02-01T00:00:00Z",
+        status: "superseded-by-newer",
+      },
+      {
+        id: "cit-new",
+        sourceType: "slack",
+        title: "Slack #inc-910: Require min.insync.replicas=2 with acks=all",
+        timestamp: "2026-11-12T18:30:00Z",
+        status: "tribal-override",
+        conflictNote: "Overrides 2024 runbook after unclean leader election.",
+      },
+    ],
+    calibrationQuestions: [
+      {
+        id: "cal-1",
+        unlocksNodeId: "partitions-log",
+        question: "What guarantees strict message ordering in Kafka?",
+        options: [
+          "Global topic clock",
+          "Single partition append-only log",
+          "Consumer group coordinator",
+        ],
+        correctIndex: 1,
+      },
+      {
+        id: "cal-2",
+        unlocksNodeId: "isr-quorum",
+        question: "Which setting prevents data loss when a leader fails?",
+        options: ["acks=0", "acks=1", "acks=all with min.insync.replicas=2"],
+        correctIndex: 2,
+      },
+      {
+        id: "cal-3",
+        unlocksNodeId: "rebalance-protocol",
+        question: "Which assignor avoids stop-the-world pauses during rebalance?",
+        options: [
+          "RangeAssignor",
+          "CooperativeStickyAssignor",
+          "RoundRobinAssignor",
+        ],
+        correctIndex: 1,
+      },
+    ],
+    nodes: [
+      {
+        id: "partitions-log",
+        title: "Partitioned Commit Log",
+        dayIndex: 1,
+        estimatedMinutes: 25,
+        prerequisites: [],
+        prunedByTimeBudget: false,
+        activeModes: ["explorable", "make-it-stick", "deliberate-practice", "teach-back"],
+        position: { x: 40, y: 120 },
+        blocks: [
+          {
+            kind: "retrieval-gate",
+            modeOrigin: "make-it-stick",
+            timing: "pre-test",
+            prompt: "When a topic has 6 partitions, how many consumers in one group can read concurrently?",
+            options: [
+              {
+                id: "a",
+                label: "At most 6 active consumers",
+                diagnosticFeedback: "Correct: each partition maps to at most one consumer per group.",
+              },
+              {
+                id: "b",
+                label: "Unlimited consumers share every partition",
+                diagnosticFeedback: "Misconception: extra consumers sit idle.",
+              },
+            ],
+            correctOptionId: "a",
+          },
+          {
+            kind: "prose",
+            markdown:
+              "Scaling to {{scrub:partitions}} partitions with replication factor {{scrub:replicationFactor}} spreads leader IO across brokers.",
+            citationIds: ["cit-new"],
+          },
+          {
+            kind: "interactive-widget",
+            modeOrigin: "explorable",
+            widgetComponent: "PartitionRingWidget",
+            caption: "Live partition & replica ring",
+            initialParams: { partitions: 6, replicationFactor: 3 },
+          },
+          {
+            kind: "fault-sandbox",
+            modeOrigin: "deliberate-practice",
+            runtime: "json-payload",
+            scenarioTitle: "Fix unsafe broker durability config",
+            brokenCode: '{\n  "acks": "1",\n  "minInsyncReplicas": 1\n}',
+            hintLadder: [
+              "Symptom: acknowledged writes vanish on leader failover.",
+              "Invariant: acks=all requires quorum confirmation across ISR.",
+              "Fix: set acks to all and minInsyncReplicas to 2.",
+            ],
+            assertionsDescription: "Ensure valid JSON diverging from unsafe acks=1 baseline.",
+          },
+          {
+            kind: "feynman-challenger",
+            modeOrigin: "teach-back",
+            persona: "Skeptical Staff SRE",
+            openingChallenge: "Why not just set partitions to 500 on day one?",
+            edgeCaseProbes: [
+              "What happens to controller leader election latency on broker restart?",
+              "How does open file descriptor count scale per broker?",
+            ],
+            rubricKeyPoints: [
+              "Mentions controller metadata and election overhead",
+              "Mentions memory/file-handle footprint per partition",
+            ],
+          },
+        ],
+      },
+      {
+        id: "isr-quorum",
+        title: "ISR Quorum & Leader Failover",
+        dayIndex: 2,
+        estimatedMinutes: 30,
+        prerequisites: ["partitions-log"],
+        prunedByTimeBudget: false,
+        activeModes: ["make-it-stick", "deliberate-practice"],
+        position: { x: 400, y: 120 },
+        blocks: [
+          {
+            kind: "prose",
+            markdown: "Followers replicate from the leader and stay inside the ISR while lag remains bounded.",
+            citationIds: ["cit-old", "cit-new"],
+          },
+        ],
+      },
+      {
+        id: "rebalance-protocol",
+        title: "Cooperative Rebalance Protocol",
+        dayIndex: 3,
+        estimatedMinutes: 25,
+        prerequisites: ["isr-quorum"],
+        prunedByTimeBudget: false,
+        activeModes: ["ultralearning"],
+        position: { x: 760, y: 120 },
+        blocks: [
+          {
+            kind: "prose",
+            markdown: "Incremental cooperative rebalancing revokes only moving partitions.",
+            citationIds: [],
+          },
+        ],
+      },
+      {
+        id: "tiered-storage-deep-dive",
+        title: "Tiered Storage Segment Offloading",
+        dayIndex: 3,
+        estimatedMinutes: 40,
+        prerequisites: ["partitions-log"],
+        prunedByTimeBudget: true,
+        pruneReason: "Deferred to stay within the 3d × 45m budget.",
+        activeModes: ["explorable"],
+        position: { x: 400, y: 340 },
+        blocks: [
+          {
+            kind: "prose",
+            markdown: "Cold segments stream to object storage while hot tails stay on NVMe.",
+            citationIds: [],
+          },
+        ],
+      },
+    ],
+    capstone: {
+      title: "Zero-Data-Loss Broker Failover Drill",
+      brief: "Configure a 3-broker cluster, kill a partition leader mid-write, and verify zero acknowledged message loss.",
+      estimatedMinutes: 35,
+      evaluationRubric: [
+        "Producer configured with acks=all and idempotence enabled",
+        "Topic enforces min.insync.replicas=2 with unclean leader election disabled",
+        "Failover produces zero gaps in monotonic sequence verification",
+      ],
+    },
+  };
+}
+
+describe("Multi-Studio Course Runtime Player (/course/:slug)", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    document.documentElement.dataset.design = "editorial";
+    document.documentElement.dataset.mode = "light";
+    window.scrollTo = vi.fn() as unknown as typeof window.scrollTo;
+    setCourseRegistrySource({
+      manifests: {
+        "../../../../courses/kafka-internals/manifest.json": buildTestManifest(),
+      },
+      widgets: {
+        "../../../../courses/kafka-internals/widgets/PartitionRingWidget.tsx": async () => ({
+          PartitionRingWidget: MockPartitionWidget,
+        }),
+      },
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    setCourseRegistrySource(null);
+    vi.unstubAllGlobals();
+  });
+
+  it("initializes studio from preferredStudio, allows ?studio= override, and locks when allowDynamicStudioSwitch is false", async () => {
+    setCourseRegistrySource({
+      manifests: {
+        "../../../../courses/kafka-internals/manifest.json": buildTestManifest({
+          preferredStudio: "instrument",
+          allowDynamicStudioSwitch: false,
+        }),
+      },
+      widgets: {},
+    });
+
+    window.history.replaceState(null, "", "/course/kafka-internals");
+    render(<App />);
+    expect(document.documentElement.dataset.design).toBe("instrument");
+    await screen.findByText(/Live parameter telemetry synchronized with prose/i);
+
+    // Hotkey 3 is ignored when allowDynamicStudioSwitch is false
+    fireEvent.keyDown(window, { key: "3" });
+    expect(document.documentElement.dataset.design).toBe("instrument");
+
+    // Light/dark hotkey D still works
+    fireEvent.keyDown(window, { key: "d" });
+    expect(document.documentElement.dataset.mode).toBe("dark");
+
+    // Explicit ?studio=spatial overrides initial design
+    cleanup();
+    window.history.replaceState(
+      null,
+      "",
+      "/course/kafka-internals?studio=spatial",
+    );
+    render(<App />);
+    expect(document.documentElement.dataset.design).toBe("spatial");
+    await screen.findByText(/Live parameter telemetry synchronized with prose/i);
+  });
+
+  it("preserves 100% of live scrub/widget params, RetrievalGate answers, FaultSandbox drafts, and Feynman state across Editorial -> Instrument -> Spatial switches", async () => {
+    window.history.replaceState(null, "", "/course/kafka-internals");
+    render(<App />);
+
+    // Skip calibration to focus directly on the lesson blocks
+    fireEvent.click(screen.getByRole("button", { name: "Skip calibration" }));
+
+    // Wait for lazy-loaded custom TSX widget
+    expect(await screen.findByTestId("mock-widget-readout")).toHaveTextContent(
+      "RING partitions=6 rf=3",
+    );
+
+    // 1. Scrub inline {{scrub:partitions}} in prose -> updates custom widget live
+    const proseScrub = screen.getByRole("spinbutton", { name: "partitions" });
+    fireEvent.keyDown(proseScrub, { key: "ArrowUp" });
+    fireEvent.keyDown(proseScrub, { key: "ArrowUp" });
+    expect(proseScrub).toHaveAttribute("aria-valuenow", "8");
+    expect(screen.getByTestId("mock-widget-readout")).toHaveTextContent(
+      "RING partitions=8 rf=3",
+    );
+
+    // 2. Answer RetrievalGate
+    fireEvent.click(screen.getByRole("button", { name: /At most 6 active consumers/ }));
+    expect(screen.getByText(/Verified Retrieval/i)).toBeInTheDocument();
+
+    // 3. Edit FaultSandbox draft, reveal hint 1, and run assertions
+    const editor = screen.getByLabelText(/Fix unsafe broker durability config code editor/i);
+    const patchedJson = '{\n  "acks": "all",\n  "minInsyncReplicas": 2\n}';
+    fireEvent.change(editor, { target: { value: patchedJson } });
+    fireEvent.click(screen.getByRole("button", { name: /Reveal Hint \(1\/3\)/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Run Assertions" }));
+    expect(screen.getByText(/2\/2 PASS/)).toBeInTheDocument();
+
+    // 4. Fill Feynman Challenger explanation and check first rubric point
+    fireEvent.change(screen.getByLabelText("Your plain-language explanation"), {
+      target: { value: "Too many partitions slow down controller failovers." },
+    });
+    fireEvent.click(
+      screen.getByLabelText("Mentions controller metadata and election overhead"),
+    );
+
+    // Switch Editorial (1) -> Instrument (2)
+    fireEvent.keyDown(window, { key: "2" });
+    expect(document.documentElement.dataset.design).toBe("instrument");
+    expect(await screen.findByTestId("mock-widget-readout")).toHaveTextContent(
+      "RING partitions=8 rf=3",
+    );
+    expect(screen.getByText(/Verified Retrieval/i)).toBeInTheDocument();
+    expect(
+      screen.getByLabelText(/Fix unsafe broker durability config code editor/i),
+    ).toHaveValue(patchedJson);
+    expect(screen.getByText(/Hint Ladder · 1\/3 Revealed/)).toBeInTheDocument();
+    expect(screen.getByText(/2\/2 PASS/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Your plain-language explanation")).toHaveValue(
+      "Too many partitions slow down controller failovers.",
+    );
+
+    // Switch Instrument (2) -> Spatial (3)
+    fireEvent.keyDown(window, { key: "3" });
+    expect(document.documentElement.dataset.design).toBe("spatial");
+    expect(await screen.findByTestId("mock-widget-readout")).toHaveTextContent(
+      "RING partitions=8 rf=3",
+    );
+    expect(
+      screen.getByLabelText(/Fix unsafe broker durability config code editor/i),
+    ).toHaveValue(patchedJson);
+    expect(screen.getByText(/Verified Retrieval/i)).toBeInTheDocument();
+
+    // Switch back to Editorial (1) and assert persistence across full remount
+    fireEvent.keyDown(window, { key: "1" });
+    expect(document.documentElement.dataset.design).toBe("editorial");
+
+    cleanup();
+    window.history.replaceState(null, "", "/course/kafka-internals");
+    render(<App />);
+    expect(await screen.findByTestId("mock-widget-readout")).toHaveTextContent(
+      "RING partitions=8 rf=3",
+    );
+    expect(
+      screen.getByLabelText(/Fix unsafe broker durability config code editor/i),
+    ).toHaveValue(patchedJson);
+  });
+
+  it("opens the Studio Pros/Cons popover and triggers Auto-Adapt jumps for FaultSandbox and DAG Map", async () => {
+    window.history.replaceState(null, "", "/course/kafka-internals");
+    render(<App />);
+    await screen.findByTestId("mock-widget-readout");
+    fireEvent.click(screen.getByRole("button", { name: "Skip calibration" }));
+
+    // Open Pros/Cons popover and enable Auto-Adapt Studio to Activity
+    fireEvent.click(screen.getByRole("button", { name: "Pros/Cons" }));
+    expect(
+      screen.getByRole("dialog", { name: "Studio Pros/Cons & Switch" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Lowest cognitive load for dense reading/i),
+    ).toBeInTheDocument();
+
+    const adaptToggle = screen.getByLabelText(/Auto-Adapt Studio to Activity/i);
+    fireEvent.click(adaptToggle);
+    expect(adaptToggle).toBeChecked();
+
+    fireEvent.click(screen.getByRole("button", { name: "Close studio guide" }));
+
+    // Focusing FaultSandbox while in Editorial offers a one-click jump to Precision Instrument
+    const editor = screen.getByLabelText(/Fix unsafe broker durability config code editor/i);
+    fireEvent.focus(editor);
+    const jumpInstrument = screen.getByRole("button", {
+      name: "Jump to Precision Instrument",
+    });
+    fireEvent.click(jumpInstrument);
+    expect(document.documentElement.dataset.design).toBe("instrument");
+    await screen.findByTestId("mock-widget-readout");
+
+    // Opening the Prerequisite Map while in Instrument offers one-click jump to Spatial Studio
+    fireEvent.click(screen.getByRole("button", { name: "Prerequisite Map" }));
+    expect(screen.getByTestId("dag-map-drawer")).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Jump to Spatial Studio" }),
+    );
+    expect(document.documentElement.dataset.design).toBe("spatial");
+    await screen.findByTestId("mock-widget-readout");
+  });
+
+  it("runs 3-question Bloom calibration to pre-master nodes, toggles prunedByTimeBudget nodes, renders Capstone rubric, and tracks 3/7/21-day Spaced Review", async () => {
+    window.history.replaceState(null, "", "/course/kafka-internals");
+    render(<App />);
+
+    // Complete 3 calibration questions (2 correct -> pre-master partitions-log & isr-quorum)
+    fireEvent.click(screen.getByLabelText("Single partition append-only log"));
+    fireEvent.click(
+      screen.getByLabelText("acks=all with min.insync.replicas=2"),
+    );
+    fireEvent.click(screen.getByLabelText("RangeAssignor"));
+    fireEvent.click(screen.getByRole("button", { name: "Apply Calibration" }));
+
+    expect(screen.getByText(/Calibration complete: 2\/3 verified/i)).toBeInTheDocument();
+    expect(screen.getByText(/MASTERY 02\/03/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Start Study Path" }));
+
+    // Pruned node is hidden until toggled on
+    expect(
+      screen.queryByRole("heading", { name: "Tiered Storage Segment Offloading" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText(/Optional pruned \(1\)/i));
+    expect(
+      screen.getByRole("heading", { name: "Tiered Storage Segment Offloading" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Deferred to stay within the 3d × 45m budget/i),
+    ).toBeInTheDocument();
+
+    // Open Spaced Review drawer and verify 2 pre-mastered nodes are queued at 3d cycle
+    fireEvent.click(screen.getByRole("button", { name: /Spaced Review \(2\)/ }));
+    expect(screen.getByTestId("spaced-review-drawer")).toBeInTheDocument();
+    const recallButtons = screen.getAllByRole("button", {
+      name: /Recalled \(\+next cycle\)/,
+    });
+    expect(recallButtons).toHaveLength(2);
+    fireEvent.click(recallButtons[0]!);
+    expect(screen.getByText(/7d cycle/)).toBeInTheDocument();
+
+    // Switch to Capstone Rubric view and check a rubric criterion
+    fireEvent.click(screen.getByRole("button", { name: "Capstone Rubric" }));
+    expect(
+      screen.getByRole("heading", { name: "Zero-Data-Loss Broker Failover Drill" }),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByLabelText(
+        /Producer configured with acks=all and idempotence enabled/,
+      ),
+    );
+    expect(screen.getByText("01/03 CRITERIA MET")).toBeInTheDocument();
+
+    // Verify HomePage lists and links to the compiled course
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ courses: [] }), { status: 200 })),
+    );
+    fireEvent.click(screen.getByRole("link", { name: "← Courses" }));
+    expect(await screen.findByRole("link", { name: "kafka-internals" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("link", { name: "Open studio →" }));
+    await waitFor(() =>
+      expect(window.location.pathname).toBe("/course/kafka-internals"),
+    );
+  });
+
+  it("advances 3/7/21-day spaced review schedule deterministically and resets on reinforce", () => {
+    const start = "2026-12-01T00:00:00.000Z";
+    const s0 = scheduleNodeReview("n1", start);
+    expect(s0.stage).toBe(0);
+    expect(s0.intervalDays).toBe(3);
+    expect(s0.nextReviewAt).toBe("2026-12-04T00:00:00.000Z");
+    expect(isReviewDue(s0, Date.parse("2026-12-03T12:00:00.000Z"))).toBe(false);
+    expect(isReviewDue(s0, Date.parse("2026-12-04T00:00:00.000Z"))).toBe(true);
+
+    const s1 = completeNodeReview(s0, "pass", "2026-12-04T00:00:00.000Z");
+    expect(s1.stage).toBe(1);
+    expect(s1.intervalDays).toBe(7);
+    expect(s1.nextReviewAt).toBe("2026-12-11T00:00:00.000Z");
+
+    const s2 = completeNodeReview(s1, "pass", "2026-12-11T00:00:00.000Z");
+    expect(s2.stage).toBe(2);
+    expect(s2.intervalDays).toBe(21);
+    expect(s2.nextReviewAt).toBe("2027-01-01T00:00:00.000Z");
+
+    const reinforced = completeNodeReview(
+      s2,
+      "reinforce",
+      "2027-01-01T00:00:00.000Z",
+    );
+    expect(reinforced.stage).toBe(0);
+    expect(reinforced.intervalDays).toBe(3);
+    expect(reinforced.nextReviewAt).toBe("2027-01-04T00:00:00.000Z");
+
+    const graduated = completeNodeReview(s2, "pass", "2027-01-01T00:00:00.000Z");
+    expect(graduated.stage).toBe(3);
+    expect(graduated.intervalDays).toBeNull();
+    expect(graduated.nextReviewAt).toBeNull();
+  });
+});

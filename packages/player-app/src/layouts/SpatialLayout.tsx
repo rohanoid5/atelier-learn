@@ -13,11 +13,21 @@ export function SpatialLayout({
   nodes,
   activeNodeId,
   onSelectNode,
+  topSlot,
+  footerSlot,
 }: ShellLayoutProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const [expandedNodeId, setExpandedNodeId] = useState<string | null>(activeNodeId);
+  const prevActiveNodeRef = useRef(activeNodeId);
   const [transform, setTransform] = useState({ x: 140, y: 24, scale: 0.92 });
   const [isPanning, setIsPanning] = useState(false);
+
+  useEffect(() => {
+    if (prevActiveNodeRef.current !== activeNodeId) {
+      prevActiveNodeRef.current = activeNodeId;
+      setExpandedNodeId(activeNodeId);
+    }
+  }, [activeNodeId]);
   const panRef = useRef<{
     pointerId: number;
     startX: number;
@@ -205,6 +215,12 @@ export function SpatialLayout({
         </p>
       </header>
 
+      {topSlot ? (
+        <div className="al-spatial__top-slot" data-spatial-interactive="true">
+          {topSlot}
+        </div>
+      ) : null}
+
       {/* Transformable Drafting Surface */}
       <div
         className="al-spatial__world"
@@ -279,7 +295,15 @@ export function SpatialLayout({
                 >
                   <div className="al-spatial__card-head">
                     <span className="al-spatial__card-code">{node.code}</span>
-                    <span className="al-spatial__card-min">{node.estimatedMinutes}m</span>
+                    <span className="al-spatial__card-min">
+                      {node.masteryStatus === "pre-mastered"
+                        ? "PRE · "
+                        : node.masteryStatus === "mastered"
+                          ? "✓ · "
+                          : ""}
+                      {node.isPruned ? "OPT · " : ""}
+                      {node.estimatedMinutes}m
+                    </span>
                   </div>
                   <div className="al-spatial__card-title">{node.title}</div>
                   <div className="al-spatial__card-sub">{node.subtitle}</div>
@@ -299,6 +323,20 @@ export function SpatialLayout({
                     <div className="al-spatial__sheet-meta">
                       <span className="al-spatial__card-code">{node.code}</span>
                       <span className="al-tabular">{node.estimatedMinutes} MIN</span>
+                      {node.masteryStatus &&
+                      node.masteryStatus !== "unstarted" ? (
+                        <span
+                          className="al-mastery-pill"
+                          data-status={node.masteryStatus}
+                        >
+                          {node.masteryStatus}
+                        </span>
+                      ) : null}
+                      {node.isPruned ? (
+                        <span className="al-shell-badge" data-status="pruned">
+                          OPTIONAL
+                        </span>
+                      ) : null}
                       {node.tags.map((tag) => (
                         <span key={tag} className="al-spatial__tag">
                           {tag}
@@ -340,6 +378,9 @@ export function SpatialLayout({
                     <div className="al-spatial__sheet-narrative">{node.narrative}</div>
                     {node.stage ? (
                       <div className="al-spatial__sheet-stage">{node.stage}</div>
+                    ) : null}
+                    {footerSlot && idx === nodes.length - 1 ? (
+                      <div className="al-spatial__footer-slot">{footerSlot}</div>
                     ) : null}
                   </div>
                 </article>

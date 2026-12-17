@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { MODE_PRESETS } from "../intake/modes";
 import { loadDraft, saveDraft } from "../intake/request";
 import { STUDIO_META } from "../intake/studios";
+import { listCompiledCourses } from "../runtime/courseRegistry";
 import type { CourseSummary } from "../server/courseBridge";
 
 type LoadState =
@@ -36,7 +37,34 @@ export function HomePage({ navigate }: { navigate: (path: string) => void }) {
     navigate("/new");
   };
 
-  const courses = state.status === "ready" ? state.courses : [];
+  const courses = useMemo(() => {
+    const bySlug = new Map<string, CourseSummary>();
+    for (const entry of listCompiledCourses()) {
+      bySlug.set(entry.slug, {
+        slug: entry.slug,
+        hasRequest: true,
+        hasManifest: true,
+        topic: entry.manifest.request.topic,
+        preferredStudio: entry.manifest.request.preferredStudio,
+        updatedAt: entry.manifest.compiledAt,
+      });
+    }
+    if (state.status === "ready") {
+      for (const summary of state.courses) {
+        const existing = bySlug.get(summary.slug);
+        bySlug.set(summary.slug, {
+          ...summary,
+          hasManifest: summary.hasManifest || Boolean(existing?.hasManifest),
+          topic: summary.topic ?? existing?.topic,
+          preferredStudio: summary.preferredStudio ?? existing?.preferredStudio,
+        });
+      }
+    }
+    return [...bySlug.values()].sort((a, b) =>
+      (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""),
+    );
+  }, [state]);
+
   const isEmpty = state.status !== "loading" && courses.length === 0;
 
   return (
@@ -52,8 +80,10 @@ export function HomePage({ navigate }: { navigate: (path: string) => void }) {
         ) : null}
       </header>
 
-      {state.status === "loading" ? <p className="al-intake-hint">Loading courses…</p> : null}
-      {state.status === "error" ? (
+      {state.status === "loading" && courses.length === 0 ? (
+        <p className="al-intake-hint">Loading courses…</p>
+      ) : null}
+      {state.status === "error" && courses.length === 0 ? (
         <p className="al-intake-hint" data-tone="fail">
           {state.message}
         </p>
@@ -63,16 +93,43 @@ export function HomePage({ navigate }: { navigate: (path: string) => void }) {
         <ul className="al-home__list">
           {courses.map((c) => (
             <li key={c.slug} className="al-home__item">
-              <span className="al-home__slug">{c.slug}</span>
+              {c.hasManifest ? (
+                <a
+                  href={`/course/${c.slug}`}
+                  className="al-home__slug al-home__link"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigate(`/course/${c.slug}`);
+                  }}
+                >
+                  {c.slug}
+                </a>
+              ) : (
+                <span className="al-home__slug">{c.slug}</span>
+              )}
               <span className="al-home__topic">{c.topic ?? "—"}</span>
               <span className="al-home__meta">
                 {c.preferredStudio && c.preferredStudio in STUDIO_META
                   ? STUDIO_META[c.preferredStudio as keyof typeof STUDIO_META].label
                   : "Editorial Lab"}
               </span>
-              <span className="al-intake-badge" data-tone={c.hasManifest ? "pass" : "pending"}>
-                {c.hasManifest ? "Compiled" : "Awaiting compile"}
-              </span>
+              {c.hasManifest ? (
+                <a
+                  href={`/course/${c.slug}`}
+                  className="al-intake-badge al-home__open"
+                  data-tone="pass"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigate(`/course/${c.slug}`);
+                  }}
+                >
+                  Open studio →
+                </a>
+              ) : (
+                <span className="al-intake-badge" data-tone="pending">
+                  Awaiting compile
+                </span>
+              )}
             </li>
           ))}
         </ul>

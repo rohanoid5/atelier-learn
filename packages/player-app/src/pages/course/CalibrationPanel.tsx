@@ -1,0 +1,176 @@
+import React, { useMemo, useState } from "react";
+import { useCourseRuntime } from "../../runtime/CourseRuntimeContext";
+
+export function CalibrationPanel() {
+  const {
+    manifest,
+    state,
+    calibrationOpen,
+    setCalibrationOpen,
+    submitCalibration,
+    skipCalibration,
+  } = useCourseRuntime();
+
+  const questions = manifest.calibrationQuestions;
+  const [draftAnswers, setDraftAnswers] = useState<Record<string, number>>(
+    () => ({ ...state.calibration.answers }),
+  );
+  const [lastResult, setLastResult] = useState<{
+    correctCount: number;
+    preMasteredIds: string[];
+  } | null>(null);
+
+  const nodeTitleById = useMemo(
+    () => new Map(manifest.nodes.map((n) => [n.id, n.title])),
+    [manifest.nodes],
+  );
+
+  if (!calibrationOpen || questions.length === 0) return null;
+
+  const answeredCount = questions.filter((q) => draftAnswers[q.id] !== undefined).length;
+  const allAnswered = answeredCount === questions.length;
+
+  const handleSubmit = (event: React.FormEvent) => {
+    event.preventDefault();
+    const result = submitCalibration(draftAnswers);
+    setLastResult(result);
+  };
+
+  return (
+    <section
+      className="al-calibration"
+      aria-label="Bloom 2-Sigma Mastery Calibration"
+      data-testid="calibration-panel"
+    >
+      <div className="al-calibration__head">
+        <div>
+          <span className="al-calibration__eyebrow">
+            BLOOM 2-SIGMA · MASTERY CALIBRATION
+          </span>
+          <h2 className="al-calibration__title">
+            Pre-test {questions.length} foundational concept
+            {questions.length === 1 ? "" : "s"}
+          </h2>
+          <p className="al-calibration__sub">
+            Passing a calibration question pre-masters its foundational DAG node so
+            you can focus your time budget on new territory.
+          </p>
+        </div>
+        <div className="al-calibration__actions">
+          <span className="al-calibration__counter">
+            {String(answeredCount).padStart(2, "0")}/
+            {String(questions.length).padStart(2, "0")} ANSWERED
+          </span>
+          <button
+            type="button"
+            className="al-course-btn"
+            onClick={skipCalibration}
+          >
+            Skip calibration
+          </button>
+        </div>
+      </div>
+
+      <form onSubmit={handleSubmit} className="al-calibration__form">
+        <ol className="al-calibration__list">
+          {questions.map((q, idx) => {
+            const selected = draftAnswers[q.id];
+            const unlocksTitle = nodeTitleById.get(q.unlocksNodeId) ?? q.unlocksNodeId;
+            return (
+              <li key={q.id} className="al-calibration__question">
+                <div className="al-calibration__q-meta">
+                  <span className="al-calibration__q-num">
+                    Q{String(idx + 1).padStart(2, "0")}
+                  </span>
+                  <span className="al-calibration__q-unlocks">
+                    Unlocks: {unlocksTitle}
+                  </span>
+                </div>
+                <p className="al-calibration__q-text">{q.question}</p>
+                <div
+                  className="al-calibration__options"
+                  role="radiogroup"
+                  aria-label={q.question}
+                >
+                  {q.options.map((opt, optIdx) => {
+                    const isSelected = selected === optIdx;
+                    const showOutcome = lastResult !== null;
+                    const isCorrectOpt = optIdx === q.correctIndex;
+                    let outcome: "idle" | "correct" | "incorrect" = "idle";
+                    if (showOutcome && isSelected) {
+                      outcome = isCorrectOpt ? "correct" : "incorrect";
+                    } else if (showOutcome && isCorrectOpt) {
+                      outcome = "correct";
+                    }
+                    return (
+                      <label
+                        key={`${q.id}-${optIdx}`}
+                        className="al-calibration__option"
+                        data-selected={isSelected ? "true" : "false"}
+                        data-outcome={outcome}
+                      >
+                        <input
+                          type="radio"
+                          name={`cal-${q.id}`}
+                          checked={isSelected}
+                          onChange={() =>
+                            setDraftAnswers((prev) => ({
+                              ...prev,
+                              [q.id]: optIdx,
+                            }))
+                          }
+                        />
+                        <span>{opt}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+
+        {lastResult ? (
+          <div className="al-calibration__result" role="status" aria-live="polite">
+            <strong>
+              Calibration complete: {lastResult.correctCount}/{questions.length}{" "}
+              verified.
+            </strong>{" "}
+            {lastResult.preMasteredIds.length > 0 ? (
+              <span>
+                Pre-mastered{" "}
+                {lastResult.preMasteredIds
+                  .map((id) => nodeTitleById.get(id) ?? id)
+                  .join(", ")}
+                .
+              </span>
+            ) : (
+              <span>
+                All foundational nodes remain in your active path.
+              </span>
+            )}
+          </div>
+        ) : null}
+
+        <div className="al-calibration__foot">
+          <button
+            type="submit"
+            className="al-course-btn al-course-btn--primary"
+            disabled={!allAnswered}
+          >
+            Apply Calibration
+          </button>
+          {lastResult || state.calibration.completed ? (
+            <button
+              type="button"
+              className="al-course-btn"
+              onClick={() => setCalibrationOpen(false)}
+            >
+              Start Study Path
+            </button>
+          ) : null}
+        </div>
+      </form>
+    </section>
+  );
+}

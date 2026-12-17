@@ -4,12 +4,23 @@ import type { DesignStudio } from "@atelier/schema";
 export type DesignLanguage = DesignStudio;
 export type ColorMode = "light" | "dark";
 
+export interface CourseStudioControls {
+  preferredStudio: DesignLanguage;
+  allowDynamicStudioSwitch: boolean;
+  autoAdaptStudio: boolean;
+  onToggleAutoAdapt: (enabled: boolean) => void;
+  onStudioChange?: (studio: DesignLanguage) => void;
+}
+
 interface DesignSystemContextValue {
   design: DesignLanguage;
   mode: ColorMode;
   setDesign: (design: DesignLanguage) => void;
   setMode: (mode: ColorMode) => void;
   toggleMode: () => void;
+  courseStudio: CourseStudioControls | null;
+  setCourseStudio: (controls: CourseStudioControls | null) => void;
+  initializeCourseDesign: (design: DesignLanguage) => void;
 }
 
 const VALID_DESIGNS: ReadonlySet<string> = new Set<DesignLanguage>([
@@ -24,12 +35,25 @@ const STORAGE_MODE_KEY = "atelier.mode";
 
 const DesignSystemContext = createContext<DesignSystemContextValue | null>(null);
 
+export function readUrlStudioParam(): DesignLanguage | null {
+  if (typeof window === "undefined") return null;
+  const params = new URLSearchParams(window.location.search);
+  const studioVal = params.get("studio");
+  if (studioVal && VALID_DESIGNS.has(studioVal)) {
+    return studioVal as DesignLanguage;
+  }
+  const designVal = params.get("design");
+  if (designVal && VALID_DESIGNS.has(designVal)) {
+    return designVal as DesignLanguage;
+  }
+  return null;
+}
+
 function readInitialDesign(defaultDesign: DesignLanguage, persist: boolean): DesignLanguage {
   if (typeof window === "undefined") return defaultDesign;
-  const params = new URLSearchParams(window.location.search);
-  const queryVal = params.get("design");
-  if (queryVal && VALID_DESIGNS.has(queryVal)) {
-    return queryVal as DesignLanguage;
+  const queryVal = readUrlStudioParam();
+  if (queryVal) {
+    return queryVal;
   }
   if (!persist) return defaultDesign;
   try {
@@ -90,23 +114,36 @@ export function DesignSystemProvider({
   const [mode, setModeState] = useState<ColorMode>(() =>
     readInitialMode(initialMode, persist),
   );
+  const [courseStudio, setCourseStudio] = useState<CourseStudioControls | null>(null);
 
   const syncDomAndUrl = useCallback(
-    (nextDesign: DesignLanguage, nextMode: ColorMode, updateUrl: boolean) => {
+    (
+      nextDesign: DesignLanguage,
+      nextMode: ColorMode,
+      updateUrl: boolean,
+      writeGlobalStorage = true,
+    ) => {
       if (typeof document !== "undefined") {
         document.documentElement.dataset.design = nextDesign;
         document.documentElement.dataset.mode = nextMode;
       }
       if (!persist) return;
-      try {
-        window.localStorage.setItem(STORAGE_DESIGN_KEY, nextDesign);
-        window.localStorage.setItem(STORAGE_MODE_KEY, nextMode);
-      } catch {
-        // Ignore storage restrictions
+      if (writeGlobalStorage) {
+        try {
+          window.localStorage.setItem(STORAGE_DESIGN_KEY, nextDesign);
+          window.localStorage.setItem(STORAGE_MODE_KEY, nextMode);
+        } catch {
+          // Ignore storage restrictions
+        }
       }
       if (updateUrl && typeof window !== "undefined") {
         const url = new URL(window.location.href);
-        url.searchParams.set("design", nextDesign);
+        if (url.pathname.startsWith("/course/") || url.searchParams.has("studio")) {
+          url.searchParams.set("studio", nextDesign);
+          url.searchParams.delete("design");
+        } else {
+          url.searchParams.set("design", nextDesign);
+        }
         url.searchParams.set("mode", nextMode);
         window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
       }
@@ -115,15 +152,27 @@ export function DesignSystemProvider({
   );
 
   useEffect(() => {
-    syncDomAndUrl(design, mode, false);
+    syncDomAndUrl(design, mode, false, false);
   }, [design, mode, syncDomAndUrl]);
+
+  const initializeCourseDesign = useCallback(
+    (next: DesignLanguage) => {
+      setDesignState(next);
+      syncDomAndUrl(next, mode, false, false);
+    },
+    [mode, syncDomAndUrl],
+  );
 
   const setDesign = useCallback(
     (next: DesignLanguage) => {
+      if (courseStudio && !courseStudio.allowDynamicStudioSwitch) {
+        return;
+      }
       setDesignState(next);
       syncDomAndUrl(next, mode, true);
+      courseStudio?.onStudioChange?.(next);
     },
-    [mode, syncDomAndUrl],
+    [courseStudio, mode, syncDomAndUrl],
   );
 
   const setMode = useCallback(
@@ -148,13 +197,14 @@ export function DesignSystemProvider({
       if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
       if (isEditableTarget(event.target)) return;
 
-      if (event.key === "1") {
+      const studioLocked = Boolean(courseStudio && !courseStudio.allowDynamicStudioSwitch);
+      if (event.key === "1" && !studioLocked) {
         event.preventDefault();
         setDesign("editorial");
-      } else if (event.key === "2") {
+      } else if (event.key === "2" && !studioLocked) {
         event.preventDefault();
         setDesign("instrument");
-      } else if (event.key === "3") {
+      } else if (event.key === "3" && !studioLocked) {
         event.preventDefault();
         setDesign("spatial");
       } else if (event.key === "d" || event.key === "D") {
@@ -165,11 +215,20 @@ export function DesignSystemProvider({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [hotkeys, setDesign, toggleMode]);
+  }, [courseStudio, hotkeys, setDesign, toggleMode]);
 
   return (
     <DesignSystemContext.Provider
-      value={{ design, mode, setDesign, setMode, toggleMode }}
+      value={{
+        design,
+        mode,
+        setDesign,
+        setMode,
+        toggleMode,
+        courseStudio,
+        setCourseStudio,
+        initializeCourseDesign,
+      }}
     >
       {children}
     </DesignSystemContext.Provider>
