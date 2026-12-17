@@ -6,11 +6,16 @@
   "scripts": {
     "dev": "vite --port 5173",
     "build": "vite build",
+    "build:static": "VITE_APP_TARGET=static-site vite build --outDir ../../src-tauri/resources/player-template --emptyOutDir",
     "preview": "vite preview --port 4173"
   },
   "dependencies": {
     "@atelier/schema": "workspace:*",
     "@atelier/ui-primitives": "workspace:*",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
+    "@tauri-apps/plugin-fs": "^2.8.0",
+    "@tauri-apps/plugin-sql": "^2.7.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

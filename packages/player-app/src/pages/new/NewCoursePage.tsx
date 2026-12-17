@@ -29,6 +29,11 @@ import {
 import { slugify } from "../../intake/slug";
 import { STUDIO_IDS, STUDIO_META, recommendStudio } from "../../intake/studios";
 import {
+  formatRouteHref,
+  getCompilerAdapter,
+  type CompileEvent,
+} from "../../platform";
+import {
   initialPreviewState,
   isPreviewMessage,
   previewFrameSrc,
@@ -118,8 +123,17 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
   const [preview, setPreview] = useState<PreviewState>(initialPreviewState);
   const [compare, setCompare] = useState<DesignStudio[]>(() => [design]);
   const [save, setSave] = useState<SaveState>({ status: "idle" });
+  const [compileEvents, setCompileEvents] = useState<CompileEvent[]>([]);
+  const [compiling, setCompiling] = useState(false);
   const [touched, setTouched] = useState(false);
   const frameRefs = useRef<Partial<Record<DesignStudio, HTMLIFrameElement | null>>>({});
+  const compileCancelRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      compileCancelRef.current?.();
+    };
+  }, []);
 
   const update = useCallback((patch: Partial<IntakeDraft>) => {
     setDraft((prev) => ({ ...prev, ...patch }));
@@ -239,42 +253,47 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
     setTouched(true);
     if (!validation.ok) return;
     setSave({ status: "saving" });
-    try {
-      const res = await fetch(`/api/save-request${overwrite ? "?overwrite=1" : ""}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(request),
+    const adapter = getCompilerAdapter();
+    const outcome = await adapter.saveCourseRequest(request, { overwrite });
+    if (outcome.status === "conflict") {
+      setSave({
+        status: "conflict",
+        path: outcome.path ?? `courses/${request.slug}/request.json`,
       });
-      const body = (await res.json().catch(() => ({}))) as {
-        path?: string;
-        compileCommand?: string;
-        issues?: Array<{ path: string; message: string }>;
-        error?: string;
-      };
-      if (res.status === 409) {
-        setSave({ status: "conflict", path: body.path ?? `courses/${request.slug}/request.json` });
-        return;
-      }
-      if (!res.ok) {
-        const detail = body.issues?.map((i) => `${i.path}: ${i.message}`).join("; ");
-        setSave({ status: "error", message: detail || body.error || `HTTP ${res.status}` });
-        return;
-      }
-      const command = body.compileCommand ?? compileCommandFor(request.slug);
-      let copied = false;
-      try {
-        await navigator.clipboard.writeText(command);
-        copied = true;
-      } catch {
-        copied = false;
-      }
-      setSave({ status: "saved", path: body.path ?? "", command, copied });
-    } catch {
+      return;
+    }
+    if (outcome.status === "error") {
       setSave({
         status: "error",
-        message: "Disk bridge unreachable. Run `pnpm dev` — the bridge only exists on the Vite dev server.",
+        message: outcome.message ?? "Failed to save course request.",
       });
+      return;
     }
+    const command = outcome.compileCommand ?? compileCommandFor(request.slug);
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(command);
+      copied = true;
+    } catch {
+      copied = false;
+    }
+    setSave({ status: "saved", path: outcome.path ?? "", command, copied });
+  };
+
+  const triggerCompile = () => {
+    setTouched(true);
+    if (!validation.ok) return;
+    compileCancelRef.current?.();
+    setCompileEvents([]);
+    setCompiling(true);
+    const handle = getCompilerAdapter().startCourseCompile(request, (event) => {
+      setCompileEvents((prev) => [...prev, event]);
+    });
+    compileCancelRef.current = handle.cancel;
+    void handle.done.finally(() => {
+      setCompiling(false);
+      compileCancelRef.current = null;
+    });
   };
 
   const issueFor = (path: string) =>
@@ -286,7 +305,7 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
     <div className="al-intake" data-design-view={design}>
       <nav className="al-intake__rail" aria-label="Intake steps">
         <a
-          href="/"
+          href={formatRouteHref("/")}
           className="al-intake__back"
           onClick={(e) => {
             e.preventDefault();
@@ -750,17 +769,42 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
             <button
               type="button"
               className="al-intake-btn"
+              data-variant="secondary"
+              disabled={compiling}
+              onClick={triggerCompile}
+            >
+              {compiling ? "Compiling…" : "Start compile stream"}
+            </button>
+            <button
+              type="button"
+              className="al-intake-btn"
               data-variant="ghost"
               onClick={() => {
                 clearDraft();
                 setDraft(loadDraft());
                 setTouched(false);
                 setSave({ status: "idle" });
+                setCompileEvents([]);
               }}
             >
               Reset form
             </button>
           </div>
+
+          {compileEvents.length > 0 ? (
+            <ul
+              className="al-intake-issues"
+              aria-label="Compiler stream events"
+              data-testid="compiler-stream-log"
+            >
+              {compileEvents.map((ev, idx) => (
+                <li key={`${ev.kind}-${idx}`}>
+                  <code>{ev.kind}</code>{" "}
+                  {"message" in ev ? ev.message : ev.error}
+                </li>
+              ))}
+            </ul>
+          ) : null}
 
           <div aria-live="polite">
             {save.status === "conflict" ? (

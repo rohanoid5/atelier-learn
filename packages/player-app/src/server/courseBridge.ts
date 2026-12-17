@@ -130,6 +130,107 @@ function send(res: ServerResponse, result: BridgeResult): void {
   res.end(JSON.stringify(result.body));
 }
 
+function sendSse(res: ServerResponse, payload: Record<string, unknown>): void {
+  res.write(`data: ${JSON.stringify(payload)}\n\n`);
+}
+
+export async function handleCompileCourseSse(
+  raw: unknown,
+  coursesRoot: string,
+  res: ServerResponse,
+): Promise<void> {
+  const validation = validateCourseRequest(raw);
+  if (!validation.ok || !validation.request) {
+    send(res, {
+      status: 400,
+      body: { error: "invalid-request", issues: validation.issues },
+    });
+    return;
+  }
+
+  const request = validation.request;
+  const dir = resolveCourseDir(coursesRoot, request.slug);
+  if (!dir) {
+    send(res, {
+      status: 400,
+      body: {
+        error: "invalid-slug",
+        issues: [{ path: "slug", message: "Unsafe slug" }],
+      },
+    });
+    return;
+  }
+
+  res.statusCode = 200;
+  res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+  res.setHeader("Cache-Control", "no-cache, no-transform");
+  res.setHeader("Connection", "keep-alive");
+
+  const now = () => new Date().toISOString();
+  sendSse(res, {
+    kind: "started",
+    slug: request.slug,
+    message: `Starting compile handoff for "${request.topic}"`,
+    timestamp: now(),
+  });
+
+  await fs.mkdir(dir, { recursive: true });
+  const requestPath = path.join(dir, "request.json");
+  await fs.writeFile(
+    requestPath,
+    `${JSON.stringify(request, null, 2)}\n`,
+    "utf8",
+  );
+
+  sendSse(res, {
+    kind: "progress",
+    slug: request.slug,
+    stage: "save-request",
+    percent: 40,
+    message: `Saved courses/${request.slug}/request.json`,
+    timestamp: now(),
+  });
+
+  const manifestPath = path.join(dir, "manifest.json");
+  const hasManifest = await exists(manifestPath);
+  const compileCmd = compileCommandFor(request.slug);
+
+  if (hasManifest) {
+    sendSse(res, {
+      kind: "progress",
+      slug: request.slug,
+      stage: "verify-manifest",
+      percent: 90,
+      message: `Found existing compiled manifest at courses/${request.slug}/manifest.json`,
+      timestamp: now(),
+    });
+    sendSse(res, {
+      kind: "completed",
+      slug: request.slug,
+      manifestPath: `courses/${request.slug}/manifest.json`,
+      message: `Manifest ready. Re-run "${compileCmd}" to recompile with updated sources.`,
+      timestamp: now(),
+    });
+  } else {
+    sendSse(res, {
+      kind: "log",
+      slug: request.slug,
+      level: "info",
+      message: `Run in your coding harness: ${compileCmd}`,
+      timestamp: now(),
+    });
+    sendSse(res, {
+      kind: "completed",
+      slug: request.slug,
+      manifestPath: `courses/${request.slug}/manifest.json`,
+      message: `Request staged for Curriculum Compiler (${compileCmd}).`,
+      timestamp: now(),
+    });
+  }
+
+  res.end();
+}
+
 export function courseBridgePlugin(coursesRoot: string): Plugin {
   return {
     name: "atelier-course-bridge",
@@ -155,6 +256,21 @@ export function courseBridgePlugin(coursesRoot: string): Plugin {
             }
             const overwrite = url.searchParams.get("overwrite") === "1";
             send(res, await handleSaveRequest(raw, coursesRoot, { overwrite }));
+            return;
+          }
+          if (url.pathname === "/api/compile-course" && req.method === "POST") {
+            let raw: unknown;
+            try {
+              raw = JSON.parse(await readBody(req));
+            } catch (err) {
+              const tooLarge = err instanceof Error && err.message === "payload-too-large";
+              send(res, {
+                status: tooLarge ? 413 : 400,
+                body: { error: tooLarge ? "payload-too-large" : "invalid-json" },
+              });
+              return;
+            }
+            await handleCompileCourseSse(raw, coursesRoot, res);
             return;
           }
         } catch (err) {

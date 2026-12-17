@@ -1,5 +1,9 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import type { DesignStudio } from "@atelier/schema";
+import {
+  getCurrentSearchParams,
+  updateCurrentSearchParams,
+} from "./platform/router";
 
 export type DesignLanguage = DesignStudio;
 export type ColorMode = "light" | "dark";
@@ -37,7 +41,7 @@ const DesignSystemContext = createContext<DesignSystemContextValue | null>(null)
 
 export function readUrlStudioParam(): DesignLanguage | null {
   if (typeof window === "undefined") return null;
-  const params = new URLSearchParams(window.location.search);
+  const params = getCurrentSearchParams();
   const studioVal = params.get("studio");
   if (studioVal && VALID_DESIGNS.has(studioVal)) {
     return studioVal as DesignLanguage;
@@ -69,7 +73,7 @@ function readInitialDesign(defaultDesign: DesignLanguage, persist: boolean): Des
 
 function readInitialMode(defaultMode: ColorMode, persist: boolean): ColorMode {
   if (typeof window === "undefined") return defaultMode;
-  const params = new URLSearchParams(window.location.search);
+  const params = getCurrentSearchParams();
   const queryVal = params.get("mode");
   if (queryVal && VALID_MODES.has(queryVal)) {
     return queryVal as ColorMode;
@@ -137,15 +141,15 @@ export function DesignSystemProvider({
         }
       }
       if (updateUrl && typeof window !== "undefined") {
-        const url = new URL(window.location.href);
-        if (url.pathname.startsWith("/course/") || url.searchParams.has("studio")) {
-          url.searchParams.set("studio", nextDesign);
-          url.searchParams.delete("design");
-        } else {
-          url.searchParams.set("design", nextDesign);
-        }
-        url.searchParams.set("mode", nextMode);
-        window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+        updateCurrentSearchParams((params, pathname) => {
+          if (pathname.startsWith("/course/") || params.has("studio")) {
+            params.set("studio", nextDesign);
+            params.delete("design");
+          } else {
+            params.set("design", nextDesign);
+          }
+          params.set("mode", nextMode);
+        });
       }
     },
     [persist],

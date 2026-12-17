@@ -10,13 +10,11 @@ import React, {
 import type { CourseManifest, DesignStudio } from "@atelier/schema";
 import type { FaultSandboxState, RetrievalGateState } from "@atelier/ui-primitives";
 import { readUrlStudioParam, useDesignSystem } from "../design-system";
-import {
-  loadCourseStateFromIdb,
-  loadCourseStateSync,
-  saveCourseState,
-  type FeynmanBlockState,
-  type NodeMasteryStatus,
-  type PersistedCourseState,
+import { getStorageAdapter } from "../platform/storage";
+import type {
+  FeynmanBlockState,
+  NodeMasteryStatus,
+  PersistedCourseState,
 } from "./persistence";
 import {
   completeNodeReview,
@@ -230,12 +228,13 @@ export function CourseRuntimeProvider({
   const { design, setDesign, setCourseStudio, initializeCourseDesign } =
     useDesignSystem();
 
+  const storage = getStorageAdapter();
   const [state, setState] = useState<PersistedCourseState>(() =>
-    loadCourseStateSync(slug),
+    storage.loadCourseStateSync(slug),
   );
   const [activeView, setActiveView] = useState<ActiveCourseView>("nodes");
   const [calibrationOpen, setCalibrationOpen] = useState<boolean>(() => {
-    const initial = loadCourseStateSync(slug);
+    const initial = storage.loadCourseStateSync(slug);
     return (
       manifest.calibrationQuestions.length > 0 &&
       !initial.calibration.completed &&
@@ -265,7 +264,7 @@ export function CourseRuntimeProvider({
   useEffect(() => {
     if (prevSlugRef.current !== slug) {
       prevSlugRef.current = slug;
-      const loaded = loadCourseStateSync(slug);
+      const loaded = getStorageAdapter().loadCourseStateSync(slug);
       setState(loaded);
       setActiveView("nodes");
       setSuggestion(null);
@@ -278,14 +277,24 @@ export function CourseRuntimeProvider({
     }
   }, [manifest.calibrationQuestions.length, slug]);
 
-  // Hydrate asynchronously from IndexedDB if newer than localStorage
+  // Hydrate asynchronously from StorageAdapter (SQLite on Desktop, IndexedDB on Web) if newer
   useEffect(() => {
     let cancelled = false;
-    void loadCourseStateFromIdb(slug).then((idbState) => {
-      if (cancelled || !idbState) return;
+    const activeStorage = getStorageAdapter();
+    void activeStorage.upsertCourseCatalog({
+      slug,
+      topic: manifest.request.topic,
+      preferredStudio: manifest.request.preferredStudio,
+      compiledAt: manifest.compiledAt,
+      hasManifest: true,
+      hasRequest: true,
+      updatedAt: new Date().toISOString(),
+    });
+    void activeStorage.loadCourseState(slug).then((persistedState) => {
+      if (cancelled || !persistedState) return;
       setState((current) => {
-        if (idbState.updatedAt > current.updatedAt) {
-          return idbState;
+        if (persistedState.updatedAt > current.updatedAt) {
+          return persistedState;
         }
         return current;
       });
@@ -293,12 +302,17 @@ export function CourseRuntimeProvider({
     return () => {
       cancelled = true;
     };
-  }, [slug]);
+  }, [
+    manifest.compiledAt,
+    manifest.request.preferredStudio,
+    manifest.request.topic,
+    slug,
+  ]);
 
   // Initialize <html data-design="..."> from ?studio= > persisted override > manifest.request.preferredStudio
   useEffect(() => {
     const urlStudio = readUrlStudioParam();
-    const persisted = loadCourseStateSync(slug).studioOverride;
+    const persisted = getStorageAdapter().loadCourseStateSync(slug).studioOverride;
     const resolved: DesignStudio = urlStudio
       ? urlStudio
       : manifest.request.allowDynamicStudioSwitch && persisted
@@ -313,7 +327,7 @@ export function CourseRuntimeProvider({
     (updater: (prev: PersistedCourseState) => PersistedCourseState) => {
       setState((prev) => {
         const next = updater(prev);
-        saveCourseState(next);
+        void getStorageAdapter().saveCourseState(next);
         return next;
       });
     },

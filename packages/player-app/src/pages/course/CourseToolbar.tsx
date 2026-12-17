@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { STUDIO_META } from "../../intake/studios";
 import { useDesignSystem } from "../../design-system";
+import { formatRouteHref } from "../../platform";
 import { useCourseRuntime } from "../../runtime/CourseRuntimeContext";
 import {
   formatReviewCountdown,
@@ -70,7 +71,7 @@ export function CourseToolbar({
       <div className="al-course-bar__row">
         <div className="al-course-bar__group">
           <a
-            href="/"
+            href={formatRouteHref("/")}
             className="al-course-btn"
             onClick={(e) => {
               e.preventDefault();

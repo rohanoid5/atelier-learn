@@ -78,7 +78,10 @@ function storageKey(slug: string): string {
   return `${STORAGE_PREFIX}${slug}`;
 }
 
-function normalizeState(slug: string, raw: unknown): PersistedCourseState {
+export function normalizeCourseState(
+  slug: string,
+  raw: unknown,
+): PersistedCourseState {
   const base = createEmptyCourseState(slug);
   if (!raw || typeof raw !== "object") return base;
   const record = raw as Partial<PersistedCourseState>;
@@ -113,7 +116,7 @@ export function loadCourseStateSync(slug: string): PersistedCourseState {
   try {
     const raw = window.localStorage.getItem(storageKey(slug));
     if (!raw) return createEmptyCourseState(slug);
-    return normalizeState(slug, JSON.parse(raw));
+    return normalizeCourseState(slug, JSON.parse(raw));
   } catch {
     return createEmptyCourseState(slug);
   }
@@ -151,7 +154,7 @@ export async function loadCourseStateFromIdb(
       const store = tx.objectStore(IDB_STORE);
       const req = store.get(slug);
       req.onsuccess = () => {
-        resolve(req.result ? normalizeState(slug, req.result) : null);
+        resolve(req.result ? normalizeCourseState(slug, req.result) : null);
       };
       req.onerror = () => resolve(null);
       tx.oncomplete = () => db.close();
@@ -163,7 +166,7 @@ export async function loadCourseStateFromIdb(
   });
 }
 
-export function saveCourseState(state: PersistedCourseState): void {
+export function saveCourseStateToWeb(state: PersistedCourseState): void {
   if (typeof window === "undefined") return;
   const stamped: PersistedCourseState = {
     ...state,
@@ -187,4 +190,8 @@ export function saveCourseState(state: PersistedCourseState): void {
       db.close();
     }
   });
+}
+
+export function saveCourseState(state: PersistedCourseState): void {
+  saveCourseStateToWeb(state);
 }

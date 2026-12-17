@@ -3,6 +3,7 @@ import { RetrievalGate } from "@atelier/ui-primitives";
 import { useDesignSystem } from "../../design-system";
 import { MODE_META } from "../../intake/modes";
 import { compileCommandFor } from "../../intake/request";
+import { isAuthoringEnabled } from "../../platform";
 import {
   EditorialLayout,
   InstrumentLayout,
@@ -311,14 +312,16 @@ export function CoursePlayerPage({
           >
             Back to courses
           </button>
-          <button
-            type="button"
-            className="al-intake-btn"
-            data-variant="ghost"
-            onClick={() => navigate("/new")}
-          >
-            Configure a new course
-          </button>
+          {isAuthoringEnabled() ? (
+            <button
+              type="button"
+              className="al-intake-btn"
+              data-variant="ghost"
+              onClick={() => navigate("/new")}
+            >
+              Configure a new course
+            </button>
+          ) : null}
         </div>
       </main>
     );

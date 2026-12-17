@@ -1,11 +1,56 @@
-import React from "react";
+import React, { useMemo, useState } from "react";
 import type { CourseManifest } from "@atelier/schema";
+import { isDesktopRuntime } from "../../platform";
 import { useCourseRuntime } from "../../runtime/CourseRuntimeContext";
 
 type FeynmanBlockData = Extract<
   CourseManifest["nodes"][number]["blocks"][number],
   { kind: "feynman-challenger" }
 >;
+
+const STOP_WORDS = new Set([
+  "the",
+  "and",
+  "for",
+  "with",
+  "that",
+  "this",
+  "from",
+  "into",
+  "when",
+  "what",
+  "how",
+  "why",
+  "your",
+  "about",
+  "each",
+  "mentions",
+  "explains",
+  "describes",
+  "covers",
+]);
+
+function extractKeyTerms(point: string): string[] {
+  return point
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((token) => token.length >= 4 && !STOP_WORDS.has(token));
+}
+
+function evaluateStaticSelfCheck(
+  explanation: string,
+  probeResponses: Record<number, string>,
+  rubricKeyPoints: string[],
+): Array<{ index: number; point: string; matchedTerms: string[]; covered: boolean }> {
+  const combined = `${explanation} ${Object.values(probeResponses).join(" ")}`.toLowerCase();
+  return rubricKeyPoints.map((point, index) => {
+    const terms = extractKeyTerms(point);
+    const matchedTerms = terms.filter((term) => combined.includes(term));
+    const covered =
+      terms.length > 0 && matchedTerms.length >= Math.min(2, terms.length);
+    return { index, point, matchedTerms, covered };
+  });
+}
 
 export function FeynmanChallengerBlock({
   nodeId,
@@ -18,12 +63,24 @@ export function FeynmanChallengerBlock({
 }) {
   const { getFeynmanState, setFeynmanState } = useCourseRuntime();
   const state = getFeynmanState(blockKey);
+  const desktopRuntime = isDesktopRuntime();
+  const [selfCheckRun, setSelfCheckRun] = useState(false);
 
   const checkedSet = new Set(state.checkedRubricIndices);
   const rubricTotal = block.rubricKeyPoints.length;
   const rubricChecked = checkedSet.size;
   const explanationReady = state.explanation.trim().length > 0;
   const isComplete = explanationReady && rubricChecked >= rubricTotal;
+
+  const selfCheckResults = useMemo(
+    () =>
+      evaluateStaticSelfCheck(
+        state.explanation,
+        state.probeResponses,
+        block.rubricKeyPoints,
+      ),
+    [block.rubricKeyPoints, state.explanation, state.probeResponses],
+  );
 
   const toggleRubricPoint = (idx: number) => {
     const next = new Set(state.checkedRubricIndices);
@@ -53,11 +110,16 @@ export function FeynmanChallengerBlock({
   return (
     <section
       className="al-feynman"
+      data-runtime={desktopRuntime ? "desktop" : "static-self-check"}
       aria-label={`Feynman Teach-Back Challenger: ${block.persona}`}
     >
       <div className="al-feynman__head">
         <div>
-          <span className="al-feynman__eyebrow">TEACH-BACK · FEYNMAN CHALLENGER</span>
+          <span className="al-feynman__eyebrow">
+            {desktopRuntime
+              ? "TEACH-BACK · FEYNMAN CHALLENGER · DESKTOP STUDIO"
+              : "TEACH-BACK · STATIC SOCRATIC SELF-CHECK"}
+          </span>
           <h3 className="al-feynman__persona">{block.persona}</h3>
         </div>
         <span
@@ -69,6 +131,17 @@ export function FeynmanChallengerBlock({
           {isComplete ? " · VERIFIED" : ""}
         </span>
       </div>
+
+      {!desktopRuntime ? (
+        <p
+          className="al-feynman__fallback-notice"
+          data-testid="feynman-static-fallback"
+        >
+          <strong>Static Socratic Self-Check</strong> — No live Desktop Studio
+          runtime detected. Draft your explanation, work through each edge-case
+          probe below, and verify every rubric invariant locally.
+        </p>
+      ) : null}
 
       <blockquote className="al-feynman__challenge">
         “{block.openingChallenge}”
@@ -142,11 +215,43 @@ export function FeynmanChallengerBlock({
       <div className="al-feynman__rubric">
         <div className="al-feynman__subhead">
           <span>SELF-AUDIT RUBRIC</span>
-          <span>Check each key point covered in your response</span>
+          {!desktopRuntime ? (
+            <button
+              type="button"
+              className="al-course-btn"
+              disabled={!explanationReady}
+              onClick={() => setSelfCheckRun(true)}
+            >
+              Run Socratic Self-Check
+            </button>
+          ) : (
+            <span>Check each key point covered in your response</span>
+          )}
         </div>
+
+        {!desktopRuntime && selfCheckRun ? (
+          <div
+            className="al-feynman__selfcheck"
+            role="status"
+            aria-live="polite"
+            data-testid="feynman-selfcheck-summary"
+          >
+            <span>
+              Coverage scan:{" "}
+              {String(selfCheckResults.filter((r) => r.covered).length).padStart(
+                2,
+                "0",
+              )}
+              /{String(rubricTotal).padStart(2, "0")} rubric checkpoints detected
+              in your written response. Confirm each point manually below.
+            </span>
+          </div>
+        ) : null}
+
         <ul className="al-feynman__rubric-list">
           {block.rubricKeyPoints.map((point, idx) => {
             const checked = checkedSet.has(idx);
+            const scan = selfCheckResults[idx];
             return (
               <li key={point} className="al-feynman__rubric-item">
                 <label className="al-feynman__rubric-label">
@@ -156,6 +261,14 @@ export function FeynmanChallengerBlock({
                     onChange={() => toggleRubricPoint(idx)}
                   />
                   <span>{point}</span>
+                  {!desktopRuntime && selfCheckRun && scan ? (
+                    <span
+                      className="al-feynman__scan-tag"
+                      data-covered={scan.covered ? "true" : "false"}
+                    >
+                      {scan.covered ? "DETECTED" : "REVIEW"}
+                    </span>
+                  ) : null}
                 </label>
               </li>
             );

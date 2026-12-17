@@ -11,11 +11,15 @@
   "scripts": {
     "dev": "pnpm --filter @atelier/player-app dev",
     "build": "pnpm --filter @atelier/player-app build",
+    "build:player-template": "pnpm --filter @atelier/player-app build:static",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build",
     "check": "tsc --noEmit && tsx scripts/validate-courses.ts",
     "test": "vitest",
     "test:run": "vitest run"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
     "@testing-library/jest-dom": "6.9.1",
     "@testing-library/react": "^16.2.0",
     "@types/node": "^22.10.0",

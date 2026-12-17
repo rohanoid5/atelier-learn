@@ -2,6 +2,13 @@ import React, { useEffect, useMemo, useState } from "react";
 import { MODE_PRESETS } from "../intake/modes";
 import { loadDraft, saveDraft } from "../intake/request";
 import { STUDIO_META } from "../intake/studios";
+import {
+  formatRouteHref,
+  getStorageAdapter,
+  isAuthoringEnabled,
+  isDesktopRuntime,
+  isStaticSiteMode,
+} from "../platform";
 import { listCompiledCourses } from "../runtime/courseRegistry";
 import type { CourseSummary } from "../server/courseBridge";
 
@@ -11,10 +18,50 @@ type LoadState =
   | { status: "error"; message: string };
 
 export function HomePage({ navigate }: { navigate: (path: string) => void }) {
-  const [state, setState] = useState<LoadState>({ status: "loading" });
+  const staticSite = isStaticSiteMode();
+  const authoringEnabled = isAuthoringEnabled();
+  const desktopRuntime = isDesktopRuntime();
+  const [state, setState] = useState<LoadState>(() =>
+    staticSite ? { status: "ready", courses: [] } : { status: "loading" },
+  );
 
   useEffect(() => {
     let cancelled = false;
+
+    if (staticSite) {
+      setState({ status: "ready", courses: [] });
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    if (desktopRuntime) {
+      void getStorageAdapter()
+        .listCourseCatalog()
+        .then((catalog) => {
+          if (cancelled) return;
+          setState({
+            status: "ready",
+            courses: catalog.map((item) => ({
+              slug: item.slug,
+              hasRequest: item.hasRequest,
+              hasManifest: item.hasManifest,
+              topic: item.topic,
+              preferredStudio: item.preferredStudio,
+              updatedAt: item.updatedAt,
+            })),
+          });
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setState({ status: "ready", courses: [] });
+          }
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
+
     fetch("/api/courses")
       .then(async (res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -23,13 +70,17 @@ export function HomePage({ navigate }: { navigate: (path: string) => void }) {
       })
       .catch(() => {
         if (!cancelled) {
-          setState({ status: "error", message: "Course bridge unavailable — run `pnpm dev` to list courses." });
+          setState({
+            status: "error",
+            message:
+              "Course bridge unavailable — run `pnpm dev` to list courses.",
+          });
         }
       });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [desktopRuntime, staticSite]);
 
   const startWithPreset = (presetId?: string) => {
     const preset = MODE_PRESETS.find((p) => p.id === presetId);
@@ -70,12 +121,21 @@ export function HomePage({ navigate }: { navigate: (path: string) => void }) {
   return (
     <main className="al-home">
       <header className="al-intake__masthead">
-        <span className="al-intake__kicker">Atelier Learn</span>
-        <h1 className="al-intake__title">{isEmpty ? "Start your first study studio" : "Your courses"}</h1>
+        <span className="al-intake__kicker">
+          {staticSite ? "Atelier Learn · Static Player" : "Atelier Learn"}
+        </span>
+        <h1 className="al-intake__title">
+          {isEmpty
+            ? staticSite
+              ? "No compiled courses bundled"
+              : "Start your first study studio"
+            : "Your courses"}
+        </h1>
         {isEmpty ? (
           <p className="al-intake__lede">
-            Pick a topic, a time budget and a learning mix. The intake writes a request the Curriculum Compiler turns
-            into an interactive course grounded in your own sources.
+            {staticSite
+              ? "This read-only static export contains no compiled course manifests yet."
+              : "Pick a topic, a time budget and a learning mix. The intake writes a request the Curriculum Compiler turns into an interactive course grounded in your own sources."}
           </p>
         ) : null}
       </header>
@@ -95,7 +155,7 @@ export function HomePage({ navigate }: { navigate: (path: string) => void }) {
             <li key={c.slug} className="al-home__item">
               {c.hasManifest ? (
                 <a
-                  href={`/course/${c.slug}`}
+                  href={formatRouteHref(`/course/${c.slug}`)}
                   className="al-home__slug al-home__link"
                   onClick={(e) => {
                     e.preventDefault();
@@ -115,7 +175,7 @@ export function HomePage({ navigate }: { navigate: (path: string) => void }) {
               </span>
               {c.hasManifest ? (
                 <a
-                  href={`/course/${c.slug}`}
+                  href={formatRouteHref(`/course/${c.slug}`)}
                   className="al-intake-badge al-home__open"
                   data-tone="pass"
                   onClick={(e) => {
@@ -135,40 +195,58 @@ export function HomePage({ navigate }: { navigate: (path: string) => void }) {
         </ul>
       ) : null}
 
-      <section className="al-home__cta" aria-labelledby="home-cta-h">
-        <h2 id="home-cta-h" className="al-intake__h2">
-          {isEmpty ? "Quick start from a learning mix" : "New study studio"}
-        </h2>
-        <div className="al-intake-presets">
-          {MODE_PRESETS.map((p) => (
-            <button key={p.id} type="button" className="al-intake-preset" onClick={() => startWithPreset(p.id)}>
-              <span className="al-intake-preset__label">{p.label}</span>
-              <span className="al-intake-preset__blurb">{p.blurb}</span>
+      {authoringEnabled ? (
+        <section className="al-home__cta" aria-labelledby="home-cta-h">
+          <h2 id="home-cta-h" className="al-intake__h2">
+            {isEmpty ? "Quick start from a learning mix" : "New study studio"}
+          </h2>
+          <div className="al-intake-presets">
+            {MODE_PRESETS.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                className="al-intake-preset"
+                onClick={() => startWithPreset(p.id)}
+              >
+                <span className="al-intake-preset__label">{p.label}</span>
+                <span className="al-intake-preset__blurb">{p.blurb}</span>
+              </button>
+            ))}
+          </div>
+          <div className="al-intake-actions">
+            <button
+              type="button"
+              className="al-intake-btn"
+              data-variant="primary"
+              onClick={() => navigate("/new")}
+            >
+              Configure a custom course
             </button>
-          ))}
-        </div>
-        <div className="al-intake-actions">
-          <button
-            type="button"
-            className="al-intake-btn"
-            data-variant="primary"
-            onClick={() => navigate("/new")}
-          >
-            Configure a custom course
-          </button>
-          <a
-            href="/kitchen-sink"
-            className="al-intake-btn"
-            data-variant="ghost"
-            onClick={(e) => {
-              e.preventDefault();
-              navigate("/kitchen-sink");
-            }}
-          >
-            Primitives kitchen sink
-          </a>
-        </div>
-      </section>
+            <a
+              href={formatRouteHref("/settings")}
+              className="al-intake-btn"
+              data-variant="ghost"
+              onClick={(e) => {
+                e.preventDefault();
+                navigate("/settings");
+              }}
+            >
+              MCP settings
+            </a>
+            <a
+              href={formatRouteHref("/kitchen-sink")}
+              className="al-intake-btn"
+              data-variant="ghost"
+              onClick={(e) => {
+                e.preventDefault();
+                navigate("/kitchen-sink");
+              }}
+            >
+              Primitives kitchen sink
+            </a>
+          </div>
+        </section>
+      ) : null}
     </main>
   );
 }

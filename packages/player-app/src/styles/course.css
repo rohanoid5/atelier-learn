@@ -957,6 +957,46 @@
   color: var(--status-pass);
 }
 
+.al-feynman__fallback-notice {
+  margin: 0 0 0.75rem;
+  padding: 0.5rem 0.7rem;
+  border-left: 2px solid var(--border-strong);
+  background: var(--surface-canvas);
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--ink-secondary);
+}
+
+.al-feynman__selfcheck {
+  margin-bottom: 0.55rem;
+  padding: 0.45rem 0.65rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-canvas);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-variant-numeric: var(--tabular, tabular-nums);
+  color: var(--ink-secondary);
+}
+
+.al-feynman__scan-tag {
+  margin-left: auto;
+  padding: 0.05rem 0.35rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  font-weight: 600;
+  font-variant-numeric: var(--tabular, tabular-nums);
+  letter-spacing: 0.05em;
+  color: var(--ink-muted);
+}
+
+.al-feynman__scan-tag[data-covered="true"] {
+  border-color: var(--status-pass);
+  color: var(--status-pass);
+}
+
 .al-feynman__challenge {
   margin: 0 0 0.85rem;
   padding: 0.55rem 0.8rem;
