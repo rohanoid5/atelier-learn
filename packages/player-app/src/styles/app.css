@@ -877,6 +877,33 @@ code {
   color: var(--accent-interactive);
 }
 
+.al-spatial__card-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.al-spatial__prov-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.08rem 0.36rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-stage);
+  color: var(--ink-secondary);
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  font-weight: 600;
+  font-variant-numeric: var(--tabular, tabular-nums);
+  letter-spacing: 0.04em;
+}
+
+.al-spatial__prov-badge[data-override="true"] {
+  border-color: var(--provenance-conflict);
+  background: var(--provenance-bg);
+  color: var(--provenance-conflict);
+}
+
 .al-spatial__card-min {
   color: var(--ink-muted);
 }

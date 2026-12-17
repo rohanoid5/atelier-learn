@@ -295,14 +295,29 @@ export function SpatialLayout({
                 >
                   <div className="al-spatial__card-head">
                     <span className="al-spatial__card-code">{node.code}</span>
-                    <span className="al-spatial__card-min">
-                      {node.masteryStatus === "pre-mastered"
-                        ? "PRE · "
-                        : node.masteryStatus === "mastered"
-                          ? "✓ · "
-                          : ""}
-                      {node.isPruned ? "OPT · " : ""}
-                      {node.estimatedMinutes}m
+                    <span className="al-spatial__card-badges">
+                      {node.provenance ? (
+                        <span
+                          className="al-spatial__prov-badge"
+                          data-override={node.provenance.hasOverride ? "true" : "false"}
+                          title={
+                            node.provenance.hasOverride
+                              ? `${node.provenance.count} source citation(s), includes tribal override`
+                              : `${node.provenance.count} authoritative source citation(s)`
+                          }
+                        >
+                          {node.provenance.hasOverride ? "OVR" : "SRC"} · {node.provenance.count}
+                        </span>
+                      ) : null}
+                      <span className="al-spatial__card-min">
+                        {node.masteryStatus === "pre-mastered"
+                          ? "PRE · "
+                          : node.masteryStatus === "mastered"
+                            ? "✓ · "
+                            : ""}
+                        {node.isPruned ? "OPT · " : ""}
+                        {node.estimatedMinutes}m
+                      </span>
                     </span>
                   </div>
                   <div className="al-spatial__card-title">{node.title}</div>
@@ -335,6 +350,14 @@ export function SpatialLayout({
                       {node.isPruned ? (
                         <span className="al-shell-badge" data-status="pruned">
                           OPTIONAL
+                        </span>
+                      ) : null}
+                      {node.provenance ? (
+                        <span
+                          className="al-spatial__prov-badge"
+                          data-override={node.provenance.hasOverride ? "true" : "false"}
+                        >
+                          {node.provenance.hasOverride ? "OVR" : "SRC"} · {node.provenance.count}
                         </span>
                       ) : null}
                       {node.tags.map((tag) => (

@@ -1,0 +1,463 @@
+{
+  "version": "1.0",
+  "compiledAt": "2026-12-17T18:35:00Z",
+  "request": {
+    "slug": "bayesian-ab-testing",
+    "topic": "Bayesian A/B Testing & Decision Theory",
+    "goal": "conceptual-fluency",
+    "timeBudget": {
+      "days": 4,
+      "minutesPerDay": 30
+    },
+    "priorKnowledge": "intermediate",
+    "modeWeights": {
+      "explorable": 55,
+      "make-it-stick": 30,
+      "ultralearning": 15,
+      "deliberate-practice": 0,
+      "teach-back": 0,
+      "bloom-2sigma": 0
+    },
+    "sources": {
+      "useWebSearch": true,
+      "useContext7": false,
+      "confluenceSpaces": [],
+      "jiraProjects": [],
+      "slackChannels": [],
+      "githubRepos": [],
+      "localPaths": []
+    },
+    "preferredStudio": "editorial",
+    "allowDynamicStudioSwitch": true
+  },
+  "citations": [
+    {
+      "id": "cit-gelman-bda3",
+      "sourceType": "paper",
+      "title": "Gelman et al. — Bayesian Data Analysis (3rd ed.), Ch. 2: Beta-Binomial Conjugate Models",
+      "uri": "http://www.stat.columbia.edu/~gelman/book/",
+      "timestamp": "2013-11-01T00:00:00Z",
+      "status": "authoritative"
+    },
+    {
+      "id": "cit-stucchio-vwo",
+      "sourceType": "paper",
+      "title": "Chris Stucchio — Bayesian A/B Testing at VWO: Expected Loss Stopping Rules",
+      "uri": "https://www.chrisstucchio.com/blog/2014/bayesian_ab_decision_rule.html",
+      "timestamp": "2015-05-01T00:00:00Z",
+      "status": "authoritative"
+    },
+    {
+      "id": "cit-miller-peeking",
+      "sourceType": "web",
+      "title": "Evan Miller — How Not To Run an A/B Test (Sequential Peeking Inflation)",
+      "uri": "https://www.evanmiller.org/how-not-to-run-an-ab-test.html",
+      "timestamp": "2010-04-18T00:00:00Z",
+      "status": "authoritative"
+    },
+    {
+      "id": "cit-exp-handbook-2023",
+      "sourceType": "confluence",
+      "title": "Growth Experimentation Handbook v1: Stop whenever P(B > A) > 95% with Beta(1, 1) prior",
+      "uri": "https://wiki.internal.example/spaces/EXP/pages/ab-handbook-v1",
+      "timestamp": "2023-09-12T09:00:00Z",
+      "status": "superseded-by-newer",
+      "conflictNote": "Superseded after low-traffic false winners shipped under flat Beta(1,1) priors."
+    },
+    {
+      "id": "cit-exp-override-2026",
+      "sourceType": "slack",
+      "title": "Slack #exp-council Decision: Require Weakly-Informative Empirical Priors & Expected Loss <= 25 bps",
+      "uri": "https://slack.internal.example/archives/C09EXPCNCL/p1792104800",
+      "timestamp": "2026-10-16T15:20:00Z",
+      "status": "tribal-override",
+      "conflictNote": "Overrides 2023 Handbook v1: P(B > A) alone ignores downside magnitude; ship only when E[max(pA - pB, 0)] falls below the team's loss threshold (epsilon) under an empirical Beta prior."
+    }
+  ],
+  "calibrationQuestions": [
+    {
+      "id": "cal-ab-1",
+      "unlocksNodeId": "beta-prior-intuition",
+      "question": "A conversion rate prior is Beta(alpha=4, beta=36). What are its prior mean and effective pseudo-sample size?",
+      "options": [
+        "Mean 11.1%, effective sample size 36",
+        "Mean 10.0%, effective sample size 40",
+        "Mean 4.0%, effective sample size 40",
+        "Mean 10.0%, effective sample size 32"
+      ],
+      "correctIndex": 1
+    },
+    {
+      "id": "cal-ab-2",
+      "unlocksNodeId": "conjugate-updating",
+      "question": "Starting from Beta(2, 18), a treatment variant observes 30 conversions out of 250 visitors. What is the exact closed-form posterior?",
+      "options": [
+        "Beta(32, 238)",
+        "Beta(32, 268)",
+        "Beta(30, 220)",
+        "Normal(0.12, 0.02)"
+      ],
+      "correctIndex": 0
+    },
+    {
+      "id": "cal-ab-3",
+      "unlocksNodeId": "expected-loss-decisions",
+      "question": "Why does Bayesian decision theory prefer Expected Loss E[max(pA - pB, 0)] < epsilon over stopping purely on P(pB > pA) > 95%?",
+      "options": [
+        "Expected Loss requires no prior distribution",
+        "Expected Loss weights the probability of being wrong by the magnitude of conversion loss if B is actually worse than A",
+        "P(pB > pA) cannot be computed for Beta distributions",
+        "Expected Loss guarantees zero Type-I error under infinite peeking"
+      ],
+      "correctIndex": 1
+    }
+  ],
+  "nodes": [
+    {
+      "id": "beta-prior-intuition",
+      "title": "Beta Priors as Pseudo-Count Beliefs",
+      "dayIndex": 1,
+      "estimatedMinutes": 16,
+      "prerequisites": [],
+      "prunedByTimeBudget": false,
+      "activeModes": ["make-it-stick", "explorable"],
+      "position": { "x": 40, "y": 220 },
+      "blocks": [
+        {
+          "kind": "retrieval-gate",
+          "modeOrigin": "make-it-stick",
+          "timing": "pre-test",
+          "prompt": "Both Beta(2, 18) and Beta(20, 180) share a prior mean conversion rate of 10%. How do they behave differently when the first 50 experiment visitors arrive?",
+          "options": [
+            {
+              "id": "identical-posterior",
+              "label": "They produce identical posteriors because the prior mean is the same",
+              "diagnosticFeedback": "The mean is identical, but the total pseudo-count (alpha + beta) controls prior stiffness."
+            },
+            {
+              "id": "stronger-shrinkage",
+              "label": "Beta(20, 180) acts like 200 historical visitors and pulls early noisy data strongly toward 10%, whereas Beta(2, 18) adapts quickly",
+              "diagnosticFeedback": "Correct: alpha + beta is the effective sample size of the prior—higher totals resist small-sample noise."
+            },
+            {
+              "id": "wider-ci",
+              "label": "Beta(20, 180) produces a wider 95% credible interval because its parameters are larger",
+              "diagnosticFeedback": "Variance shrinks roughly as 1 / (alpha + beta), so larger parameters make the prior much narrower."
+            }
+          ],
+          "correctOptionId": "stronger-shrinkage"
+        },
+        {
+          "kind": "prose",
+          "markdown": "### Encoding Domain Knowledge Without Overfitting\n\nA conversion rate `p` lives strictly on `[0, 1]`, making the **Beta distribution** `Beta(alpha, beta)` its natural belief representation. Think of {{scrub:alpha}} as prior pseudo-conversions and {{scrub:beta}} as prior pseudo-non-conversions.\n\nIts mean is `alpha / (alpha + beta)` and its concentration is `alpha + beta`. Drag {{scrub:alpha}} and {{scrub:beta}} below: notice how a weakly informative prior like `Beta(2, 18)` rules out implausible 80% checkout conversion rates while still letting real experiment traffic dominate.",
+          "citationIds": ["cit-gelman-bda3"]
+        },
+        {
+          "kind": "interactive-widget",
+          "modeOrigin": "explorable",
+          "widgetComponent": "BetaPosteriorExplorer",
+          "caption": "Scrub prior alpha and beta to see how pseudo-count beliefs shape the dashed prior density and pull the posterior distributions.",
+          "initialParams": {
+            "alpha": 2,
+            "beta": 18,
+            "conversionsA": 40,
+            "trialsA": 400,
+            "conversionsB": 52,
+            "trialsB": 400,
+            "lossThresholdBps": 25
+          }
+        }
+      ]
+    },
+    {
+      "id": "conjugate-updating",
+      "title": "Exact Beta-Binomial Conjugate Updating",
+      "dayIndex": 2,
+      "estimatedMinutes": 18,
+      "prerequisites": ["beta-prior-intuition"],
+      "prunedByTimeBudget": false,
+      "activeModes": ["make-it-stick", "explorable"],
+      "position": { "x": 400, "y": 100 },
+      "blocks": [
+        {
+          "kind": "retrieval-gate",
+          "modeOrigin": "make-it-stick",
+          "timing": "interleaved-check",
+          "prompt": "Interleaved Check (Day 1 + Day 2): You set a weakly informative prior Beta(3, 27) and observe 18 conversions in 120 trials for Treatment B. Why does conjugacy eliminate MCMC sampling here?",
+          "options": [
+            {
+              "id": "normal-approx",
+              "label": "Because the Binomial likelihood always approximates a Gaussian at n=120",
+              "diagnosticFeedback": "Conjugacy is exact at every sample size—even n=1—with zero Gaussian approximation."
+            },
+            {
+              "id": "exact-addition",
+              "label": "Multiplying a Beta prior by a Binomial likelihood yields another Beta distribution directly: Beta(3 + 18, 27 + 102) = Beta(21, 129)",
+              "diagnosticFeedback": "Correct: Posterior parameters update by simple integer addition of successes and failures, enabling instant real-time inference."
+            },
+            {
+              "id": "prior-cancels",
+              "label": "The prior terms cancel out after 100 visitors",
+              "diagnosticFeedback": "The prior never disappears; its relative weight simply shrinks as (alpha + beta) / (alpha + beta + n)."
+            }
+          ],
+          "correctOptionId": "exact-addition"
+        },
+        {
+          "kind": "prose",
+          "markdown": "### Posterior = Prior Pseudo-Counts + Observed Data\n\nBecause the Binomial likelihood `p^k (1 - p)^(n - k)` shares the exact algebraic kernel of `Beta(alpha, beta)`, Bayes' theorem collapses to addition:\n\n`p | data ~ Beta(alpha + k, beta + n - k)`\n\nScrub prior {{scrub:alpha}} and {{scrub:beta}} alongside Treatment B's {{scrub:conversionsB}} conversions out of {{scrub:trialsB}} visitors. Watch the posterior mean behave as a precision-weighted blend of prior mean and empirical rate.",
+          "citationIds": ["cit-gelman-bda3"]
+        },
+        {
+          "kind": "interactive-widget",
+          "modeOrigin": "explorable",
+          "widgetComponent": "BetaPosteriorExplorer",
+          "caption": "Exact conjugate updating: adding observed conversions and non-conversions shifts and sharpens the Treatment B posterior relative to the dashed prior.",
+          "initialParams": {
+            "alpha": 3,
+            "beta": 27,
+            "conversionsA": 38,
+            "trialsA": 350,
+            "conversionsB": 51,
+            "trialsB": 350,
+            "lossThresholdBps": 25
+          }
+        }
+      ]
+    },
+    {
+      "id": "credible-intervals-hdi",
+      "title": "95% Credible Intervals vs. Confidence Intervals",
+      "dayIndex": 2,
+      "estimatedMinutes": 16,
+      "prerequisites": ["beta-prior-intuition"],
+      "prunedByTimeBudget": false,
+      "activeModes": ["make-it-stick", "explorable"],
+      "position": { "x": 400, "y": 340 },
+      "blocks": [
+        {
+          "kind": "retrieval-gate",
+          "modeOrigin": "make-it-stick",
+          "timing": "pre-test",
+          "prompt": "A PM reads a 95% Bayesian Credible Interval of [10.4%, 15.8%] for Treatment B. Which plain-English interpretation is strictly valid?",
+          "options": [
+            {
+              "id": "direct-prob",
+              "label": "Given our prior and observed data, there is a 95% probability that Treatment B's true conversion rate lies between 10.4% and 15.8%",
+              "diagnosticFeedback": "Correct: Unlike a frequentist confidence interval (a statement about repeated sampling procedures), a credible interval makes a direct probability statement about p."
+            },
+            {
+              "id": "95-visitors",
+              "label": "95% of future visitors will convert between 10.4% and 15.8% of the time",
+              "diagnosticFeedback": "Individual visitor outcomes are binary (0 or 1); the interval bounds the latent population rate p."
+            },
+            {
+              "id": "p-value-05",
+              "label": "The experiment has already achieved p < 0.05 against Control A",
+              "diagnosticFeedback": "A single variant's credible interval says nothing about significance until compared against Control A's posterior."
+            }
+          ],
+          "correctOptionId": "direct-prob"
+        },
+        {
+          "kind": "prose",
+          "markdown": "### Tail Quantiles & Root-N Concentration\n\nAn equal-tailed **95% Credible Interval** spans from the 2.5th to the 97.5th percentile of the posterior Beta CDF `I_x(alpha_post, beta_post)`. Notice that for small counts or skewed conversion rates, the Beta interval is naturally asymmetric and never crosses below `0%`.\n\nKeep prior {{scrub:alpha}} and {{scrub:beta}} fixed and scrub Treatment B's sample size {{scrub:trialsB}} upward: halving the credible interval width requires roughly **4x** as many visitors (`1 / sqrt(n)` scaling).",
+          "citationIds": ["cit-gelman-bda3"]
+        },
+        {
+          "kind": "interactive-widget",
+          "modeOrigin": "explorable",
+          "widgetComponent": "BetaPosteriorExplorer",
+          "caption": "Shaded 95% Credible Interval band and whisker bounds computed via exact regularized incomplete beta inversion.",
+          "initialParams": {
+            "alpha": 2,
+            "beta": 18,
+            "conversionsA": 18,
+            "trialsA": 180,
+            "conversionsB": 25,
+            "trialsB": 180,
+            "lossThresholdBps": 30
+          }
+        }
+      ]
+    },
+    {
+      "id": "variant-comparison-lift",
+      "title": "Posterior Probability P(B > A) & Relative Lift",
+      "dayIndex": 3,
+      "estimatedMinutes": 18,
+      "prerequisites": ["conjugate-updating"],
+      "prunedByTimeBudget": false,
+      "activeModes": ["make-it-stick", "explorable"],
+      "position": { "x": 760, "y": 100 },
+      "blocks": [
+        {
+          "kind": "retrieval-gate",
+          "modeOrigin": "make-it-stick",
+          "timing": "interleaved-check",
+          "prompt": "Interleaved Check: Control A has posterior Beta(45, 455) and Treatment B has Beta(55, 445). Their 95% credible intervals still overlap substantially. Does overlapping 95% CIs mean P(B > A) is near 50%?",
+          "options": [
+            {
+              "id": "always-50",
+              "label": "Yes—overlapping 95% intervals imply no meaningful probability that B beats A",
+              "diagnosticFeedback": "Common trap: Two independent 95% intervals can overlap substantially even when P(B > A) exceeds 85–90%."
+            },
+            {
+              "id": "integrate-joint",
+              "label": "No—P(B > A) integrates the joint density over pB > pA, which depends on the difference distribution and can still exceed 85%",
+              "diagnosticFeedback": "Correct: Variance of (pB - pA) adds variances, not standard deviations (factor of sqrt(2)), so moderate CI overlap still yields strong P(B > A)."
+            },
+            {
+              "id": "guaranteed-95",
+              "label": "No—whenever B's mean is higher than A's mean, P(B > A) is always above 95%",
+              "diagnosticFeedback": "With small sample sizes, a higher sample mean can easily have P(B > A) around 60–70%."
+            }
+          ],
+          "correctOptionId": "integrate-joint"
+        },
+        {
+          "kind": "prose",
+          "markdown": "### From Two Posteriors to One Win Probability\n\nAssuming independent assignments, the exact probability that Treatment B outperforms Control A is the 1D integral `P(pB > pA) = integral_0^1 f_B(x) * F_A(x) dx`, where `f_B` is Treatment B's Beta PDF and `F_A` is Control A's Beta CDF.\n\nScrub Control A's {{scrub:conversionsA}} / {{scrub:trialsA}} against Treatment B's {{scrub:conversionsB}} / {{scrub:trialsB}} below and watch how rapidly `P(B > A)` climbs once the two curves separate by more than one posterior standard deviation.",
+          "citationIds": ["cit-stucchio-vwo"]
+        },
+        {
+          "kind": "interactive-widget",
+          "modeOrigin": "explorable",
+          "widgetComponent": "BetaPosteriorExplorer",
+          "caption": "Joint posterior comparison showing Control A vs. Treatment B densities, exact P(B > A), and relative lift.",
+          "initialParams": {
+            "alpha": 2,
+            "beta": 18,
+            "conversionsA": 64,
+            "trialsA": 600,
+            "conversionsB": 82,
+            "trialsB": 600,
+            "lossThresholdBps": 20
+          }
+        }
+      ]
+    },
+    {
+      "id": "expected-loss-decisions",
+      "title": "Expected Loss & Risk-Bounded Shipping Rules",
+      "dayIndex": 3,
+      "estimatedMinutes": 16,
+      "prerequisites": ["conjugate-updating", "credible-intervals-hdi"],
+      "prunedByTimeBudget": false,
+      "activeModes": ["make-it-stick", "explorable"],
+      "position": { "x": 760, "y": 340 },
+      "blocks": [
+        {
+          "kind": "retrieval-gate",
+          "modeOrigin": "make-it-stick",
+          "timing": "interleaved-check",
+          "prompt": "Interleaved Check: Why did #exp-council override the 2023 handbook's 'ship at P(B > A) > 95%' rule with an Expected Loss threshold (epsilon <= 25 bps)?",
+          "options": [
+            {
+              "id": "loss-bounds-downside",
+              "label": "Expected Loss E[max(pA - pB, 0)] directly caps the expected conversion rate regret of shipping a worse variant, even when P(B > A) is noisy",
+              "diagnosticFeedback": "Correct: Expected Loss converts statistical uncertainty into business-unit risk (basis points of conversion rate) and stops cleanly when variants are practically tied."
+            },
+            {
+              "id": "faster-p-value",
+              "label": "Expected Loss is mathematically identical to a two-sided t-test p-value",
+              "diagnosticFeedback": "Expected Loss integrates magnitude * probability over the posterior tail; p-values ignore effect-size cost."
+            },
+            {
+              "id": "no-sample-size",
+              "label": "Expected Loss reaches zero after 10 visitors regardless of conversion rates",
+              "diagnosticFeedback": "With tiny sample sizes, wide posterior tails keep Expected Loss well above epsilon until sufficient traffic arrives."
+            }
+          ],
+          "correctOptionId": "loss-bounds-downside"
+        },
+        {
+          "kind": "prose",
+          "markdown": "### Bounding Regret in Basis Points\n\nIf you ship B when A is truly better, your regret is `max(pA - pB, 0)`. Integrating that regret over the joint posterior yields **Expected Loss**: `L(B) = E[max(pA - pB, 0)]`. Notice the exact conservation identity: `L(A) - L(B) = E[pB] - E[pA]`.\n\nAdjust prior {{scrub:alpha}}, {{scrub:beta}}, and the business tolerance {{scrub:lossThresholdBps}} bps below. In the bottom chart, observe how `L(B)` decays below the dashed threshold `epsilon` as traffic scales—telling you exactly when shipping B is risk-bounded.",
+          "citationIds": ["cit-exp-handbook-2023", "cit-exp-override-2026", "cit-stucchio-vwo"]
+        },
+        {
+          "kind": "interactive-widget",
+          "modeOrigin": "explorable",
+          "widgetComponent": "BetaPosteriorExplorer",
+          "caption": "Expected Loss curves across 0.25x–3.0x sample scaling against the dashed business risk threshold epsilon (in basis points).",
+          "initialParams": {
+            "alpha": 4,
+            "beta": 36,
+            "conversionsA": 58,
+            "trialsA": 550,
+            "conversionsB": 72,
+            "trialsB": 550,
+            "lossThresholdBps": 20
+          }
+        }
+      ]
+    },
+    {
+      "id": "sequential-peeking-and-priors",
+      "title": "Optional Stopping, Peeking & Prior Sensitivity",
+      "dayIndex": 4,
+      "estimatedMinutes": 16,
+      "prerequisites": ["variant-comparison-lift", "expected-loss-decisions"],
+      "prunedByTimeBudget": false,
+      "activeModes": ["ultralearning", "make-it-stick"],
+      "position": { "x": 1120, "y": 220 },
+      "blocks": [
+        {
+          "kind": "prose",
+          "markdown": "### Auditing Real Experiment Configs Against Peeking & Flat Priors\n\nFrequentist fixed-horizon `p < 0.05` tests blow up to >25% false-positive rates if teams peek daily. Bayesian Expected Loss stopping degrades much more gracefully—*provided* two guardrails hold: (1) a **calibrated weakly-informative prior** anchored to historical baseline conversion rates rather than `Beta(1, 1)`, and (2) a **minimum traffic burn-in** (covering full weekday/weekend cycles) before evaluating `L(B) <= epsilon`.\n\nIn the production experiment manifest below, diagnose and patch the three configuration faults violating `#exp-council` policy.",
+          "citationIds": ["cit-miller-peeking", "cit-exp-override-2026"]
+        },
+        {
+          "kind": "fault-sandbox",
+          "modeOrigin": "ultralearning",
+          "runtime": "json-payload",
+          "scenarioTitle": "Fix the Checkout Experiment Stopping & Prior Spec",
+          "brokenCode": "{\n  \"experimentId\": \"exp_checkout_oneclick_2026\",\n  \"metric\": \"order_conversion_rate\",\n  \"historicalBaselineRate\": 0.10,\n  \"prior\": { \"alpha\": 1, \"beta\": 1 },\n  \"stoppingRule\": \"p_value_daily_peek\",\n  \"lossThresholdBps\": 150,\n  \"minRunDays\": 1,\n  \"priorSensitivityCheck\": false\n}",
+          "hintLadder": [
+            "Symptom: Early Day-1 traffic spikes triggered premature 'winners' that regressed conversion by -40 bps after full launch.",
+            "Invariant: Anchor the Beta prior near the 10% historical baseline (e.g. alpha=4, beta=36), replace daily p-value peeking with expected_loss <= 25 bps, enforce >= 7 days for weekly seasonality, and enable priorSensitivityCheck.",
+            "Fix: Set prior to {\"alpha\": 4, \"beta\": 36}, stoppingRule: \"expected_loss\", lossThresholdBps: 20, minRunDays: 7, priorSensitivityCheck: true."
+          ],
+          "assertionsDescription": "Patch the experiment config JSON to use a weakly-informative prior centered on the 10% baseline, Expected Loss stopping <= 25 bps, a 7-day minimum seasonality window, and prior sensitivity auditing."
+        },
+        {
+          "kind": "retrieval-gate",
+          "modeOrigin": "make-it-stick",
+          "timing": "interleaved-check",
+          "prompt": "Final Synthesis Check: You observe a small +15 bps lift with 95% credible interval [-20 bps, +50 bps], but Expected Loss L(B) = 8 bps is already below your 25 bps threshold. What does Bayesian decision theory recommend?",
+          "options": [
+            {
+              "id": "ship-bounded-risk",
+              "label": "Safe to ship B (or keep A based on engineering maintenance cost): even if B is slightly worse, expected regret is strictly bounded below your 25 bps tolerance",
+              "diagnosticFeedback": "Correct: Expected Loss lets teams stop wasting weeks trying to resolve tiny ties once downside regret is below epsilon."
+            },
+            {
+              "id": "must-run-forever",
+              "label": "Run the experiment indefinitely until the 95% CI excludes zero",
+              "diagnosticFeedback": "Waiting for statistical separation on a tiny effect wastes months of traffic when regret is already negligible."
+            },
+            {
+              "id": "switch-flat-prior",
+              "label": "Switch to Beta(1, 1) to make the lift look larger",
+              "diagnosticFeedback": "Never change priors post-hoc to manufacture a decision; instead run a sensitivity check across pre-registered priors."
+            }
+          ],
+          "correctOptionId": "ship-bounded-risk"
+        }
+      ]
+    }
+  ],
+  "capstone": {
+    "title": "Ship-or-Kill Memo: Checkout One-Click Experiment",
+    "brief": "Given 14 days of checkout A/B traffic (Control A: 412 / 4,000; Treatment B: 468 / 4,000; historical baseline 10%), author a Bayesian decision memo recommending Ship, Kill, or Extend. Include your empirical Beta prior justification, exact conjugate posteriors, 95% credible intervals, P(B > A), Expected Loss L(B) vs. a 20 bps threshold, and a prior sensitivity audit.",
+    "estimatedMinutes": 20,
+    "evaluationRubric": [
+      "Selects and justifies a weakly-informative empirical Beta(alpha, beta) prior anchored to the 10% historical baseline",
+      "Computes exact closed-form conjugate posteriors Beta(alpha + k, beta + n - k) for both Control A and Treatment B",
+      "Reports 95% Credible Intervals with accurate probabilistic interpretation (no frequentist CI conflation)",
+      "Evaluates both P(B > A) and Expected Loss E[max(pA - pB, 0)] against the 20 bps risk threshold",
+      "Includes a prior sensitivity check (e.g. flat Beta(1,1) vs skeptical prior) and confirms full 7-day seasonality coverage"
+    ]
+  }
+}

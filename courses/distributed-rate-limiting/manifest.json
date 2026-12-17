@@ -1,0 +1,424 @@
+{
+  "version": "1.0",
+  "compiledAt": "2026-12-17T18:30:00Z",
+  "request": {
+    "slug": "distributed-rate-limiting",
+    "topic": "Distributed Rate Limiting with Redis",
+    "goal": "on-call-readiness",
+    "timeBudget": {
+      "days": 3,
+      "minutesPerDay": 45
+    },
+    "priorKnowledge": "intermediate",
+    "modeWeights": {
+      "explorable": 40,
+      "deliberate-practice": 35,
+      "make-it-stick": 25,
+      "ultralearning": 0,
+      "teach-back": 0,
+      "bloom-2sigma": 0
+    },
+    "sources": {
+      "useWebSearch": true,
+      "useContext7": true,
+      "confluenceSpaces": ["EDGE"],
+      "jiraProjects": ["GATEWAY"],
+      "slackChannels": ["#inc-402", "#edge-infra"],
+      "githubRepos": ["acme/edge-gateway"],
+      "localPaths": []
+    },
+    "preferredStudio": "instrument",
+    "allowDynamicStudioSwitch": true
+  },
+  "citations": [
+    {
+      "id": "cit-conf-gateway-2024",
+      "sourceType": "confluence",
+      "title": "EDGE Confluence: API Gateway Rate-Limit Spec v2 (Fixed 60s Window, INCR + EXPIRE)",
+      "uri": "https://wiki.internal.example/spaces/EDGE/pages/rate-limit-spec-v2",
+      "timestamp": "2024-06-14T10:00:00Z",
+      "status": "superseded-by-newer",
+      "conflictNote": "Superseded after Nov 2026 flash-sale boundary burst outage (#inc-402)."
+    },
+    {
+      "id": "cit-slack-inc-402",
+      "sourceType": "slack",
+      "title": "Slack #inc-402 Postmortem: Ban Fixed-Window INCR+EXPIRE; Enforce Atomic Lua Token Bucket / Sliding Log",
+      "uri": "https://slack.internal.example/archives/C04INC402/p1794172500",
+      "timestamp": "2026-11-08T21:15:00Z",
+      "status": "tribal-override",
+      "conflictNote": "Slack #inc-402 (2026-11) overrides the 2024 EDGE Confluence spec: 2x boundary bursts saturated checkout Postgres; all edge limiters must run inside atomic Redis Lua EVALSHA scripts using server TIME() and PEXPIRE."
+    },
+    {
+      "id": "cit-redis-ratelimit-2026",
+      "sourceType": "web",
+      "title": "Redis Tutorial: Build 5 Rate Limiters with Redis (Token Bucket HASH + Lua, Sliding Window Log ZSET + Lua)",
+      "uri": "https://redis.io/tutorials/howtos/ratelimiting/",
+      "timestamp": "2026-03-20T00:00:00Z",
+      "status": "authoritative"
+    },
+    {
+      "id": "cit-redis-lua-2026",
+      "sourceType": "web",
+      "title": "Redis Docs: Scripting with Lua — Atomic Execution & EVALSHA Cache Semantics",
+      "uri": "https://redis.io/docs/latest/develop/programmability/eval-intro/",
+      "timestamp": "2026-02-15T00:00:00Z",
+      "status": "authoritative"
+    },
+    {
+      "id": "cit-pr-edge-741",
+      "sourceType": "github",
+      "title": "PR #741: Co-locate multi-key gateway buckets via Redis Cluster hash tags {tenant_id}",
+      "uri": "https://github.com/acme/edge-gateway/pull/741",
+      "timestamp": "2026-11-18T16:40:00Z",
+      "status": "authoritative"
+    }
+  ],
+  "calibrationQuestions": [
+    {
+      "id": "cal-rl-1",
+      "unlocksNodeId": "window-algorithms",
+      "question": "A fixed-window limiter allows 100 req/min per tenant. What maximum request volume can slip through within a single 2-second span straddling the minute boundary?",
+      "options": [
+        "100 requests, because Redis INCR resets strictly every 60 seconds",
+        "Up to 200 requests (2x limit): 100 at 00:59 and 100 at 01:00",
+        "At most 102 requests due to clock skew between pods",
+        "Unlimited requests because EXPIRE runs asynchronously"
+      ],
+      "correctIndex": 1
+    },
+    {
+      "id": "cal-rl-2",
+      "unlocksNodeId": "redis-lua-atomicity",
+      "question": "Why does calling ZREMRANGEBYSCORE, ZCARD, and ZADD as three separate awaited commands from Node.js pods violate strict rate limits under concurrency?",
+      "options": [
+        "Redis Sorted Sets do not support millisecond timestamps as scores",
+        "Concurrent pods interleave ZCARD reads before any ZADD executes, admitting more requests than the cap (TOCTOU race)",
+        "ZCARD returns an approximate cardinality estimate like HyperLogLog",
+        "Separate commands disable TCP keep-alive and force reconnects"
+      ],
+      "correctIndex": 1
+    },
+    {
+      "id": "cal-rl-3",
+      "unlocksNodeId": "cluster-failover-sharding",
+      "question": "In Redis Cluster, what happens if a Lua script reads keys `rl:tokens:acme` and `rl:meta:acme` without hash tags?",
+      "options": [
+        "Redis automatically proxies the second key across shards with +1ms latency",
+        "The script fails with CROSSSLOT Keys in request don't hash to the same slot",
+        "Redis falls back to non-atomic execution on the replica",
+        "Both keys silently map to slot 0"
+      ],
+      "correctIndex": 1
+    }
+  ],
+  "nodes": [
+    {
+      "id": "window-algorithms",
+      "title": "Token Bucket vs. Sliding Window Log",
+      "dayIndex": 1,
+      "estimatedMinutes": 22,
+      "prerequisites": [],
+      "prunedByTimeBudget": false,
+      "activeModes": ["make-it-stick", "explorable"],
+      "position": { "x": 40, "y": 200 },
+      "blocks": [
+        {
+          "kind": "retrieval-gate",
+          "modeOrigin": "make-it-stick",
+          "timing": "pre-test",
+          "prompt": "During a checkout flash sale, a client fires 60 requests at t=59.8s and 60 more at t=60.2s against a 60 req/min limiter. Which algorithm guarantees no 2x boundary spike while preserving an exact per-request audit trail?",
+          "options": [
+            {
+              "id": "fixed-window",
+              "label": "Fixed Window Counter (STRING INCR + EXPIRE)",
+              "diagnosticFeedback": "Misconception: Fixed windows reset cleanly at t=60.0s, allowing 120 requests in 400ms—the exact failure behind incident #inc-402."
+            },
+            {
+              "id": "sliding-log",
+              "label": "Sliding Window Log (SORTED SET + Lua)",
+              "diagnosticFeedback": "Correct: Evicting entries older than (now - window) on every arrival enforces an exact sliding ceiling with zero boundary doubling."
+            },
+            {
+              "id": "token-bucket-large",
+              "label": "Token Bucket with burst capacity equal to 2x window quota",
+              "diagnosticFeedback": "Partially off: Token Bucket intentionally admits bursts up to its bucket capacity; setting capacity to 2x reintroduces the downstream spike."
+            }
+          ],
+          "correctOptionId": "sliding-log"
+        },
+        {
+          "kind": "prose",
+          "markdown": "### Why Fixed Windows Failed in #inc-402\n\nLegacy gateway docs specified a 60-second `INCR` + `EXPIRE` counter. Under synchronized mobile retries, clients hit the last 500ms of window `N` and the first 500ms of window `N+1`, delivering **2x** peak load to checkout Postgres.\n\nModern Redis limiters choose between two core shapes: a **Token Bucket** stored in a 2-field `HASH` (`tokens`, `last_refill`) that absorbs controlled bursts up to {{scrub:burstCapacity}} tokens while refilling at {{scrub:refillRate}} req/s, and a **Sliding Window Log** stored in a `ZSET` that caps arrivals inside every rolling {{scrub:windowSec}}-second span.",
+          "citationIds": ["cit-conf-gateway-2024", "cit-slack-inc-402", "cit-redis-ratelimit-2026"]
+        },
+        {
+          "kind": "prose",
+          "markdown": "Scrub the incoming burst intensity to {{scrub:spikeIntensity}} req/s below and step through the timeline. Watch how the Token Bucket drains its reserve smoothly before throttling to the steady refill rate, while the Sliding Log enforces a rigid window cap at the cost of storing one `ZSET` member per admitted request.",
+          "citationIds": ["cit-redis-ratelimit-2026"]
+        },
+        {
+          "kind": "interactive-widget",
+          "modeOrigin": "explorable",
+          "widgetComponent": "TokenBucketVsSlidingLogSim",
+          "caption": "Live comparison of Redis Token Bucket (HASH, O(1) memory) vs. Sliding Window Log (ZSET, O(n) memory) under synchronized traffic spikes.",
+          "initialParams": {
+            "burstCapacity": 12,
+            "refillRate": 4,
+            "windowSec": 4,
+            "spikeIntensity": 14
+          }
+        }
+      ]
+    },
+    {
+      "id": "redis-lua-atomicity",
+      "title": "Eliminating Check-Then-Act Races with Redis Lua",
+      "dayIndex": 1,
+      "estimatedMinutes": 25,
+      "prerequisites": ["window-algorithms"],
+      "prunedByTimeBudget": false,
+      "activeModes": ["make-it-stick", "deliberate-practice"],
+      "position": { "x": 400, "y": 100 },
+      "blocks": [
+        {
+          "kind": "retrieval-gate",
+          "modeOrigin": "make-it-stick",
+          "timing": "pre-test",
+          "prompt": "Twelve gateway pods share one Redis primary for a 10 req/s tenant limit. Each pod runs `ZREMRANGEBYSCORE`, awaits `ZCARD`, and if `< 10` calls `ZADD`. Under a simultaneous 25-request burst, how many requests can be admitted?",
+          "options": [
+            {
+              "id": "exactly-10",
+              "label": "Exactly 10, because Redis processes commands on a single main thread",
+              "diagnosticFeedback": "Single-threaded execution makes each individual command atomic, NOT the multi-round-trip sequence across pods."
+            },
+            {
+              "id": "up-to-25",
+              "label": "Up to all 25 requests, because every pod reads ZCARD=0 before any pod writes ZADD",
+              "diagnosticFeedback": "Correct: This classic TOCTOU (time-of-check to time-of-use) race is why rate-limit check-and-mutate logic must run inside a single Lua script."
+            },
+            {
+              "id": "at-most-12",
+              "label": "At most 12 (one per pod), because each pod serializes its own socket",
+              "diagnosticFeedback": "Async Node.js/Go event loops pipeline concurrent tenant requests over the same socket pool, so even one pod can oversubscribe."
+            }
+          ],
+          "correctOptionId": "up-to-25"
+        },
+        {
+          "kind": "prose",
+          "markdown": "### Atomic Server-Side Execution via `EVALSHA`\n\nRedis executes an entire Lua 5.1 script atomically—no other client command can interleave until the script returns. Passing all dynamic key names through `KEYS[]` and numeric limits through `ARGV[]` keeps the script cluster-safe and cacheable via `SCRIPT LOAD` + `EVALSHA`.\n\nTwo production invariants from `#inc-402` prevent silent drift: read timestamps from Redis `TIME` (never pod wall clocks that skew by 50–300ms) and refresh `PEXPIRE` on every mutation so idle tenant keys never leak RAM.",
+          "citationIds": ["cit-redis-lua-2026", "cit-slack-inc-402"]
+        },
+        {
+          "kind": "fault-sandbox",
+          "modeOrigin": "deliberate-practice",
+          "runtime": "typescript",
+          "scenarioTitle": "Fix the Non-Atomic Sliding Log Race & Missing TTL",
+          "brokenCode": "export interface RedisClient {\n  zremrangebyscore(key: string, min: number, max: number): Promise<number>;\n  zcard(key: string): Promise<number>;\n  zadd(key: string, score: number, member: string): Promise<number>;\n  evalsha(sha: string, numKeys: number, ...args: (string | number)[]): Promise<[number, number]>;\n}\n\n// FAULT: Three separate round-trips create a TOCTOU race across gateway pods,\n// trust unsynchronized pod Date.now(), and omit PEXPIRE key cleanup.\nexport async function checkSlidingLogLimit(\n  redis: RedisClient,\n  tenantId: string,\n  limit: number,\n  windowMs: number,\n  reqId: string,\n): Promise<{ allowed: boolean; remaining: number }> {\n  const key = `rl:log:{${tenantId}}`;\n  const nowMs = Date.now();\n  await redis.zremrangebyscore(key, 0, nowMs - windowMs);\n  const currentCount = await redis.zcard(key);\n  if (currentCount >= limit) {\n    return { allowed: false, remaining: 0 };\n  }\n  await redis.zadd(key, nowMs, reqId);\n  return { allowed: true, remaining: limit - currentCount - 1 };\n}",
+          "hintLadder": [
+            "Symptom: Under a 50-request parallel spike, 38 requests pass a limit=10 check and keys accumulate forever in Redis memory.",
+            "Invariant: Pruning expired members (ZREMRANGEBYSCORE), checking cardinality (ZCARD), inserting the new request (ZADD), and refreshing key TTL (PEXPIRE) must execute in one atomic Redis Lua script using server redis.call('TIME').",
+            "Fix: Define a single Lua script string (using KEYS[1], ARGV[1]=limit, ARGV[2]=windowMs, ARGV[3]=reqId, redis.call('TIME'), ZREMRANGEBYSCORE, ZCARD, ZADD, PEXPIRE) and invoke redis.evalsha(SLIDING_LOG_SHA, 1, key, limit, windowMs, reqId)."
+          ],
+          "assertionsDescription": "Replace the multi-round-trip zremrangebyscore/zcard/zadd calls with a single atomic redis.evalsha(...) call backed by a Lua script that uses Redis TIME and refreshes PEXPIRE."
+        }
+      ]
+    },
+    {
+      "id": "memory-and-sliding-counters",
+      "title": "Memory Footprint & Sliding Window Counters",
+      "dayIndex": 2,
+      "estimatedMinutes": 25,
+      "prerequisites": ["window-algorithms"],
+      "prunedByTimeBudget": false,
+      "activeModes": ["make-it-stick", "explorable"],
+      "position": { "x": 400, "y": 320 },
+      "blocks": [
+        {
+          "kind": "retrieval-gate",
+          "modeOrigin": "make-it-stick",
+          "timing": "interleaved-check",
+          "prompt": "Interleaved Check (Day 1 + Day 2): You protect 500,000 active API tenants at 100 req/min each. Why can a ZSET Sliding Window Log exhaust Redis memory even if your Lua script is 100% atomic?",
+          "options": [
+            {
+              "id": "lua-overhead",
+              "label": "Each tenant caches its own copy of the Lua bytecode",
+              "diagnosticFeedback": "Lua scripts are cached once globally per Redis instance by SHA1, not per tenant key."
+            },
+            {
+              "id": "zset-linear-memory",
+              "label": "ZSET stores O(n) timestamp members per tenant (~50M entries across 500k tenants), whereas Token Bucket HASH stays O(1)",
+              "diagnosticFeedback": "Correct: At 64–96 bytes per ZSET member, 50M entries consume ~3.5–5 GB of RAM; a 2-field Token Bucket HASH or 2-key Sliding Counter uses constant O(1) memory per tenant."
+            },
+            {
+              "id": "pexpire-slow",
+              "label": "PEXPIRE does not reclaim memory until Redis restarts",
+              "diagnosticFeedback": "Redis actively and lazily expires TTL keys; the memory pressure comes from live in-window members."
+            }
+          ],
+          "correctOptionId": "zset-linear-memory"
+        },
+        {
+          "kind": "prose",
+          "markdown": "### Constant-Memory Trade-Offs at High Tenant Cardinality\n\nWhen tenant counts cross 100k+, `ZSET` memory scales linearly with admitted request volume (`O(n)`). A **Token Bucket** collapses state into one Redis `HASH` with two fields (`tokens`, `ts`), while a **Sliding Window Counter** blends the previous and current fixed-window `STRING` counts weighted by overlap (`prev * (1 - elapsed/W) + curr`).\n\nBelow, the simulation starts in a high-traffic profile: {{scrub:refillRate}} req/s steady rate, {{scrub:burstCapacity}} token burst reserve, and a {{scrub:windowSec}}-second sliding window facing a {{scrub:spikeIntensity}} req/s wave. Compare peak `ZSET` bytes against constant `HASH` storage.",
+          "citationIds": ["cit-redis-ratelimit-2026"]
+        },
+        {
+          "kind": "interactive-widget",
+          "modeOrigin": "explorable",
+          "widgetComponent": "TokenBucketVsSlidingLogSim",
+          "caption": "High-throughput stress preset highlighting ZSET O(n) member growth versus constant 2-field Token Bucket HASH storage.",
+          "initialParams": {
+            "burstCapacity": 20,
+            "refillRate": 8,
+            "windowSec": 6,
+            "spikeIntensity": 22
+          }
+        }
+      ]
+    },
+    {
+      "id": "cluster-failover-sharding",
+      "title": "Redis Cluster Hash Tags & Fail-Open Safety",
+      "dayIndex": 2,
+      "estimatedMinutes": 20,
+      "prerequisites": ["redis-lua-atomicity"],
+      "prunedByTimeBudget": false,
+      "activeModes": ["make-it-stick", "deliberate-practice"],
+      "position": { "x": 760, "y": 100 },
+      "blocks": [
+        {
+          "kind": "retrieval-gate",
+          "modeOrigin": "make-it-stick",
+          "timing": "interleaved-check",
+          "prompt": "Interleaved Check: Your Lua Token Bucket script updates both `rl:bucket:{tenant}` and `rl:audit:{tenant}` atomically. During a Redis shard failover (2.5s election), how should the checkout gateway behave if Redis times out after 15ms?",
+          "options": [
+            {
+              "id": "block-indefinitely",
+              "label": "Retry Redis synchronously for 5 seconds so zero over-limit requests pass",
+              "diagnosticFeedback": "Holding gateway worker threads for 5s exhausts connection pools and turns a 2.5s Redis blip into a full checkout outage."
+            },
+            {
+              "id": "fail-open-local-guard",
+              "label": "Fail open with a fast 15ms timeout plus an in-process fallback token bucket to cap per-pod blast radius",
+              "diagnosticFeedback": "Correct: Failing open preserves revenue availability while a local in-memory limiter absorbs abusive bursts until the new Redis primary promotes."
+            },
+            {
+              "id": "fail-closed-500",
+              "label": "Return HTTP 500 immediately to all tenants",
+              "diagnosticFeedback": "Fail-closed is reserved for security-critical endpoints (login/OTP); checkout APIs prefer fail-open with local guardrails."
+            }
+          ],
+          "correctOptionId": "fail-open-local-guard"
+        },
+        {
+          "kind": "prose",
+          "markdown": "### Slot Co-Location & Degraded-Mode Budgets\n\nRedis Cluster hashes keys across 16,384 CRC16 slots. Wrapping the tenant identifier in curly braces—`rl:tb:{tenant_42}`—forces every key belonging to that tenant onto the same shard so multi-key Lua scripts never raise `CROSSSLOT`.\n\nBecause Redis replication is asynchronous, a primary crash can drop the last few milliseconds of token decrements. Pair a tight client command timeout (`<= 20ms`) with a `failOpen: true` policy and a local per-pod emergency cap so rate-limiter outages never cascade into gateway brownouts.",
+          "citationIds": ["cit-pr-edge-741", "cit-slack-inc-402"]
+        },
+        {
+          "kind": "fault-sandbox",
+          "modeOrigin": "deliberate-practice",
+          "runtime": "json-payload",
+          "scenarioTitle": "Patch the Gateway Cluster & Failover Policy",
+          "brokenCode": "{\n  \"keyTemplate\": \"rl:bucket:tenant_id:endpoint\",\n  \"useEvalSha\": false,\n  \"clockSource\": \"pod-local\",\n  \"redisTimeoutMs\": 2500,\n  \"onRedisError\": \"fail-closed\",\n  \"localFallbackEnabled\": false,\n  \"emitRetryAfterHeader\": false\n}",
+          "hintLadder": [
+            "Symptom: Multi-key scripts throw CROSSSLOT on Redis Cluster, and a 1-second Redis failover triggers 2.5s gateway stalls followed by 100% 5xx errors.",
+            "Invariant: Cluster keys need `{tenant_id}` hash tags, scripts must run via EVALSHA with Redis server TIME, timeouts must stay under 25ms, and checkout gateways fail open with local fallback + Retry-After headers.",
+            "Fix: Set keyTemplate to `rl:bucket:{tenant_id}:endpoint`, useEvalSha: true, clockSource: \"redis-time\", redisTimeoutMs: 15, onRedisError: \"fail-open\", localFallbackEnabled: true, emitRetryAfterHeader: true."
+          ],
+          "assertionsDescription": "Fix the JSON policy to enforce Redis Cluster hash-tag co-location, EVALSHA with server time, sub-25ms timeout, fail-open local fallback, and Retry-After emission."
+        }
+      ]
+    },
+    {
+      "id": "incident-defense-teachback",
+      "title": "On-Call Defense: Architecture Teach-Back",
+      "dayIndex": 3,
+      "estimatedMinutes": 18,
+      "prerequisites": ["memory-and-sliding-counters", "cluster-failover-sharding"],
+      "prunedByTimeBudget": false,
+      "activeModes": ["explorable", "deliberate-practice"],
+      "position": { "x": 760, "y": 320 },
+      "blocks": [
+        {
+          "kind": "prose",
+          "markdown": "### Synthesizing the Post-#inc-402 Runbook\n\nBefore signing off on the production rollout, defend your design to the incident commander. A production-ready explanation connects **algorithmic burst guarantees** (Token Bucket vs. Sliding Log), **server-side atomicity** (Lua `EVALSHA` + `TIME` + `PEXPIRE`), **cluster key topology** (`{tenant}` hash tags), and **degraded-mode behavior** during Redis failover.",
+          "citationIds": ["cit-slack-inc-402", "cit-pr-edge-741"]
+        },
+        {
+          "kind": "feynman-challenger",
+          "modeOrigin": "teach-back",
+          "persona": "Skeptical Staff SRE (#inc-402 Incident Commander)",
+          "openingChallenge": "Why should I approve migrating our API gateway from the simple 2024 fixed-window INCR+EXPIRE spec to an atomic Lua Token Bucket? Walk me through what breaks in production under load and how your new limiter survives a Redis failover.",
+          "edgeCaseProbes": [
+            "What happens if 10,000 mobile clients all hit a single enterprise tenant key `{mega_corp}` at once—doesn't your hash tag create a hot shard in Redis Cluster?",
+            "If Redis primary crashes 50ms after decrementing a tenant's tokens and the replica hasn't received the async write yet, what happens to our quota guarantee—and is that acceptable?",
+            "How do you prevent a client from retrying immediately every 5ms after receiving HTTP 429 and DDoS-ing Redis with rejected EVALSHA calls?"
+          ],
+          "rubricKeyPoints": [
+            "Explains the 2x fixed-window boundary burst mechanism that caused #inc-402",
+            "Justifies atomic Lua EVALSHA with Redis server TIME and PEXPIRE to prevent TOCTOU races and memory leaks",
+            "Contrasts O(1) Token Bucket HASH memory against O(n) ZSET Sliding Window Log memory",
+            "Covers fail-open + local per-pod fallback guardrails and Retry-After / jittered client backoff"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "global-multi-region-gossip",
+      "title": "Global Multi-Region Quota Sync & CRDTs",
+      "dayIndex": 3,
+      "estimatedMinutes": 25,
+      "prerequisites": ["cluster-failover-sharding"],
+      "prunedByTimeBudget": true,
+      "pruneReason": "Pruned to keep the core 3-day x 45m on-call readiness track inside 135m; expand when designing active-active multi-region quota federation.",
+      "activeModes": ["explorable", "make-it-stick"],
+      "position": { "x": 1120, "y": 200 },
+      "blocks": [
+        {
+          "kind": "prose",
+          "markdown": "### Active-Active Regional Quotas Without Cross-Ocean RTTs\n\nRunning synchronous Redis `EVALSHA` calls across continents adds 80–160ms per request. Active-active gateways instead allocate **local regional token pools** per PoP and periodically gossip delta counts (or CRDT G-Counters) every 250–1000ms, trading bounded temporary overshoot (`<= regions * sync_interval * rate`) for sub-millisecond local admission.",
+          "citationIds": ["cit-redis-ratelimit-2026"]
+        },
+        {
+          "kind": "retrieval-gate",
+          "modeOrigin": "make-it-stick",
+          "timing": "interleaved-check",
+          "prompt": "Why do global edge networks prefer local Redis clusters with asynchronous delta gossip over a single globally replicated Redis primary for API rate limiting?",
+          "options": [
+            {
+              "id": "lua-single-region",
+              "label": "Redis Lua scripts cannot run over TLS connections",
+              "diagnosticFeedback": "Lua runs fine over TLS; the bottleneck is speed-of-light cross-region latency and WAN partitions."
+            },
+            {
+              "id": "latency-availability",
+              "label": "Local admission avoids 100ms+ cross-ocean RTTs and survives WAN partitions, accepting a small bounded quota drift during sync windows",
+              "diagnosticFeedback": "Correct: For most APIs, bounded few-percent overshoot during a 500ms gossip window is far better than adding 120ms to every p50 request."
+            },
+            {
+              "id": "exact-zero-drift",
+              "label": "Asynchronous gossip guarantees strict linearizable zero-overshoot limits",
+              "diagnosticFeedback": "Async gossip is eventually consistent; strict linearizability requires synchronous coordination across regions."
+            }
+          ],
+          "correctOptionId": "latency-availability"
+        }
+      ]
+    }
+  ],
+  "capstone": {
+    "title": "Design & Ship the Post-#inc-402 Gateway Rate Limiter",
+    "brief": "Author a production rollout spec and Redis Lua Token Bucket script replacing the superseded 2024 fixed-window gateway limiter for a 300k-tenant checkout API. Specify key schema, EVALSHA deployment, memory budget math, Redis Cluster failover behavior, and HTTP 429 response headers.",
+    "estimatedMinutes": 25,
+    "evaluationRubric": [
+      "Replaces multi-command INCR/EXPIRE with a single atomic Lua EVALSHA script using Redis server TIME() and PEXPIRE",
+      "Uses {tenant_id} Redis Cluster hash tags and addresses hot-tenant mitigation",
+      "Calculates exact O(1) HASH memory per tenant vs O(n) ZSET log memory at 300k tenants",
+      "Configures sub-25ms Redis timeouts with fail-open behavior plus local per-pod emergency token buckets",
+      "Emits standard RateLimit-Remaining and Retry-After headers to prevent synchronized 429 retry storms"
+    ]
+  }
+}

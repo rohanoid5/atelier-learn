@@ -57,6 +57,11 @@ function CoursePlayerShell({
     return map;
   }, [manifest.citations]);
 
+  const citationById = useMemo(
+    () => new Map(manifest.citations.map((c) => [c.id, c])),
+    [manifest.citations],
+  );
+
   const nodeTitleById = useMemo(
     () => new Map(manifest.nodes.map((n) => [n.id, n.title])),
     [manifest.nodes],
@@ -173,6 +178,22 @@ function CoursePlayerShell({
 
       const modeLabels = node.activeModes.map((m) => MODE_META[m].label);
 
+      const nodeCitationIds = new Set<string>();
+      for (const block of node.blocks) {
+        if (block.kind === "prose") {
+          for (const cid of block.citationIds) {
+            nodeCitationIds.add(cid);
+          }
+        }
+      }
+      const nodeHasOverride = [...nodeCitationIds].some(
+        (cid) => citationById.get(cid)?.status === "tribal-override",
+      );
+      const provenance =
+        nodeCitationIds.size > 0
+          ? { count: nodeCitationIds.size, hasOverride: nodeHasOverride }
+          : undefined;
+
       return {
         id: node.id,
         index: idx,
@@ -187,6 +208,7 @@ function CoursePlayerShell({
         masteryStatus,
         isPruned: node.prunedByTimeBudget,
         pruneReason: node.pruneReason,
+        provenance,
         narrative: <div className="al-node-blocks">{narrativeItems}</div>,
         stage:
           stageItems.length > 0 ? (
@@ -195,6 +217,7 @@ function CoursePlayerShell({
       };
     });
   }, [
+    citationById,
     citationNumberById,
     getNodeMastery,
     getRetrievalState,

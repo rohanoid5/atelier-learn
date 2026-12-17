@@ -1,0 +1,29 @@
+{
+  "slug": "bayesian-ab-testing",
+  "topic": "Bayesian A/B Testing & Decision Theory",
+  "goal": "conceptual-fluency",
+  "timeBudget": {
+    "days": 4,
+    "minutesPerDay": 30
+  },
+  "priorKnowledge": "intermediate",
+  "modeWeights": {
+    "explorable": 55,
+    "make-it-stick": 30,
+    "ultralearning": 15,
+    "deliberate-practice": 0,
+    "teach-back": 0,
+    "bloom-2sigma": 0
+  },
+  "sources": {
+    "useWebSearch": true,
+    "useContext7": false,
+    "confluenceSpaces": [],
+    "jiraProjects": [],
+    "slackChannels": [],
+    "githubRepos": [],
+    "localPaths": []
+  },
+  "preferredStudio": "editorial",
+  "allowDynamicStudioSwitch": true
+}

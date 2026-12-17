@@ -2,6 +2,7 @@ import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
+import { setCourseRegistrySource } from "./runtime/courseRegistry";
 
 describe("@atelier/player-app", () => {
   beforeEach(() => {
@@ -101,8 +102,12 @@ describe("@atelier/player-app", () => {
   describe("study studio intake", () => {
     beforeEach(() => {
       window.scrollTo = vi.fn() as unknown as typeof window.scrollTo;
+      setCourseRegistrySource({ manifests: {}, widgets: {} });
     });
-    afterEach(() => vi.unstubAllGlobals());
+    afterEach(() => {
+      setCourseRegistrySource(null);
+      vi.unstubAllGlobals();
+    });
 
     it("shows the intake CTA on the home empty-state and navigates to /new", async () => {
       vi.stubGlobal(

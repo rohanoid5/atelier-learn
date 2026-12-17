@@ -1,0 +1,29 @@
+{
+  "slug": "distributed-rate-limiting",
+  "topic": "Distributed Rate Limiting with Redis",
+  "goal": "on-call-readiness",
+  "timeBudget": {
+    "days": 3,
+    "minutesPerDay": 45
+  },
+  "priorKnowledge": "intermediate",
+  "modeWeights": {
+    "explorable": 40,
+    "deliberate-practice": 35,
+    "make-it-stick": 25,
+    "ultralearning": 0,
+    "teach-back": 0,
+    "bloom-2sigma": 0
+  },
+  "sources": {
+    "useWebSearch": true,
+    "useContext7": true,
+    "confluenceSpaces": ["EDGE"],
+    "jiraProjects": ["GATEWAY"],
+    "slackChannels": ["#inc-402", "#edge-infra"],
+    "githubRepos": ["acme/edge-gateway"],
+    "localPaths": []
+  },
+  "preferredStudio": "instrument",
+  "allowDynamicStudioSwitch": true
+}

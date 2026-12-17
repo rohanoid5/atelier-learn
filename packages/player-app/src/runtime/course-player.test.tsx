@@ -19,6 +19,13 @@ import {
   isReviewDue,
   scheduleNodeReview,
 } from "./spacedReview";
+import {
+  BetaPosteriorExplorer,
+  betaQuantile,
+  computeBayesianDecisionMetrics,
+  regularizedBeta,
+} from "../../../../courses/bayesian-ab-testing/widgets/BetaPosteriorExplorer";
+import { TokenBucketVsSlidingLogSim } from "../../../../courses/distributed-rate-limiting/widgets/TokenBucketVsSlidingLogSim";
 
 function MockPartitionWidget({
   params,
@@ -563,5 +570,73 @@ describe("Multi-Studio Course Runtime Player (/course/:slug)", () => {
     expect(graduated.stage).toBe(3);
     expect(graduated.intervalDays).toBeNull();
     expect(graduated.nextReviewAt).toBeNull();
+  });
+
+  it("renders Spatial node provenance override badges and [OVR] inline chips", async () => {
+    window.history.replaceState(null, "", "/course/kafka-internals?studio=spatial");
+    render(<App />);
+
+    await screen.findByTestId("mock-widget-readout");
+    expect(screen.getAllByText(/OVR · 2/).length).toBeGreaterThan(0);
+    expect(screen.getByText("[OVR]")).toBeInTheDocument();
+  });
+
+  it("renders TokenBucketVsSlidingLogSim and BetaPosteriorExplorer cleanly with exact Bayesian decision math", () => {
+    const onSetParam = vi.fn();
+    render(
+      <TokenBucketVsSlidingLogSim
+        params={{ burstCapacity: 12, refillRate: 4, windowSec: 4, spikeIntensity: 14 }}
+        setParam={onSetParam}
+        resetParams={vi.fn()}
+        initialParams={{ burstCapacity: 12, refillRate: 4, windowSec: 4, spikeIntensity: 14 }}
+        caption="Rate limiter comparison"
+      />,
+    );
+    expect(
+      screen.getByRole("img", { name: /Token Bucket and Sliding Window Log/i }),
+    ).toBeInTheDocument();
+
+    // Verify Beta CDF/quantile inversion & exact expected-loss conservation: L(A) - L(B) = mean(B) - mean(A)
+    const aA = 42;
+    const bA = 378;
+    const aB = 56;
+    const bB = 364;
+    const q025 = betaQuantile(0.025, aB, bB);
+    const q975 = betaQuantile(0.975, aB, bB);
+    expect(regularizedBeta(q025, aB, bB)).toBeCloseTo(0.025, 3);
+    expect(regularizedBeta(q975, aB, bB)).toBeCloseTo(0.975, 3);
+
+    const metrics = computeBayesianDecisionMetrics(aA, bA, aB, bB);
+    const meanA = aA / (aA + bA);
+    const meanB = aB / (aB + bB);
+    expect(metrics.probBBeatsA).toBeGreaterThan(0.9);
+    expect(metrics.expectedLossA - metrics.expectedLossB).toBeCloseTo(
+      meanB - meanA,
+      4,
+    );
+
+    // Clamps edge-case alpha=0, beta=0 gracefully without NaN
+    cleanup();
+    const { container } = render(
+      <BetaPosteriorExplorer
+        params={{
+          alpha: 0,
+          beta: 0,
+          conversionsA: 40,
+          trialsA: 400,
+          conversionsB: 52,
+          trialsB: 400,
+          lossThresholdBps: 25,
+        }}
+        setParam={vi.fn()}
+        resetParams={vi.fn()}
+        initialParams={{ alpha: 2, beta: 18 }}
+        caption="Beta posterior explorer"
+      />,
+    );
+    expect(container.innerHTML).not.toContain("NaN");
+    expect(
+      screen.getByRole("img", { name: /Beta prior to posterior density curves/i }),
+    ).toBeInTheDocument();
   });
 });

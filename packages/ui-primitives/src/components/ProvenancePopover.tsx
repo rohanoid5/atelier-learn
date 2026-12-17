@@ -177,15 +177,12 @@ export function ProvenancePopover({
         aria-label={`Provenance: ${sourceTag} ${dateStr} (${statusLabel})`}
         onClick={() => setOpen((prev) => !prev)}
       >
+        {isConflict ? (
+          <span>{citation.status === "tribal-override" ? "[OVR]" : "[STALE]"}</span>
+        ) : null}
         <span>{sourceTag}</span>
         <span className="al-prov__chip-sep">/</span>
         <span>{dateStr}</span>
-        {isConflict ? (
-          <>
-            <span className="al-prov__chip-sep">Δ</span>
-            <span>{citation.status === "tribal-override" ? "OVERRIDE" : "STALE"}</span>
-          </>
-        ) : null}
       </button>
 
       {/* Instrument & Spatial anchored popover */}

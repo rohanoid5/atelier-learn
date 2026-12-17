@@ -20,6 +20,10 @@ export interface ShellNode {
   masteryStatus?: ShellMasteryStatus;
   isPruned?: boolean;
   pruneReason?: string;
+  provenance?: {
+    count: number;
+    hasOverride: boolean;
+  };
   narrative: React.ReactNode;
   stage?: React.ReactNode;
 }
