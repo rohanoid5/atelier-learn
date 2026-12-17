@@ -1,25 +1,33 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { DesignSystemSwitcher } from "./components/DesignSystemSwitcher";
 import { DesignSystemProvider } from "./design-system";
+import { HomePage } from "./pages/HomePage";
 import { KitchenSinkPage } from "./pages/KitchenSinkPage";
+import { NewCoursePage } from "./pages/new/NewCoursePage";
+import { PREVIEW_FRAME_PATH, PreviewFramePage } from "./pages/new/PreviewFramePage";
+
+function normalizePath(pathname: string): string {
+  return pathname.length > 1 ? pathname.replace(/\/+$/, "") : "/";
+}
 
 function usePathname(): [string, (nextPath: string) => void] {
   const [pathname, setPathname] = useState(() =>
-    typeof window !== "undefined" ? window.location.pathname : "/kitchen-sink",
+    typeof window !== "undefined" ? normalizePath(window.location.pathname) : "/",
   );
 
   useEffect(() => {
-    const onPopState = () => setPathname(window.location.pathname);
+    const onPopState = () => setPathname(normalizePath(window.location.pathname));
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
-  const navigate = (nextPath: string) => {
+  const navigate = useCallback((nextPath: string) => {
     if (typeof window === "undefined") return;
     const search = window.location.search;
-    window.history.replaceState(null, "", `${nextPath}${search}`);
-    setPathname(nextPath);
-  };
+    window.history.pushState(null, "", `${nextPath}${search}`);
+    setPathname(normalizePath(nextPath));
+    window.scrollTo?.(0, 0);
+  }, []);
 
   return [pathname, navigate];
 }
@@ -27,39 +35,58 @@ function usePathname(): [string, (nextPath: string) => void] {
 export function App() {
   const [pathname, navigate] = usePathname();
 
-  useEffect(() => {
-    if (pathname === "/" || pathname === "") {
-      navigate("/kitchen-sink");
-    }
-  }, [pathname, navigate]);
+  if (pathname === PREVIEW_FRAME_PATH) {
+    // Embedded iframe: its studio comes only from ?design= and must not clobber the parent's saved choice.
+    return (
+      <DesignSystemProvider persist={false} hotkeys={false}>
+        <PreviewFramePage />
+      </DesignSystemProvider>
+    );
+  }
 
-  const isKitchenSink =
-    pathname === "/kitchen-sink" || pathname === "/" || pathname === "";
+  let page: React.ReactNode;
+  if (pathname === "/") {
+    page = <HomePage navigate={navigate} />;
+  } else if (pathname === "/new") {
+    page = <NewCoursePage navigate={navigate} />;
+  } else if (pathname === "/kitchen-sink") {
+    page = <KitchenSinkPage />;
+  } else {
+    page = (
+      <main className="al-not-found">
+        <div className="al-not-found__code">404 // ROUTE</div>
+        <h1>Route not found: {pathname}</h1>
+        <p>
+          Go to your{" "}
+          <a
+            href="/"
+            onClick={(e) => {
+              e.preventDefault();
+              navigate("/");
+            }}
+          >
+            courses
+          </a>{" "}
+          or start a{" "}
+          <a
+            href="/new"
+            onClick={(e) => {
+              e.preventDefault();
+              navigate("/new");
+            }}
+          >
+            new study studio
+          </a>
+          .
+        </p>
+      </main>
+    );
+  }
 
   return (
     <DesignSystemProvider>
       <DesignSystemSwitcher />
-      {isKitchenSink ? (
-        <KitchenSinkPage />
-      ) : (
-        <main className="al-not-found">
-          <div className="al-not-found__code">404 // ROUTE</div>
-          <h1>Route not found: {pathname}</h1>
-          <p>
-            Open the live primitives showcase at{" "}
-            <a
-              href="/kitchen-sink"
-              onClick={(e) => {
-                e.preventDefault();
-                navigate("/kitchen-sink");
-              }}
-            >
-              /kitchen-sink
-            </a>
-            .
-          </p>
-        </main>
-      )}
+      {page}
     </DesignSystemProvider>
   );
 }

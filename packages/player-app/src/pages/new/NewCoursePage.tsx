@@ -1,0 +1,802 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ParameterBar, ScrubbableNumber } from "@atelier/ui-primitives";
+import type { DesignStudio, LearningMode } from "@atelier/schema";
+import { isEditableTarget, useDesignSystem } from "../../design-system";
+import {
+  MODE_IDS,
+  MODE_META,
+  MODE_PRESETS,
+  matchPreset,
+  rankModes,
+  setModeWeight,
+  sumWeights,
+} from "../../intake/modes";
+import {
+  BUDGET_LIMITS,
+  DEFAULT_LOCAL_PATH,
+  GOAL_OPTIONS,
+  PRIOR_OPTIONS,
+  buildCourseRequest,
+  clearDraft,
+  compileCommandFor,
+  formatStudyTime,
+  loadDraft,
+  saveDraft,
+  validateCourseRequest,
+  withTopic,
+  type IntakeDraft,
+} from "../../intake/request";
+import { slugify } from "../../intake/slug";
+import { STUDIO_IDS, STUDIO_META, recommendStudio } from "../../intake/studios";
+import {
+  initialPreviewState,
+  isPreviewMessage,
+  previewFrameSrc,
+  type PreviewMessage,
+} from "./PreviewFramePage";
+import { SampleLessonCard, type PreviewState } from "./SampleLessonCard";
+import { TokenListInput } from "./TokenListInput";
+
+const STEPS = [
+  { id: "intake-scope", label: "Scope" },
+  { id: "intake-mixer", label: "Mode Mixer" },
+  { id: "intake-studio", label: "Choose Your Studio" },
+  { id: "intake-preview", label: "Live Preview" },
+  { id: "intake-save", label: "Save Request" },
+] as const;
+
+type SaveState =
+  | { status: "idle" }
+  | { status: "saving" }
+  | { status: "conflict"; path: string }
+  | { status: "saved"; path: string; command: string; copied: boolean }
+  | { status: "error"; message: string };
+
+const REPO_RE = /^[\w.-]+\/[\w.-]+$/;
+
+function Segmented<T extends string>({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: ReadonlyArray<{ id: T; label: string; hint?: string }>;
+  value: T;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div className="al-intake-field">
+      <span className="al-intake-label" id={`seg-${label}`}>
+        {label}
+      </span>
+      <div className="al-intake-segmented" role="radiogroup" aria-labelledby={`seg-${label}`}>
+        {options.map((opt) => (
+          <button
+            key={opt.id}
+            type="button"
+            role="radio"
+            aria-checked={value === opt.id}
+            data-active={value === opt.id ? "true" : "false"}
+            className="al-intake-segmented__opt"
+            onClick={() => onChange(opt.id)}
+          >
+            <span>{opt.label}</span>
+            {opt.hint ? <span className="al-intake-segmented__hint">{opt.hint}</span> : null}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Toggle({
+  label,
+  hint,
+  checked,
+  onChange,
+}: {
+  label: string;
+  hint?: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <label className="al-intake-toggle">
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <span className="al-intake-toggle__text">
+        <span>{label}</span>
+        {hint ? <span className="al-intake-hint">{hint}</span> : null}
+      </span>
+    </label>
+  );
+}
+
+export function NewCoursePage({ navigate }: { navigate: (path: string) => void }) {
+  const { design, mode, setDesign } = useDesignSystem();
+  const [draft, setDraft] = useState<IntakeDraft>(loadDraft);
+  const [preview, setPreview] = useState<PreviewState>(initialPreviewState);
+  const [compare, setCompare] = useState<DesignStudio[]>(() => [design]);
+  const [save, setSave] = useState<SaveState>({ status: "idle" });
+  const [touched, setTouched] = useState(false);
+  const frameRefs = useRef<Partial<Record<DesignStudio, HTMLIFrameElement | null>>>({});
+
+  const update = useCallback((patch: Partial<IntakeDraft>) => {
+    setDraft((prev) => ({ ...prev, ...patch }));
+    setSave((s) => (s.status === "saving" ? s : { status: "idle" }));
+  }, []);
+
+  useEffect(() => saveDraft(draft), [draft]);
+
+  const recommendation = useMemo(
+    () => recommendStudio(draft.weights, draft),
+    [draft.weights, draft.githubRepos, draft.confluenceSpaces],
+  );
+  const studio: DesignStudio = draft.studioTouched ? draft.preferredStudio : recommendation.studio;
+  const request = useMemo(
+    () => buildCourseRequest({ ...draft, preferredStudio: studio }),
+    [draft, studio],
+  );
+  const validation = useMemo(() => validateCourseRequest(request), [request]);
+  const totalMinutes = draft.days * draft.minutesPerDay;
+  const activePreset = matchPreset(draft.weights);
+  const weightTotal = sumWeights(draft.weights);
+  const previewState: PreviewState = { ...preview, topic: draft.topic, weights: draft.weights };
+
+  const lockStudio = useCallback(
+    (s: DesignStudio) => update({ preferredStudio: s, studioTouched: true }),
+    [update],
+  );
+
+  const pickStudio = (s: DesignStudio) => {
+    lockStudio(s);
+    setDesign(s);
+  };
+
+  // In single-pane mode the inline card renders with the page's own tokens, so it tracks the global studio.
+  useEffect(() => {
+    setCompare((prev) => (prev.length === 1 && prev[0] !== design ? [design] : prev));
+  }, [design]);
+
+  const toggleCompare = (s: DesignStudio) => {
+    const next = compare.includes(s) ? compare.filter((x) => x !== s) : [...compare, s];
+    if (next.length === 0) return;
+    const ordered = STUDIO_IDS.filter((id) => next.includes(id));
+    setCompare(ordered);
+    if (ordered.length === 1) setDesign(ordered[0]!);
+  };
+
+  const postToFrames = useCallback(
+    (msg: PreviewMessage, only?: Window | null) => {
+      const targets = only
+        ? [only]
+        : Object.values(frameRefs.current).map((f) => f?.contentWindow ?? null);
+      for (const target of targets) target?.postMessage(msg, window.location.origin);
+    },
+    [],
+  );
+
+  const stateMessage: PreviewMessage = useMemo(
+    () => ({
+      type: "atelier:preview-state",
+      state: { ...preview, topic: draft.topic, weights: draft.weights },
+      lockedStudio: studio,
+    }),
+    [preview, draft.topic, draft.weights, studio],
+  );
+
+  useEffect(() => {
+    if (compare.length > 1) postToFrames(stateMessage);
+  }, [compare.length, postToFrames, stateMessage]);
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin || !isPreviewMessage(event.data)) return;
+      const msg = event.data;
+      if (msg.type === "atelier:preview-ready") {
+        postToFrames(stateMessage, event.source as Window | null);
+      } else if (msg.type === "atelier:preview-change") {
+        setPreview((prev) => ({ ...prev, ...msg.patch }));
+      } else if (msg.type === "atelier:preview-lock") {
+        lockStudio(msg.studio);
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [lockStudio, postToFrames, stateMessage]);
+
+  // Precision Instrument is keyboard-first: J/K step between intake sections.
+  useEffect(() => {
+    if (design !== "instrument") return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey || isEditableTarget(event.target)) return;
+      if (event.key !== "j" && event.key !== "k") return;
+      const tops = STEPS.map((s) => document.getElementById(s.id)?.getBoundingClientRect().top ?? 0);
+      const current = tops.reduce((best, top, i) => (top <= 80 ? i : best), 0);
+      const target = event.key === "j" ? Math.min(current + 1, STEPS.length - 1) : Math.max(current - 1, 0);
+      event.preventDefault();
+      document.getElementById(STEPS[target]!.id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [design]);
+
+  const submit = async (overwrite: boolean) => {
+    setTouched(true);
+    if (!validation.ok) return;
+    setSave({ status: "saving" });
+    try {
+      const res = await fetch(`/api/save-request${overwrite ? "?overwrite=1" : ""}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(request),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        path?: string;
+        compileCommand?: string;
+        issues?: Array<{ path: string; message: string }>;
+        error?: string;
+      };
+      if (res.status === 409) {
+        setSave({ status: "conflict", path: body.path ?? `courses/${request.slug}/request.json` });
+        return;
+      }
+      if (!res.ok) {
+        const detail = body.issues?.map((i) => `${i.path}: ${i.message}`).join("; ");
+        setSave({ status: "error", message: detail || body.error || `HTTP ${res.status}` });
+        return;
+      }
+      const command = body.compileCommand ?? compileCommandFor(request.slug);
+      let copied = false;
+      try {
+        await navigator.clipboard.writeText(command);
+        copied = true;
+      } catch {
+        copied = false;
+      }
+      setSave({ status: "saved", path: body.path ?? "", command, copied });
+    } catch {
+      setSave({
+        status: "error",
+        message: "Disk bridge unreachable. Run `pnpm dev` — the bridge only exists on the Vite dev server.",
+      });
+    }
+  };
+
+  const issueFor = (path: string) =>
+    touched || path === "modeWeights" ? validation.issues.find((i) => i.path === path) : undefined;
+  const topicIssue = draft.topic.length > 0 ? validation.issues.find((i) => i.path === "topic") : issueFor("topic");
+  const slugIssue = draft.slug.length > 0 ? validation.issues.find((i) => i.path === "slug") : issueFor("slug");
+
+  return (
+    <div className="al-intake" data-design-view={design}>
+      <nav className="al-intake__rail" aria-label="Intake steps">
+        <a
+          href="/"
+          className="al-intake__back"
+          onClick={(e) => {
+            e.preventDefault();
+            navigate("/");
+          }}
+        >
+          ← Courses
+        </a>
+        <ol className="al-intake__steps">
+          {STEPS.map((step, i) => (
+            <li key={step.id}>
+              <a href={`#${step.id}`} className="al-intake__step">
+                <span className="al-intake__step-idx">{String(i + 1).padStart(2, "0")}</span>
+                <span>{step.label}</span>
+              </a>
+            </li>
+          ))}
+        </ol>
+        <dl className="al-intake__summary">
+          <div>
+            <dt>Budget</dt>
+            <dd>{formatStudyTime(totalMinutes)}</dd>
+          </div>
+          <div>
+            <dt>Studio</dt>
+            <dd>{STUDIO_META[studio].label}</dd>
+          </div>
+          <div>
+            <dt>Mix</dt>
+            <dd>{activePreset?.label ?? "Custom"}</dd>
+          </div>
+        </dl>
+        {design === "instrument" ? (
+          <p className="al-intake-hint">
+            <kbd className="al-instrument__kbd">J</kbd> / <kbd className="al-instrument__kbd">K</kbd> step
+          </p>
+        ) : null}
+      </nav>
+
+      <main className="al-intake__main">
+        <header className="al-intake__masthead">
+          <span className="al-intake__kicker">New study studio</span>
+          <h1 className="al-intake__title">Compile a course request</h1>
+          <p className="al-intake__lede">
+            Describe what you need to learn and how. This writes <code>courses/&lt;slug&gt;/request.json</code>{" "}
+            for the Curriculum Compiler — nothing is fetched from your sources until you run it.
+          </p>
+        </header>
+
+        {/* 1 — Scope */}
+        <section id="intake-scope" className="al-intake__section" aria-labelledby="intake-scope-h">
+          <h2 id="intake-scope-h" className="al-intake__h2">
+            <span className="al-intake__h2-idx">01</span> Topic, time budget & source scope
+          </h2>
+
+          <div className="al-intake-field">
+            <label className="al-intake-label" htmlFor="intake-topic">
+              Topic
+            </label>
+            <input
+              id="intake-topic"
+              className="al-intake-input al-intake-input--lg"
+              value={draft.topic}
+              placeholder="e.g. Kafka consumer group rebalancing"
+              aria-invalid={topicIssue ? true : undefined}
+              onChange={(e) => setDraft((d) => withTopic(d, e.target.value))}
+            />
+            {topicIssue ? (
+              <p className="al-intake-hint" data-tone="fail">
+                Topic needs at least 3 characters.
+              </p>
+            ) : null}
+          </div>
+
+          <div className="al-intake-field">
+            <label className="al-intake-label" htmlFor="intake-slug">
+              Slug
+            </label>
+            <div className="al-intake-slug">
+              <span className="al-intake-slug__prefix">courses/</span>
+              <input
+                id="intake-slug"
+                className="al-intake-input al-intake-input--mono"
+                value={draft.slug}
+                aria-invalid={slugIssue ? true : undefined}
+                onChange={(e) => update({ slug: slugify(e.target.value), slugEdited: true })}
+              />
+              <span className="al-intake-slug__prefix">/request.json</span>
+              {draft.slugEdited ? (
+                <button
+                  type="button"
+                  className="al-intake-btn"
+                  data-variant="ghost"
+                  onClick={() => update({ slug: slugify(draft.topic), slugEdited: false })}
+                >
+                  Auto
+                </button>
+              ) : null}
+            </div>
+            {slugIssue ? (
+              <p className="al-intake-hint" data-tone="fail">
+                Slug must be lowercase letters, digits and dashes.
+              </p>
+            ) : null}
+          </div>
+
+          <Segmented label="Outcome goal" options={GOAL_OPTIONS} value={draft.goal} onChange={(goal) => update({ goal })} />
+          <Segmented
+            label="Prior knowledge"
+            options={PRIOR_OPTIONS}
+            value={draft.priorKnowledge}
+            onChange={(priorKnowledge) => update({ priorKnowledge })}
+          />
+
+          <div className="al-intake-field">
+            <span className="al-intake-label">Time budget</span>
+            <ParameterBar
+              ariaLabel="Time budget"
+              parameters={[
+                {
+                  id: "budget-days",
+                  label: "Days",
+                  value: draft.days,
+                  onChange: (days) => update({ days }),
+                  ...BUDGET_LIMITS.days,
+                  step: 1,
+                  showSlider: true,
+                },
+                {
+                  id: "budget-minutes",
+                  label: "Minutes / day",
+                  value: draft.minutesPerDay,
+                  onChange: (minutesPerDay) => update({ minutesPerDay }),
+                  ...BUDGET_LIMITS.minutesPerDay,
+                  step: 5,
+                  unit: "min",
+                  showSlider: true,
+                },
+              ]}
+              readouts={[
+                { label: "Total study", value: formatStudyTime(totalMinutes), tone: "accent" },
+                { label: "Minutes", value: totalMinutes.toLocaleString() },
+              ]}
+            />
+          </div>
+
+          <fieldset className="al-intake-fieldset">
+            <legend className="al-intake-label">MCP source scope</legend>
+            <p className="al-intake-hint">
+              Retrieval is strictly read-only: the compiler never posts, edits or pushes to these sources.
+            </p>
+            <div className="al-intake-grid2">
+              <Toggle
+                label="Web search"
+                hint="Public docs, papers, RFCs"
+                checked={draft.useWebSearch}
+                onChange={(useWebSearch) => update({ useWebSearch })}
+              />
+              <Toggle
+                label="Context7"
+                hint="Versioned library docs"
+                checked={draft.useContext7}
+                onChange={(useContext7) => update({ useContext7 })}
+              />
+            </div>
+            <div className="al-intake-grid2">
+              <TokenListInput
+                label="Confluence spaces"
+                placeholder="Space key, e.g. PAY"
+                values={draft.confluenceSpaces}
+                onChange={(confluenceSpaces) => update({ confluenceSpaces })}
+              />
+              <TokenListInput
+                label="Jira projects"
+                placeholder="Project key, e.g. INC"
+                values={draft.jiraProjects}
+                onChange={(jiraProjects) => update({ jiraProjects })}
+              />
+              <TokenListInput
+                label="Slack channels"
+                placeholder="#channel"
+                values={draft.slackChannels}
+                onChange={(slackChannels) => update({ slackChannels })}
+              />
+              <TokenListInput
+                label="GitHub repos"
+                placeholder="owner/repo"
+                values={draft.githubRepos}
+                validate={(t) => (REPO_RE.test(t) ? null : "Use owner/repo format.")}
+                onChange={(githubRepos) => update({ githubRepos })}
+              />
+            </div>
+            <TokenListInput
+              label="Local paths"
+              placeholder="./path/to/notes"
+              hint="Relative to the repo root."
+              values={draft.localPaths}
+              suggestions={[DEFAULT_LOCAL_PATH]}
+              onChange={(localPaths) => update({ localPaths })}
+            />
+          </fieldset>
+        </section>
+
+        {/* 2 — Mode mixer */}
+        <section id="intake-mixer" className="al-intake__section" aria-labelledby="intake-mixer-h">
+          <h2 id="intake-mixer-h" className="al-intake__h2">
+            <span className="al-intake__h2-idx">02</span> Pedagogical mode mixer
+          </h2>
+          <div className="al-intake-presets" role="group" aria-label="Mode presets">
+            {MODE_PRESETS.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                className="al-intake-preset"
+                aria-pressed={activePreset?.id === p.id}
+                data-active={activePreset?.id === p.id ? "true" : "false"}
+                onClick={() => update({ weights: { ...p.weights } })}
+              >
+                <span className="al-intake-preset__label">{p.label}</span>
+                <span className="al-intake-preset__blurb">{p.blurb}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="al-intake-stack" role="img" aria-label={`Mode mix totals ${weightTotal}%`}>
+            {rankModes(draft.weights).map((m) =>
+              draft.weights[m] > 0 ? (
+                <span
+                  key={m}
+                  className="al-intake-stack__seg"
+                  data-mode-id={m}
+                  style={{ flexGrow: draft.weights[m] }}
+                  title={`${MODE_META[m].label} ${draft.weights[m]}%`}
+                />
+              ) : null,
+            )}
+          </div>
+
+          <ul className="al-intake-mixer">
+            {MODE_IDS.map((m: LearningMode) => (
+              <li key={m} className="al-intake-mixer__row">
+                <span className="al-intake-mixer__swatch" data-mode-id={m} aria-hidden="true" />
+                <div className="al-intake-mixer__text">
+                  <span className="al-intake-mixer__name">
+                    {MODE_META[m].label} <span className="al-intake-mixer__source">{MODE_META[m].source}</span>
+                  </span>
+                  <span className="al-intake-hint">{MODE_META[m].mechanic}</span>
+                </div>
+                <input
+                  type="range"
+                  className="al-param-bar__slider al-intake-mixer__slider"
+                  aria-label={`${MODE_META[m].label} weight`}
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={draft.weights[m]}
+                  onChange={(e) => update({ weights: setModeWeight(draft.weights, m, Number(e.target.value)) })}
+                />
+                <ScrubbableNumber
+                  label={`${MODE_META[m].label} weight`}
+                  value={draft.weights[m]}
+                  onChange={(v) => update({ weights: setModeWeight(draft.weights, m, v) })}
+                  min={0}
+                  max={100}
+                  step={1}
+                  unit="%"
+                />
+              </li>
+            ))}
+          </ul>
+          <ParameterBar
+            ariaLabel="Mode mix readouts"
+            readouts={[
+              { label: "Total", value: `${weightTotal}%`, tone: weightTotal === 100 ? "pass" : "fail" },
+              { label: "Preset", value: activePreset?.label ?? "Custom" },
+              { label: "Lead mode", value: MODE_META[rankModes(draft.weights)[0]!].emits },
+            ]}
+          />
+        </section>
+
+        {/* 3 — Studio */}
+        <section id="intake-studio" className="al-intake__section" aria-labelledby="intake-studio-h">
+          <h2 id="intake-studio-h" className="al-intake__h2">
+            <span className="al-intake__h2-idx">03</span> Choose your studio
+          </h2>
+          <p className="al-intake__para">
+            Recommended: <strong>{STUDIO_META[recommendation.studio].label}</strong> — {recommendation.reason}
+          </p>
+          <div className="al-intake-studios" role="radiogroup" aria-label="Preferred studio">
+            {STUDIO_IDS.map((s) => (
+              <button
+                key={s}
+                type="button"
+                role="radio"
+                aria-checked={studio === s}
+                data-active={studio === s ? "true" : "false"}
+                className="al-intake-studio"
+                onClick={() => pickStudio(s)}
+              >
+                <span className="al-intake-studio__head">
+                  <span className="al-intake-studio__name">{STUDIO_META[s].label}</span>
+                  {recommendation.studio === s ? <span className="al-intake-badge">Recommended</span> : null}
+                </span>
+                <span className="al-intake-studio__tag">{STUDIO_META[s].tagline}</span>
+              </button>
+            ))}
+          </div>
+          {draft.studioTouched && draft.preferredStudio !== recommendation.studio ? (
+            <button
+              type="button"
+              className="al-intake-btn"
+              data-variant="ghost"
+              onClick={() => update({ studioTouched: false })}
+            >
+              Follow recommendation
+            </button>
+          ) : null}
+
+          <div className="al-intake-table-wrap">
+            <table className="al-intake-matrix">
+              <caption className="al-intake-label">Compare studios</caption>
+              <thead>
+                <tr>
+                  <th scope="col" aria-label="Criterion" />
+                  {STUDIO_IDS.map((s) => (
+                    <th key={s} scope="col" data-active={studio === s ? "true" : "false"}>
+                      {STUDIO_META[s].label}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Pros</th>
+                  {STUDIO_IDS.map((s) => (
+                    <td key={s}>
+                      <ul>
+                        {STUDIO_META[s].pros.map((p) => (
+                          <li key={p}>{p}</li>
+                        ))}
+                      </ul>
+                    </td>
+                  ))}
+                </tr>
+                <tr>
+                  <th scope="row">Cons</th>
+                  {STUDIO_IDS.map((s) => (
+                    <td key={s}>
+                      <ul>
+                        {STUDIO_META[s].cons.map((c) => (
+                          <li key={c}>{c}</li>
+                        ))}
+                      </ul>
+                    </td>
+                  ))}
+                </tr>
+                <tr>
+                  <th scope="row">Ergonomics</th>
+                  {STUDIO_IDS.map((s) => (
+                    <td key={s}>{STUDIO_META[s].ergonomics}</td>
+                  ))}
+                </tr>
+                <tr>
+                  <th scope="row">Best fit</th>
+                  {STUDIO_IDS.map((s) => (
+                    <td key={s}>{STUDIO_META[s].bestFit}</td>
+                  ))}
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <Toggle
+            label="Allow switching studios while studying"
+            hint="Off pins the compiled course to your preferred studio."
+            checked={draft.allowDynamicStudioSwitch}
+            onChange={(allowDynamicStudioSwitch) => update({ allowDynamicStudioSwitch })}
+          />
+        </section>
+
+        {/* 4 — Preview */}
+        <section id="intake-preview" className="al-intake__section al-intake__section--wide" aria-labelledby="intake-preview-h">
+          <h2 id="intake-preview-h" className="al-intake__h2">
+            <span className="al-intake__h2-idx">04</span> Live sample lesson
+          </h2>
+          <div className="al-intake-compare" role="group" aria-label="Studios to compare">
+            <span className="al-intake-label">Compare side-by-side</span>
+            {STUDIO_IDS.map((s) => (
+              <label key={s} className="al-intake-toggle al-intake-toggle--inline">
+                <input
+                  type="checkbox"
+                  checked={compare.includes(s)}
+                  disabled={compare.length === 1 && compare[0] === s}
+                  onChange={() => toggleCompare(s)}
+                />
+                <span>{STUDIO_META[s].label}</span>
+              </label>
+            ))}
+          </div>
+
+          {compare.length === 1 ? (
+            <SampleLessonCard
+              studio={design}
+              state={previewState}
+              locked={studio === design}
+              onChange={(patch) => setPreview((p) => ({ ...p, ...patch }))}
+              onLock={() => lockStudio(design)}
+            />
+          ) : (
+            <div className="al-intake-frames" data-count={compare.length}>
+              {compare.map((s) => (
+                <figure key={s} className="al-intake-frames__pane" data-active={studio === s ? "true" : "false"}>
+                  <figcaption className="al-intake-frames__cap">
+                    <span>{STUDIO_META[s].label}</span>
+                    {studio === s ? <span className="al-intake-badge">Locked</span> : null}
+                  </figcaption>
+                  <iframe
+                    ref={(el) => {
+                      frameRefs.current[s] = el;
+                    }}
+                    title={`${STUDIO_META[s].label} preview`}
+                    src={previewFrameSrc(s, mode)}
+                    className="al-intake-frames__frame"
+                  />
+                </figure>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* 5 — Save */}
+        <section id="intake-save" className="al-intake__section" aria-labelledby="intake-save-h">
+          <h2 id="intake-save-h" className="al-intake__h2">
+            <span className="al-intake__h2-idx">05</span> Save request
+          </h2>
+          <pre className="al-intake-json" aria-label="request.json preview">
+            {JSON.stringify(request, null, 2)}
+          </pre>
+
+          {touched && !validation.ok ? (
+            <ul className="al-intake-issues" role="alert">
+              {validation.issues.map((i) => (
+                <li key={`${i.path}-${i.message}`}>
+                  <code>{i.path}</code> {i.message}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+
+          <div className="al-intake-actions">
+            <button
+              type="button"
+              className="al-intake-btn"
+              data-variant="primary"
+              disabled={save.status === "saving"}
+              onClick={() => void submit(false)}
+            >
+              {save.status === "saving" ? "Saving…" : `Save courses/${draft.slug || "<slug>"}/request.json`}
+            </button>
+            <button
+              type="button"
+              className="al-intake-btn"
+              data-variant="ghost"
+              onClick={() => {
+                clearDraft();
+                setDraft(loadDraft());
+                setTouched(false);
+                setSave({ status: "idle" });
+              }}
+            >
+              Reset form
+            </button>
+          </div>
+
+          <div aria-live="polite">
+            {save.status === "conflict" ? (
+              <div className="al-intake-status" data-tone="conflict">
+                <p>
+                  <code>{save.path}</code> already exists.
+                </p>
+                <button type="button" className="al-intake-btn" data-variant="primary" onClick={() => void submit(true)}>
+                  Overwrite
+                </button>
+                <button type="button" className="al-intake-btn" data-variant="ghost" onClick={() => setSave({ status: "idle" })}>
+                  Cancel
+                </button>
+              </div>
+            ) : null}
+            {save.status === "error" ? (
+              <div className="al-intake-status" data-tone="fail">
+                <p>{save.message}</p>
+              </div>
+            ) : null}
+            {save.status === "saved" ? (
+              <div className="al-intake-status" data-tone="pass">
+                <p>
+                  Wrote <code>{save.path}</code>.{" "}
+                  {save.copied ? "Compile command copied to clipboard:" : "Copy this into your coding agent:"}
+                </p>
+                <input
+                  className="al-intake-input al-intake-input--mono"
+                  readOnly
+                  value={save.command}
+                  aria-label="Compile command"
+                  onFocus={(e) => e.currentTarget.select()}
+                />
+                <button
+                  type="button"
+                  className="al-intake-btn"
+                  data-variant="secondary"
+                  onClick={() => {
+                    navigator.clipboard
+                      ?.writeText(save.command)
+                      .then(() => setSave({ ...save, copied: true }))
+                      .catch(() => undefined);
+                  }}
+                >
+                  Copy again
+                </button>
+              </div>
+            ) : null}
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+}

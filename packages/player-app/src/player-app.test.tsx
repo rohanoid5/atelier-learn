@@ -1,6 +1,6 @@
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 
 describe("@atelier/player-app", () => {
@@ -96,5 +96,81 @@ describe("@atelier/player-app", () => {
     expect(
       screen.getByLabelText(/Expanded node sheet: Fault-Injection Retry Policy Sandbox/i),
     ).toBeInTheDocument();
+  });
+
+  describe("study studio intake", () => {
+    beforeEach(() => {
+      window.scrollTo = vi.fn() as unknown as typeof window.scrollTo;
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("shows the intake CTA on the home empty-state and navigates to /new", async () => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response(JSON.stringify({ courses: [] }), { status: 200 })),
+      );
+      window.history.replaceState(null, "", "/");
+      render(<App />);
+
+      expect(
+        await screen.findByRole("heading", { name: "Start your first study studio" }),
+      ).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: /On-Call Incident Ready/ }));
+
+      expect(window.location.pathname).toBe("/new");
+      expect(screen.getByRole("heading", { name: "Compile a course request" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /On-Call Incident Ready/ })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      // Drill-heavy preset recommends Precision Instrument
+      expect(screen.getByRole("radio", { name: /Precision Instrument.*Recommended/ })).toHaveAttribute(
+        "aria-checked",
+        "true",
+      );
+    });
+
+    it("keeps the mode mix at 100% and posts a valid request to the disk bridge", async () => {
+      const fetchMock = vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              path: "courses/raft-consensus/request.json",
+              compileCommand: "@curriculum-compiler Compile courses/raft-consensus/request.json",
+            }),
+            { status: 201 },
+          ),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+      const writeText = vi.fn(async () => undefined);
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+      window.history.replaceState(null, "", "/new");
+      render(<App />);
+
+      fireEvent.change(screen.getByLabelText("Topic"), { target: { value: "Raft Consensus" } });
+      expect(screen.getByLabelText("Slug")).toHaveValue("raft-consensus");
+
+      fireEvent.change(screen.getByRole("slider", { name: "Teach-Back weight" }), {
+        target: { value: "60" },
+      });
+      const mix = screen.getByRole("region", { name: "Mode mix readouts" });
+      expect(mix).toHaveTextContent("Total100%");
+      expect(mix).toHaveTextContent("PresetCustom");
+
+      fireEvent.click(screen.getByRole("radio", { name: /Spatial Studio/ }));
+      fireEvent.click(screen.getByRole("button", { name: /Save courses\/raft-consensus/ }));
+
+      await waitFor(() =>
+        expect(writeText).toHaveBeenCalledWith(
+          "@curriculum-compiler Compile courses/raft-consensus/request.json",
+        ),
+      );
+      const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+      expect(url).toBe("/api/save-request");
+      const body = JSON.parse(String(init.body));
+      expect(body.preferredStudio).toBe("spatial");
+      expect(body.modeWeights["teach-back"]).toBe(60);
+      expect(document.documentElement.dataset.design).toBe("spatial");
+    });
   });
 });

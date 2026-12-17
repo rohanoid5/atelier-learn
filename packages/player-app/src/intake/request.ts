@@ -1,0 +1,167 @@
+import {
+  CourseRequestSchema,
+  type CourseRequest,
+  type DesignStudio,
+} from "@atelier/schema";
+import { normalizeWeights, sumWeights, type ModeWeights, DEFAULT_WEIGHTS } from "./modes";
+import { slugify } from "./slug";
+
+export type Goal = CourseRequest["goal"];
+export type PriorKnowledge = CourseRequest["priorKnowledge"];
+
+export const GOAL_OPTIONS: ReadonlyArray<{ id: Goal; label: string; hint: string }> = [
+  { id: "conceptual-fluency", label: "Conceptual fluency", hint: "Explain it clearly" },
+  { id: "on-call-readiness", label: "On-call readiness", hint: "Debug it at 3 AM" },
+  { id: "build-from-scratch", label: "Build from scratch", hint: "Ship a working version" },
+  { id: "exam-mastery", label: "Exam mastery", hint: "Pass a formal assessment" },
+];
+
+export const PRIOR_OPTIONS: ReadonlyArray<{ id: PriorKnowledge; label: string }> = [
+  { id: "novice", label: "Novice" },
+  { id: "intermediate", label: "Intermediate" },
+  { id: "senior-adjacent", label: "Senior-adjacent" },
+];
+
+export const BUDGET_LIMITS = {
+  days: { min: 1, max: 60 },
+  minutesPerDay: { min: 15, max: 360 },
+} as const;
+
+export const DEFAULT_LOCAL_PATH = "./local-sources";
+
+export interface IntakeDraft {
+  topic: string;
+  slug: string;
+  slugEdited: boolean;
+  goal: Goal;
+  priorKnowledge: PriorKnowledge;
+  days: number;
+  minutesPerDay: number;
+  weights: ModeWeights;
+  useWebSearch: boolean;
+  useContext7: boolean;
+  confluenceSpaces: string[];
+  jiraProjects: string[];
+  slackChannels: string[];
+  githubRepos: string[];
+  localPaths: string[];
+  preferredStudio: DesignStudio;
+  studioTouched: boolean;
+  allowDynamicStudioSwitch: boolean;
+}
+
+export const EMPTY_DRAFT: IntakeDraft = {
+  topic: "",
+  slug: "",
+  slugEdited: false,
+  goal: "conceptual-fluency",
+  priorKnowledge: "intermediate",
+  days: 5,
+  minutesPerDay: 45,
+  weights: DEFAULT_WEIGHTS,
+  useWebSearch: true,
+  useContext7: true,
+  confluenceSpaces: [],
+  jiraProjects: [],
+  slackChannels: [],
+  githubRepos: [],
+  localPaths: [],
+  preferredStudio: "editorial",
+  studioTouched: false,
+  allowDynamicStudioSwitch: true,
+};
+
+export function withTopic(draft: IntakeDraft, topic: string): IntakeDraft {
+  return draft.slugEdited ? { ...draft, topic } : { ...draft, topic, slug: slugify(topic) };
+}
+
+export function formatStudyTime(totalMinutes: number): string {
+  const h = Math.floor(totalMinutes / 60);
+  const m = totalMinutes % 60;
+  if (h === 0) return `${m}m`;
+  return m === 0 ? `${h}h` : `${h}h ${String(m).padStart(2, "0")}m`;
+}
+
+export function buildCourseRequest(draft: IntakeDraft): CourseRequest {
+  return {
+    slug: draft.slug,
+    topic: draft.topic.trim(),
+    goal: draft.goal,
+    timeBudget: { days: draft.days, minutesPerDay: draft.minutesPerDay },
+    priorKnowledge: draft.priorKnowledge,
+    modeWeights:
+      sumWeights(draft.weights) === 100 ? { ...draft.weights } : normalizeWeights(draft.weights),
+    sources: {
+      useWebSearch: draft.useWebSearch,
+      useContext7: draft.useContext7,
+      confluenceSpaces: draft.confluenceSpaces,
+      jiraProjects: draft.jiraProjects,
+      slackChannels: draft.slackChannels,
+      githubRepos: draft.githubRepos,
+      localPaths: draft.localPaths,
+    },
+    preferredStudio: draft.preferredStudio,
+    allowDynamicStudioSwitch: draft.allowDynamicStudioSwitch,
+  };
+}
+
+export interface RequestValidation {
+  ok: boolean;
+  request?: CourseRequest;
+  issues: Array<{ path: string; message: string }>;
+}
+
+/** Schema validation plus the modeWeights=100 rule enforced by scripts/validate-courses.ts. */
+export function validateCourseRequest(raw: unknown): RequestValidation {
+  const parsed = CourseRequestSchema.safeParse(raw);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      issues: parsed.error.issues.map((i) => ({
+        path: i.path.join(".") || "(root)",
+        message: i.message,
+      })),
+    };
+  }
+  const total = sumWeights(parsed.data.modeWeights);
+  if (total !== 100) {
+    return {
+      ok: false,
+      issues: [{ path: "modeWeights", message: `must sum to 100 (got ${total})` }],
+    };
+  }
+  return { ok: true, request: parsed.data, issues: [] };
+}
+
+export function compileCommandFor(slug: string): string {
+  return `@curriculum-compiler Compile courses/${slug}/request.json`;
+}
+
+const DRAFT_STORAGE_KEY = "atelier.intakeDraft";
+
+export function loadDraft(): IntakeDraft {
+  try {
+    const raw = window.localStorage.getItem(DRAFT_STORAGE_KEY);
+    if (!raw) return EMPTY_DRAFT;
+    const parsed = JSON.parse(raw) as Partial<IntakeDraft>;
+    return { ...EMPTY_DRAFT, ...parsed, weights: { ...EMPTY_DRAFT.weights, ...parsed.weights } };
+  } catch {
+    return EMPTY_DRAFT;
+  }
+}
+
+export function saveDraft(draft: IntakeDraft): void {
+  try {
+    window.localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft));
+  } catch {
+    // Storage unavailable
+  }
+}
+
+export function clearDraft(): void {
+  try {
+    window.localStorage.removeItem(DRAFT_STORAGE_KEY);
+  } catch {
+    // Storage unavailable
+  }
+}

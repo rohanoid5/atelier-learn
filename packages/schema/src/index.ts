@@ -1,5 +1,11 @@
 import { z } from "zod";
 
+export const DesignStudioId = z.enum([
+  "editorial", // Editorial Lab: Long-form serif + wide frameless simulation stages
+  "instrument", // Precision Instrument: High-density split workbench + keyboard rail
+  "spatial", // Spatial Studio: Infinite pan/zoom DAG canvas + inline drafting sheets
+]);
+
 export const LearningModeId = z.enum([
   "ultralearning", // Scott Young: Directness & Isolated Sub-skill Drill
   "make-it-stick", // Brown/Roediger: Pre-test Retrieval & Interleaving
@@ -34,6 +40,9 @@ export const CourseRequestSchema = z.object({
     githubRepos: z.array(z.string()).default([]),
     localPaths: z.array(z.string()).default([]),
   }),
+  preferredStudio: DesignStudioId.default("editorial"),
+  // When false, the player pins the learner to preferredStudio
+  allowDynamicStudioSwitch: z.boolean().default(true),
 });
 
 export const ProvenanceCitationSchema = z.object({
@@ -136,5 +145,8 @@ export const CourseManifestSchema = z.object({
   }),
 });
 
+export type DesignStudio = z.infer<typeof DesignStudioId>;
+export type LearningMode = z.infer<typeof LearningModeId>;
 export type CourseRequest = z.infer<typeof CourseRequestSchema>;
+export type CourseRequestInput = z.input<typeof CourseRequestSchema>;
 export type CourseManifest = z.infer<typeof CourseManifestSchema>;

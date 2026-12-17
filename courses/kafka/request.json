@@ -1,0 +1,29 @@
+{
+  "slug": "kafka",
+  "topic": "Kafka",
+  "goal": "conceptual-fluency",
+  "timeBudget": {
+    "days": 5,
+    "minutesPerDay": 45
+  },
+  "priorKnowledge": "novice",
+  "modeWeights": {
+    "explorable": 40,
+    "teach-back": 20,
+    "make-it-stick": 15,
+    "bloom-2sigma": 10,
+    "ultralearning": 10,
+    "deliberate-practice": 5
+  },
+  "sources": {
+    "useWebSearch": true,
+    "useContext7": true,
+    "confluenceSpaces": [],
+    "jiraProjects": [],
+    "slackChannels": [],
+    "githubRepos": [],
+    "localPaths": []
+  },
+  "preferredStudio": "editorial",
+  "allowDynamicStudioSwitch": true
+}

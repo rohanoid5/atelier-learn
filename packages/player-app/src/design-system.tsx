@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import type { DesignStudio } from "@atelier/schema";
 
-export type DesignLanguage = "editorial" | "instrument" | "spatial";
+export type DesignLanguage = DesignStudio;
 export type ColorMode = "light" | "dark";
 
 interface DesignSystemContextValue {
@@ -23,13 +24,14 @@ const STORAGE_MODE_KEY = "atelier.mode";
 
 const DesignSystemContext = createContext<DesignSystemContextValue | null>(null);
 
-function readInitialDesign(defaultDesign: DesignLanguage): DesignLanguage {
+function readInitialDesign(defaultDesign: DesignLanguage, persist: boolean): DesignLanguage {
   if (typeof window === "undefined") return defaultDesign;
   const params = new URLSearchParams(window.location.search);
   const queryVal = params.get("design");
   if (queryVal && VALID_DESIGNS.has(queryVal)) {
     return queryVal as DesignLanguage;
   }
+  if (!persist) return defaultDesign;
   try {
     const stored = window.localStorage.getItem(STORAGE_DESIGN_KEY);
     if (stored && VALID_DESIGNS.has(stored)) {
@@ -41,13 +43,14 @@ function readInitialDesign(defaultDesign: DesignLanguage): DesignLanguage {
   return defaultDesign;
 }
 
-function readInitialMode(defaultMode: ColorMode): ColorMode {
+function readInitialMode(defaultMode: ColorMode, persist: boolean): ColorMode {
   if (typeof window === "undefined") return defaultMode;
   const params = new URLSearchParams(window.location.search);
   const queryVal = params.get("mode");
   if (queryVal && VALID_MODES.has(queryVal)) {
     return queryVal as ColorMode;
   }
+  if (!persist) return defaultMode;
   try {
     const stored = window.localStorage.getItem(STORAGE_MODE_KEY);
     if (stored && VALID_MODES.has(stored)) {
@@ -70,17 +73,22 @@ export function isEditableTarget(target: EventTarget | null): boolean {
 export function DesignSystemProvider({
   initialDesign = "editorial",
   initialMode = "light",
+  persist = true,
+  hotkeys = true,
   children,
 }: {
   initialDesign?: DesignLanguage;
   initialMode?: ColorMode;
+  /** When false, never read/write localStorage or the URL (used by embedded preview frames). */
+  persist?: boolean;
+  hotkeys?: boolean;
   children: React.ReactNode;
 }) {
   const [design, setDesignState] = useState<DesignLanguage>(() =>
-    readInitialDesign(initialDesign),
+    readInitialDesign(initialDesign, persist),
   );
   const [mode, setModeState] = useState<ColorMode>(() =>
-    readInitialMode(initialMode),
+    readInitialMode(initialMode, persist),
   );
 
   const syncDomAndUrl = useCallback(
@@ -89,6 +97,7 @@ export function DesignSystemProvider({
         document.documentElement.dataset.design = nextDesign;
         document.documentElement.dataset.mode = nextMode;
       }
+      if (!persist) return;
       try {
         window.localStorage.setItem(STORAGE_DESIGN_KEY, nextDesign);
         window.localStorage.setItem(STORAGE_MODE_KEY, nextMode);
@@ -102,7 +111,7 @@ export function DesignSystemProvider({
         window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
       }
     },
-    [],
+    [persist],
   );
 
   useEffect(() => {
@@ -134,6 +143,7 @@ export function DesignSystemProvider({
   }, [design, syncDomAndUrl]);
 
   useEffect(() => {
+    if (!hotkeys) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
       if (isEditableTarget(event.target)) return;
@@ -155,7 +165,7 @@ export function DesignSystemProvider({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [setDesign, toggleMode]);
+  }, [hotkeys, setDesign, toggleMode]);
 
   return (
     <DesignSystemContext.Provider
