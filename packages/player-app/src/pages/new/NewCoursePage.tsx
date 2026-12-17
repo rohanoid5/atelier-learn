@@ -189,12 +189,26 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
     if (compare.length > 1) postToFrames(stateMessage);
   }, [compare.length, postToFrames, stateMessage]);
 
+  const [frameHeights, setFrameHeights] = useState<Partial<Record<DesignStudio, number>>>({});
+  const sharedFrameHeight = useMemo(
+    () =>
+      Math.max(
+        640,
+        ...compare.map((s) => frameHeights[s] ?? 640),
+      ),
+    [compare, frameHeights],
+  );
+
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       if (event.origin !== window.location.origin || !isPreviewMessage(event.data)) return;
       const msg = event.data;
       if (msg.type === "atelier:preview-ready") {
         postToFrames(stateMessage, event.source as Window | null);
+      } else if (msg.type === "atelier:preview-height") {
+        setFrameHeights((prev) =>
+          prev[msg.studio] === msg.height ? prev : { ...prev, [msg.studio]: msg.height },
+        );
       } else if (msg.type === "atelier:preview-change") {
         setPreview((prev) => ({ ...prev, ...msg.patch }));
       } else if (msg.type === "atelier:preview-lock") {
@@ -696,6 +710,7 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
                     title={`${STUDIO_META[s].label} preview`}
                     src={previewFrameSrc(s, mode)}
                     className="al-intake-frames__frame"
+                    style={{ height: `${sharedFrameHeight}px` }}
                   />
                 </figure>
               ))}

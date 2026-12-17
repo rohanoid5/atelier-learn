@@ -264,6 +264,7 @@ code {
 }
 
 .al-editorial__stage-breakout {
+  clear: both;
   width: 100%;
   max-width: var(--stage-measure);
   margin: 1.75rem auto 0;
@@ -464,18 +465,21 @@ code {
 }
 
 .al-instrument__topbar {
+  position: sticky;
+  top: 0;
+  z-index: 80;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  min-height: 3.25rem;
-  padding: 0.5rem 25.5rem 0.5rem 0.9rem;
+  min-height: 3.5rem;
+  padding: 0.55rem 32.5rem 0.55rem 0.9rem;
   border-bottom: 1px solid var(--border-hairline);
   background: var(--surface-elevated);
 }
 
-@media (max-width: 1120px) {
+@media (max-width: 1280px) {
   .al-instrument__topbar {
     padding-top: 3.5rem;
     padding-right: 0.9rem;
@@ -488,6 +492,14 @@ code {
   align-items: center;
   gap: 0.55rem;
   min-width: 0;
+}
+
+.al-instrument__topbar-left {
+  flex: 1 1 200px;
+}
+
+.al-instrument__topbar-right {
+  flex-shrink: 0;
 }
 
 .al-instrument__crumb {
@@ -936,7 +948,7 @@ code {
 
 .al-spatial__sheet {
   width: min(820px, calc(100vw - 4rem));
-  max-height: min(680px, calc(100vh - 13rem));
+  max-height: min(640px, calc(100vh - 15.5rem));
   display: flex;
   flex-direction: column;
   border-radius: var(--radius-md);

@@ -1,4 +1,5 @@
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { CourseManifest } from "@atelier/schema";
 
 export type ProvenanceCitation = CourseManifest["citations"][number];
@@ -30,13 +31,51 @@ export function ProvenancePopover({
 }: ProvenancePopoverProps) {
   const [open, setOpen] = useState(false);
   const [highlighted, setHighlighted] = useState(false);
+  const [popoverPos, setPopoverPos] = useState<{ top: number; left: number } | null>(null);
   const rootRef = useRef<HTMLSpanElement>(null);
+  const chipRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLSpanElement>(null);
   const panelId = useId();
+
+  const updatePopoverPosition = useCallback(() => {
+    const anchor = chipRef.current;
+    if (!anchor) return;
+    const anchorRect = anchor.getBoundingClientRect();
+    const popRect = popoverRef.current?.getBoundingClientRect();
+    const viewportW = window.innerWidth || 1024;
+    const viewportH = window.innerHeight || 768;
+    const gutter = 12;
+    const gap = 6;
+    const popW = popRect && popRect.width > 0 ? popRect.width : Math.min(340, viewportW - gutter * 2);
+    const popH = popRect && popRect.height > 0 ? popRect.height : 240;
+
+    const clampedLeft = Math.max(
+      gutter,
+      Math.min(anchorRect.left, viewportW - popW - gutter),
+    );
+    const fitsBelow = anchorRect.bottom + gap + popH <= viewportH - gutter;
+    const top = fitsBelow
+      ? anchorRect.bottom + gap
+      : Math.max(gutter, anchorRect.top - gap - popH);
+
+    setPopoverPos({ top: Math.round(top), left: Math.round(clampedLeft) });
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setPopoverPos(null);
+      return;
+    }
+    updatePopoverPosition();
+  }, [open, updatePopoverPosition]);
 
   useEffect(() => {
     if (!open) return;
     const handlePointerDown = (event: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
+      const target = event.target as Node;
+      const inRoot = rootRef.current?.contains(target) ?? false;
+      const inPopover = popoverRef.current?.contains(target) ?? false;
+      if (!inRoot && !inPopover) {
         setOpen(false);
       }
     };
@@ -45,13 +84,18 @@ export function ProvenancePopover({
         setOpen(false);
       }
     };
+    const handleReposition = () => updatePopoverPosition();
     document.addEventListener("mousedown", handlePointerDown);
     document.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("resize", handleReposition);
+    window.addEventListener("scroll", handleReposition, true);
     return () => {
       document.removeEventListener("mousedown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("resize", handleReposition);
+      window.removeEventListener("scroll", handleReposition, true);
     };
-  }, [open]);
+  }, [open, updatePopoverPosition]);
 
   const statusLabel = STATUS_LABELS[citation.status];
   const isConflict = citation.status !== "authoritative";
@@ -169,6 +213,7 @@ export function ProvenancePopover({
 
       {/* Instrument & Spatial inline monospace diff chip */}
       <button
+        ref={chipRef}
         type="button"
         className="al-prov__chip"
         data-status={citation.status}
@@ -185,12 +230,25 @@ export function ProvenancePopover({
         <span>{dateStr}</span>
       </button>
 
-      {/* Instrument & Spatial anchored popover */}
-      {open ? (
-        <span role="dialog" aria-label="Source provenance details" className="al-prov__popover">
-          {renderDetails()}
-        </span>
-      ) : null}
+      {/* Instrument & Spatial anchored popover (portaled to body to avoid pane/sheet clipping) */}
+      {open && typeof document !== "undefined"
+        ? createPortal(
+            <span
+              ref={popoverRef}
+              role="dialog"
+              aria-label="Source provenance details"
+              className="al-prov__popover"
+              style={
+                popoverPos
+                  ? { top: `${popoverPos.top}px`, left: `${popoverPos.left}px` }
+                  : undefined
+              }
+            >
+              {renderDetails()}
+            </span>,
+            document.body,
+          )
+        : null}
     </span>
   );
 }

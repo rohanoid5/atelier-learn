@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { DesignStudioId, type DesignStudio } from "@atelier/schema";
 import { useDesignSystem } from "../../design-system";
 import { loadDraft } from "../../intake/request";
@@ -8,6 +8,7 @@ export const PREVIEW_FRAME_PATH = "/new/preview-frame";
 
 export type PreviewMessage =
   | { type: "atelier:preview-ready"; studio: DesignStudio }
+  | { type: "atelier:preview-height"; studio: DesignStudio; height: number }
   | { type: "atelier:preview-state"; state: PreviewState; lockedStudio: DesignStudio }
   | { type: "atelier:preview-change"; patch: Partial<PreviewState> }
   | { type: "atelier:preview-lock"; studio: DesignStudio };
@@ -31,6 +32,7 @@ export function PreviewFramePage() {
   const { design } = useDesignSystem();
   const [state, setState] = useState<PreviewState>(initialPreviewState);
   const [lockedStudio, setLockedStudio] = useState<DesignStudio | null>(null);
+  const mainRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     const post = (msg: PreviewMessage) => window.parent.postMessage(msg, window.location.origin);
@@ -46,10 +48,29 @@ export function PreviewFramePage() {
     return () => window.removeEventListener("message", onMessage);
   }, [design]);
 
+  useEffect(() => {
+    const el = mainRef.current;
+    if (!el) return;
+    const reportHeight = () => {
+      const height = Math.ceil(el.getBoundingClientRect().height);
+      if (height > 0) {
+        window.parent.postMessage(
+          { type: "atelier:preview-height", studio: design, height } satisfies PreviewMessage,
+          window.location.origin,
+        );
+      }
+    };
+    reportHeight();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(reportHeight);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [design, state]);
+
   const send = (msg: PreviewMessage) => window.parent.postMessage(msg, window.location.origin);
 
   return (
-    <main className="al-intake-frame">
+    <main ref={mainRef} className="al-intake-frame">
       <SampleLessonCard
         studio={design}
         state={state}

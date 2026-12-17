@@ -71,10 +71,26 @@ export function SpatialLayout({
     return out;
   }, [activeNodeId, expandedNodeId, nodeMap, nodes]);
 
+  const getSafeTop = useCallback(() => {
+    const el = viewportRef.current;
+    if (!el) return 188;
+    const viewportTop = el.getBoundingClientRect().top;
+    let maxBottom = 88;
+    const overlays = el.querySelectorAll(".al-spatial__header, .al-spatial__top-slot");
+    overlays.forEach((overlay) => {
+      const rect = overlay.getBoundingClientRect();
+      if (rect.height > 0) {
+        maxBottom = Math.max(maxBottom, rect.bottom - viewportTop);
+      }
+    });
+    return Math.max(96, Math.ceil(maxBottom + 14));
+  }, []);
+
   const fitCanvas = useCallback(() => {
     const el = viewportRef.current;
+    const safeTop = getSafeTop();
     if (!el || nodes.length === 0) {
-      setTransform({ x: 64, y: 88, scale: 0.92 });
+      setTransform({ x: 64, y: safeTop, scale: 0.92 });
       return;
     }
     const minX = Math.min(...nodes.map((n) => n.position.x));
@@ -86,32 +102,54 @@ export function SpatialLayout({
     const rect = el.getBoundingClientRect();
     const scale = Math.min(
       1,
-      Math.max(MIN_ZOOM, Math.min((rect.width - 140) / dagW, (rect.height - 200) / dagH)),
+      Math.max(
+        MIN_ZOOM,
+        Math.min((rect.width - 140) / dagW, (rect.height - safeTop - 84) / dagH),
+      ),
     );
     const x = Math.round((rect.width - dagW * scale) / 2 - minX * scale);
-    const y = Math.round(Math.max(88, (rect.height - dagH * scale) / 3 - minY * scale));
+    const y = Math.round(
+      Math.max(safeTop, safeTop + (rect.height - safeTop - 72 - dagH * scale) / 2) -
+        minY * scale,
+    );
     setTransform({ x, y, scale: Number(scale.toFixed(2)) });
-  }, [nodes]);
+  }, [getSafeTop, nodes]);
 
-  const focusNode = useCallback(
-    (nodeId: string) => {
+  const positionNodeBelowHud = useCallback(
+    (nodeId: string, scaleOverride?: number) => {
       const target = nodeMap.get(nodeId);
       const el = viewportRef.current;
-      onSelectNode(nodeId);
-      setExpandedNodeId(nodeId);
       if (!target || !el) return;
       const rect = el.getBoundingClientRect();
-      const targetScale = Math.max(0.85, Math.min(1, transform.scale));
+      if (rect.width === 0 || rect.height === 0) return;
+      const safeTop = getSafeTop();
+      const targetScale = Math.max(0.85, Math.min(1, scaleOverride ?? transform.scale));
       const sheetWidth = Math.min(820, rect.width - 80);
       const nextX = Math.round(
         Math.max(32, (rect.width - sheetWidth * targetScale) / 2) -
           target.position.x * targetScale,
       );
-      const nextY = Math.round(92 - target.position.y * targetScale);
+      const nextY = Math.round(safeTop - target.position.y * targetScale);
       setTransform({ x: nextX, y: nextY, scale: targetScale });
     },
-    [nodeMap, onSelectNode, transform.scale],
+    [getSafeTop, nodeMap, transform.scale],
   );
+
+  const focusNode = useCallback(
+    (nodeId: string) => {
+      onSelectNode(nodeId);
+      setExpandedNodeId(nodeId);
+      positionNodeBelowHud(nodeId);
+    },
+    [onSelectNode, positionNodeBelowHud],
+  );
+
+  const didInitialPositionRef = useRef(false);
+  useEffect(() => {
+    if (didInitialPositionRef.current || !expandedNodeId) return;
+    didInitialPositionRef.current = true;
+    positionNodeBelowHud(expandedNodeId, 0.92);
+  }, [expandedNodeId, positionNodeBelowHud]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
