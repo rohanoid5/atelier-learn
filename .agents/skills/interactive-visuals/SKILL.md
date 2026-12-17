@@ -1,0 +1,13 @@
+---
+name: interactive-visuals
+description: Author high-craft interactive React/SVG/Canvas learning simulations using @atelier/ui-primitives that adapt cleanly across Editorial Lab, Precision Instrument, and Spatial Studio themes without LLM UI clichés.
+---
+
+# Interactive Visualizer Authoring Rules
+
+Every widget in `courses/<slug>/widgets/*.tsx` MUST adhere to these standards:
+
+1. **Compose Primitives Only:** Wrap simulations in `<SimulationFrame title="..." subtitle="..." onReset={...}>` and render controls with `<ParameterBar>` + `<ScrubbableNumber>` from `@atelier/ui-primitives`.
+2. **Token-Driven SVG & Canvas:** Never hardcode hex colors inside SVG paths or strokes. Use CSS variables (`stroke="var(--ink-primary)"`, `fill="var(--accent-subtle)"`, `stroke="var(--accent-interactive)"`) so switching between `editorial`, `instrument`, and `spatial` (and light/dark modes) restyles the graphic instantaneously.
+3. **Tabular Precision:** Any live numeric readout inside SVG `<text>` or HTML overlays must set `style={{ fontVariantNumeric: "tabular-nums", fontFamily: "var(--font-mono)" }}` so values never jitter during 60fps scrubbing.
+4. **Cause-and-Effect Immediacy:** Avoid "Submit / Recalculate" buttons on visualizers. Dragging a parameter or scrubbing a timeline must mutate the visual geometry continuously on the same frame.

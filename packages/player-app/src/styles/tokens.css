@@ -1,0 +1,157 @@
+/* Suggested Google Fonts import in index.html:
+   Newsreader (opsz,wght 6..72, 400..600), Instrument Sans / Inter (400..600),
+   Plus Jakarta Sans (500..700), JetBrains Mono (400..500) */
+
+:root {
+  --tabular: tabular-nums;
+  --transition-fast: 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* ==========================================================================
+   DIRECTION A: EDITORIAL LAB (Stripe Press / Observable / Ciechanowski)
+   ========================================================================== */
+:root[data-design="editorial"],
+:root:not([data-design]) {
+  --font-display: "Newsreader", Georgia, serif;
+  --font-body: "Newsreader", Georgia, serif;
+  --font-ui: "Instrument Sans", "Inter", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --surface-canvas: #FAF8F5;
+  --surface-elevated: #F3EFEA;
+  --surface-stage: #F4F1EC;
+  --ink-primary: #191918;
+  --ink-secondary: #575551;
+  --ink-muted: #8A8680;
+
+  --accent-interactive: #D94E28; /* Vermilion interactive ink */
+  --accent-subtle: rgba(217, 78, 40, 0.10);
+  --provenance-conflict: #B45309;
+  --provenance-bg: #FEF3C7;
+  --status-pass: #15803D;
+  --status-fail: #B91C1C;
+
+  --border-hairline: rgba(25, 25, 24, 0.10);
+  --border-strong: rgba(25, 25, 24, 0.22);
+  --radius-sm: 3px;
+  --radius-md: 6px;
+  --shadow-sheet: none;
+
+  --prose-measure: 680px;
+  --stage-measure: 1080px;
+  --body-size: 1.125rem;
+  --body-leading: 1.72;
+}
+
+:root[data-design="editorial"][data-mode="dark"] {
+  --surface-canvas: #141413;
+  --surface-elevated: #1C1C1A;
+  --surface-stage: #191917;
+  --ink-primary: #ECE9E2;
+  --ink-secondary: #A6A29A;
+  --ink-muted: #6E6B65;
+  --accent-interactive: #EB6841;
+  --accent-subtle: rgba(235, 104, 65, 0.14);
+  --provenance-conflict: #F59E0B;
+  --provenance-bg: rgba(245, 158, 11, 0.12);
+  --border-hairline: rgba(236, 233, 226, 0.10);
+  --border-strong: rgba(236, 233, 226, 0.22);
+}
+
+/* ==========================================================================
+   DIRECTION B: PRECISION INSTRUMENT (Linear / Raycast / Teenage Engineering)
+   ========================================================================== */
+:root[data-design="instrument"] {
+  --font-display: "Inter", system-ui, sans-serif;
+  --font-body: "Inter", system-ui, sans-serif;
+  --font-ui: "Inter", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --surface-canvas: #FFFFFF;
+  --surface-elevated: #F6F7F8;
+  --surface-stage: #FBFBFC;
+  --ink-primary: #0F1012;
+  --ink-secondary: #525866;
+  --ink-muted: #868C98;
+
+  --accent-interactive: #1D4ED8; /* Precision Cobalt */
+  --accent-subtle: rgba(29, 78, 216, 0.08);
+  --provenance-conflict: #D97706;
+  --provenance-bg: rgba(217, 119, 6, 0.10);
+  --status-pass: #059669;
+  --status-fail: #DC2626;
+
+  --border-hairline: rgba(15, 16, 18, 0.08);
+  --border-strong: rgba(15, 16, 18, 0.18);
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --shadow-sheet: 0 1px 2px rgba(0, 0, 0, 0.04);
+
+  --prose-measure: 620px;
+  --stage-measure: 100%;
+  --body-size: 0.9375rem;
+  --body-leading: 1.6;
+}
+
+:root[data-design="instrument"][data-mode="dark"] {
+  --surface-canvas: #0B0C0E;
+  --surface-elevated: #121417;
+  --surface-stage: #0F1114;
+  --ink-primary: #F1F3F5;
+  --ink-secondary: #9BA1AB;
+  --ink-muted: #5F6672;
+  --accent-interactive: #60A5FA;
+  --accent-subtle: rgba(96, 165, 250, 0.12);
+  --border-hairline: rgba(255, 255, 255, 0.07);
+  --border-strong: rgba(255, 255, 255, 0.16);
+}
+
+/* ==========================================================================
+   DIRECTION C: SPATIAL STUDIO (Figma / tldraw / Architectural Drafting Sheet)
+   ========================================================================== */
+:root[data-design="spatial"] {
+  --font-display: "Plus Jakarta Sans", "Inter", system-ui, sans-serif;
+  --font-body: "Inter", system-ui, sans-serif;
+  --font-ui: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --surface-canvas: #EEF0F3;
+  --surface-elevated: #FFFFFF;
+  --surface-stage: #F8F9FB;
+  --ink-primary: #14161A;
+  --ink-secondary: #4E5562;
+  --ink-muted: #7F8794;
+
+  --accent-interactive: #0F766E; /* Drafting Teal */
+  --accent-subtle: rgba(15, 118, 110, 0.10);
+  --provenance-conflict: #C2410C;
+  --provenance-bg: #FFEDD5;
+  --status-pass: #15803D;
+  --status-fail: #B91C1C;
+
+  --border-hairline: rgba(20, 22, 26, 0.09);
+  --border-strong: rgba(20, 22, 26, 0.20);
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --shadow-sheet: 0 8px 24px -4px rgba(15, 23, 42, 0.07), 0 1px 3px rgba(15, 23, 42, 0.05);
+
+  --prose-measure: 640px;
+  --stage-measure: 960px;
+  --body-size: 0.96875rem;
+  --body-leading: 1.65;
+  --canvas-dot: rgba(20, 22, 26, 0.14);
+}
+
+:root[data-design="spatial"][data-mode="dark"] {
+  --surface-canvas: #101215;
+  --surface-elevated: #181B20;
+  --surface-stage: #14171C;
+  --ink-primary: #EDEFF2;
+  --ink-secondary: #9CA3AF;
+  --ink-muted: #646C7A;
+  --accent-interactive: #2DD4BF;
+  --accent-subtle: rgba(45, 212, 191, 0.12);
+  --border-hairline: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --canvas-dot: rgba(255, 255, 255, 0.12);
+}
