@@ -1,0 +1,21 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": {
+      "@atelier/schema": ["packages/schema/src/index.ts"],
+      "@atelier/ui-primitives": ["packages/ui-primitives/src/index.ts"],
+      "@atelier/ui-primitives/styles": ["packages/ui-primitives/src/styles/primitives.css"]
+    }
+  },
+  "include": [
+    "packages/*/src/**/*.ts",
+    "packages/*/src/**/*.tsx",
+    "scripts/**/*.ts",
+    "courses/**/*.ts",
+    "courses/**/*.tsx",
+    "vitest.config.ts",
+    "vitest.setup.ts"
+  ],
+  "exclude": ["node_modules", "**/dist"]
+}
