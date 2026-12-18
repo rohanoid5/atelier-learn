@@ -1,23 +1,85 @@
 import path from "node:path";
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
+import {
+  buildSharedImportMap,
+  isSharedChunkName,
+  SHARED_CHUNK_FILENAMES,
+} from "./src/runtime/shared/importMap";
 import { courseBridgePlugin } from "./src/server/courseBridge";
 
 const appTarget =
   process.env.VITE_APP_TARGET === "static-site" ? "static-site" : "desktop";
 const isStaticSite = appTarget === "static-site";
+const base = isStaticSite ? "./" : "/";
 const tauriDevHost = process.env.TAURI_DEV_HOST;
 
+function atelierSharedImportMapPlugin(assetBase: string): Plugin {
+  let command: "serve" | "build" = "serve";
+  return {
+    name: "atelier-shared-importmap",
+    configResolved(config) {
+      command = config.command;
+    },
+    transformIndexHtml: {
+      order: "post",
+      handler() {
+        const importMap = buildSharedImportMap({
+          mode: command,
+          base: assetBase,
+        });
+        return [
+          {
+            tag: "script",
+            attrs: { type: "importmap" },
+            children: `\n${JSON.stringify(importMap, null, 2)}\n    `,
+            injectTo: "head-prepend",
+          },
+        ];
+      },
+    },
+  };
+}
+
 export default defineConfig({
-  base: isStaticSite ? "./" : "/",
+  base,
   clearScreen: false,
   envPrefix: ["VITE_", "TAURI_ENV_"],
   plugins: [
     react(),
+    atelierSharedImportMapPlugin(base),
     ...(isStaticSite
       ? []
       : [courseBridgePlugin(path.resolve(__dirname, "../../courses"))]),
   ],
+  build: {
+    rollupOptions: {
+      preserveEntrySignatures: "exports-only",
+      input: {
+        index: path.resolve(__dirname, "index.html"),
+        "vendor-react": path.resolve(
+          __dirname,
+          "src/runtime/shared/vendor-react.ts",
+        ),
+        "vendor-react-jsx-runtime": path.resolve(
+          __dirname,
+          "src/runtime/shared/vendor-react-jsx-runtime.ts",
+        ),
+        "ui-primitives": path.resolve(
+          __dirname,
+          "src/runtime/shared/ui-primitives.ts",
+        ),
+      },
+      output: {
+        entryFileNames(chunkInfo) {
+          if (isSharedChunkName(chunkInfo.name)) {
+            return SHARED_CHUNK_FILENAMES[chunkInfo.name];
+          }
+          return "assets/[name]-[hash].js";
+        },
+      },
+    },
+  },
   resolve: {
     alias: [
       {

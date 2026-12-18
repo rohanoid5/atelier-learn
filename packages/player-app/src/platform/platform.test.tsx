@@ -8,8 +8,19 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CourseManifest, CourseRequest } from "@atelier/schema";
+import * as UiPrimitives from "@atelier/ui-primitives";
 import { App } from "../App";
-import { setCourseRegistrySource } from "../runtime/courseRegistry";
+import {
+  loadCourseWidget,
+  resolveWidgetModuleUrl,
+  setCourseRegistrySource,
+  setDynamicWidgetImporterForTest,
+  type CourseWidgetProps,
+} from "../runtime/courseRegistry";
+import { buildSharedImportMap } from "../runtime/shared/importMap";
+import SharedReact, { useState as sharedUseState } from "../runtime/shared/vendor-react";
+import * as SharedJsxRuntime from "../runtime/shared/vendor-react-jsx-runtime";
+import * as SharedUiPrimitives from "../runtime/shared/ui-primitives";
 import { createEmptyCourseState } from "../runtime/persistence";
 import { scheduleNodeReview } from "../runtime/spacedReview";
 import {
@@ -108,6 +119,7 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
     setPlatformOverridesForTest(null);
     setStorageAdapterForTest(null);
     setCompilerAdapterForTest(null);
+    setDynamicWidgetImporterForTest(null);
     setCourseRegistrySource({
       manifests: {
         "../../../../courses/raft-safety/manifest.json": buildSampleManifest(),
@@ -121,6 +133,7 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
     setPlatformOverridesForTest(null);
     setStorageAdapterForTest(null);
     setCompilerAdapterForTest(null);
+    setDynamicWidgetImporterForTest(null);
     setCourseRegistrySource(null);
     window.history.replaceState(null, "", "/");
     vi.unstubAllGlobals();
@@ -459,5 +472,94 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
       ).toBeInTheDocument(),
     );
     expect(screen.getByText("SQLite (sqlite:atelier.db)")).toBeInTheDocument();
+  });
+
+  it("exposes live React 19 singleton and @atelier/ui-primitives via the shared ImportMap bridge", () => {
+    expect(SharedReact).toBe(React);
+    expect(sharedUseState).toBe(React.useState);
+    expect(typeof SharedJsxRuntime.jsx).toBe("function");
+    expect(typeof SharedJsxRuntime.jsxs).toBe("function");
+    expect(SharedJsxRuntime.Fragment).toBe(React.Fragment);
+
+    expect(SharedUiPrimitives.ScrubbableNumber).toBe(
+      UiPrimitives.ScrubbableNumber,
+    );
+    expect(SharedUiPrimitives.SimulationFrame).toBe(
+      UiPrimitives.SimulationFrame,
+    );
+    expect(SharedUiPrimitives.ParameterBar).toBe(UiPrimitives.ParameterBar);
+    expect(SharedUiPrimitives.ProvenancePopover).toBe(
+      UiPrimitives.ProvenancePopover,
+    );
+    expect(SharedUiPrimitives.RetrievalGate).toBe(UiPrimitives.RetrievalGate);
+    expect(SharedUiPrimitives.FaultSandbox).toBe(UiPrimitives.FaultSandbox);
+
+    expect(buildSharedImportMap({ mode: "build", base: "./" })).toEqual({
+      imports: {
+        react: "./assets/vendor-react.esm.js",
+        "react/jsx-runtime": "./assets/vendor-react-jsx-runtime.esm.js",
+        "@atelier/ui-primitives": "./assets/ui-primitives.esm.js",
+      },
+    });
+    expect(buildSharedImportMap({ mode: "serve" }).imports.react).toBe(
+      "/src/runtime/shared/vendor-react.ts",
+    );
+  });
+
+  it("dispatches widget imports across atelier:// desktop, relative static-site, and Vite dev glob", async () => {
+    const DummyWidget = ({ caption }: CourseWidgetProps) => (
+      <div>{caption}</div>
+    );
+    const importerMock = vi.fn(async () => ({ DemoSim: DummyWidget }));
+    setDynamicWidgetImporterForTest(importerMock);
+
+    // 1. Tauri Desktop runtime -> atelier://localhost/courses/<slug>/widgets/<Name>.js
+    setPlatformOverridesForTest({ appTarget: "desktop", isTauri: true });
+    expect(resolveWidgetModuleUrl("raft-safety", "DemoSim")).toBe(
+      "atelier://localhost/courses/raft-safety/widgets/DemoSim.js",
+    );
+    const desktopWidget = await loadCourseWidget("raft-safety", "DemoSim");
+    expect(desktopWidget).toBe(DummyWidget);
+    expect(importerMock).toHaveBeenCalledWith(
+      "atelier://localhost/courses/raft-safety/widgets/DemoSim.js",
+    );
+
+    // 2. Exported Static Website -> ./courses/<slug>/widgets/<Name>.js
+    importerMock.mockClear();
+    setPlatformOverridesForTest({ appTarget: "static-site", isTauri: false });
+    expect(resolveWidgetModuleUrl("raft-safety", "DemoSim")).toBe(
+      "./courses/raft-safety/widgets/DemoSim.js",
+    );
+    const staticWidget = await loadCourseWidget("raft-safety", "DemoSim");
+    expect(staticWidget).toBe(DummyWidget);
+    expect(importerMock).toHaveBeenCalledWith(
+      "./courses/raft-safety/widgets/DemoSim.js",
+    );
+
+    // 3. Vite local web dev -> import.meta.glob source
+    importerMock.mockClear();
+    setPlatformOverridesForTest({ appTarget: "desktop", isTauri: false });
+    expect(resolveWidgetModuleUrl("raft-safety", "DemoSim")).toBeNull();
+    setCourseRegistrySource({
+      manifests: {
+        "../../../../courses/raft-safety/manifest.json": buildSampleManifest(),
+      },
+      widgets: {
+        "../../../../courses/raft-safety/widgets/DemoSim.tsx": async () => ({
+          DemoSim: DummyWidget,
+        }),
+      },
+    });
+    const devWidget = await loadCourseWidget("raft-safety", "DemoSim");
+    expect(devWidget).toBe(DummyWidget);
+    expect(importerMock).not.toHaveBeenCalled();
+
+    // 4. Rejects unsafe traversal identifiers
+    expect(() => resolveWidgetModuleUrl("../escape", "DemoSim")).toThrow(
+      /Unsafe course slug/,
+    );
+    expect(() => resolveWidgetModuleUrl("raft-safety", "../Evil")).toThrow(
+      /Unsafe widget component name/,
+    );
   });
 });

@@ -6,7 +6,7 @@
   "build": {
     "beforeDevCommand": "pnpm --filter @atelier/player-app dev",
     "devUrl": "http://localhost:5173",
-    "beforeBuildCommand": "pnpm --filter @atelier/player-app build",
+    "beforeBuildCommand": "pnpm --filter @atelier/player-app build && pnpm --filter @atelier/player-app build:static",
     "frontendDist": "../packages/player-app/dist"
   },
   "app": {

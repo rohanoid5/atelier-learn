@@ -1,5 +1,6 @@
 import type React from "react";
 import { CourseManifestSchema, type CourseManifest } from "@atelier/schema";
+import { isDesktopRuntime, isStaticSiteMode } from "../platform/runtime";
 
 export interface CourseWidgetProps {
   params: Record<string, number>;
@@ -13,6 +14,9 @@ export interface CourseWidgetProps {
 
 export type CourseWidgetComponent = React.ComponentType<CourseWidgetProps>;
 export type WidgetModuleLoader = () => Promise<Record<string, unknown>>;
+export type DynamicWidgetImporter = (
+  specifier: string,
+) => Promise<Record<string, unknown>>;
 
 export interface CompiledCourseEntry {
   slug: string;
@@ -52,15 +56,37 @@ const defaultRegistrySource: CourseRegistrySource = {
   },
 };
 
+const defaultDynamicImporter: DynamicWidgetImporter = (specifier) => {
+  // Resolve relative static-site widget paths against document.baseURI (index.html)
+  // rather than the bundled assets/index-*.js chunk URL.
+  const resolved =
+    specifier.startsWith("./") &&
+    typeof document !== "undefined" &&
+    document.baseURI
+      ? new URL(specifier, document.baseURI).href
+      : specifier;
+  return import(/* @vite-ignore */ resolved) as Promise<Record<string, unknown>>;
+};
+
 let activeSource: CourseRegistrySource = defaultRegistrySource;
+let activeDynamicImporter: DynamicWidgetImporter = defaultDynamicImporter;
 
 /** Allows tests to inject deterministic manifests and widget loaders without writing to courses/. */
 export function setCourseRegistrySource(source: CourseRegistrySource | null): void {
   activeSource = source ?? defaultRegistrySource;
 }
 
+/** Allows tests to intercept dynamic ESM widget imports (atelier:// and ./courses/...). */
+export function setDynamicWidgetImporterForTest(
+  importer: DynamicWidgetImporter | null,
+): void {
+  activeDynamicImporter = importer ?? defaultDynamicImporter;
+}
+
 const MANIFEST_PATH_RE = /courses\/([^/]+)\/manifest\.json$/;
 const WIDGET_PATH_RE = /courses\/([^/]+)\/widgets\/([^/]+)\.(?:tsx|ts)$/;
+const SAFE_SLUG_RE = /^[a-z0-9-]+$/;
+const SAFE_WIDGET_NAME_RE = /^[A-Za-z][A-Za-z0-9_-]*$/;
 
 function slugFromManifestPath(key: string): string | null {
   const match = MANIFEST_PATH_RE.exec(key);
@@ -77,6 +103,50 @@ function isRenderableComponent(candidate: unknown): candidate is CourseWidgetCom
   if (typeof candidate === "function") return true;
   if (candidate && typeof candidate === "object" && "$$typeof" in candidate) return true;
   return false;
+}
+
+function extractWidgetComponent(
+  mod: Record<string, unknown>,
+  widgetComponent: string,
+  allowDefault: boolean,
+): CourseWidgetComponent | null {
+  const named = mod[widgetComponent];
+  if (isRenderableComponent(named)) {
+    return named;
+  }
+  if (allowDefault && isRenderableComponent(mod.default)) {
+    return mod.default;
+  }
+  return null;
+}
+
+/**
+ * Resolves the external ESM module specifier for a course widget based on the
+ * active runtime environment:
+ * - Tauri Desktop runtime: `atelier://localhost/courses/<slug>/widgets/<Name>.js`
+ * - Exported Static Website: `./courses/<slug>/widgets/<Name>.js`
+ * - Vite local web dev: `null` (delegates to `import.meta.glob`)
+ */
+export function resolveWidgetModuleUrl(
+  slug: string,
+  widgetComponent: string,
+): string | null {
+  if (!SAFE_SLUG_RE.test(slug)) {
+    throw new Error(`Unsafe course slug for widget import: "${slug}"`);
+  }
+  if (!SAFE_WIDGET_NAME_RE.test(widgetComponent)) {
+    throw new Error(
+      `Unsafe widget component name for widget import: "${widgetComponent}"`,
+    );
+  }
+
+  if (isDesktopRuntime()) {
+    return `atelier://localhost/courses/${slug}/widgets/${widgetComponent}.js`;
+  }
+  if (isStaticSiteMode()) {
+    return `./courses/${slug}/widgets/${widgetComponent}.js`;
+  }
+  return null;
 }
 
 export function listCompiledCourses(): CompiledCourseEntry[] {
@@ -117,6 +187,12 @@ export async function loadCourseWidget(
   slug: string,
   widgetComponent: string,
 ): Promise<CourseWidgetComponent | null> {
+  const externalUrl = resolveWidgetModuleUrl(slug, widgetComponent);
+  if (externalUrl !== null) {
+    const mod = await activeDynamicImporter(externalUrl);
+    return extractWidgetComponent(mod, widgetComponent, true);
+  }
+
   const courseLoaders: Array<{ fileStem: string; loader: WidgetModuleLoader }> = [];
   for (const [key, loader] of Object.entries(activeSource.widgets)) {
     const info = widgetInfoFromPath(key);
@@ -139,12 +215,13 @@ export async function loadCourseWidget(
 
   for (const { fileStem, loader } of prioritized) {
     const mod = await loader();
-    const named = mod[widgetComponent];
-    if (isRenderableComponent(named)) {
-      return named;
-    }
-    if (fileStem === widgetComponent && isRenderableComponent(mod.default)) {
-      return mod.default;
+    const resolved = extractWidgetComponent(
+      mod,
+      widgetComponent,
+      fileStem === widgetComponent,
+    );
+    if (resolved) {
+      return resolved;
     }
   }
 
