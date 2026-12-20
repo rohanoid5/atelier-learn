@@ -103,10 +103,24 @@ export function EditorialLayout({
               </div>
               <h2 className="al-editorial__section-title">{node.title}</h2>
               <p className="al-editorial__section-sub">{node.subtitle}</p>
-              <div className="al-editorial__prose">{node.narrative}</div>
+              {!node.editorialFlow ? (
+                <div className="al-editorial__prose">{node.narrative}</div>
+              ) : null}
             </div>
 
-            {node.stage ? (
+            {node.editorialFlow ? (
+              node.editorialFlow.map((segment) =>
+                segment.kind === "narrative" ? (
+                  <div key={segment.key} className="al-editorial__column">
+                    <div className="al-editorial__prose">{segment.content}</div>
+                  </div>
+                ) : (
+                  <div key={segment.key} className="al-editorial__stage-breakout">
+                    {segment.content}
+                  </div>
+                ),
+              )
+            ) : node.stage ? (
               <div className="al-editorial__stage-breakout">{node.stage}</div>
             ) : null}
           </article>

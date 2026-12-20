@@ -581,6 +581,59 @@ describe("Multi-Studio Course Runtime Player (/course/:slug)", () => {
     expect(screen.getByText("[OVR]")).toBeInTheDocument();
   });
 
+  it("renders interactive widgets inline between authored prose paragraphs in Editorial Lab", async () => {
+    const manifest = buildTestManifest();
+    manifest.nodes = [
+      {
+        ...manifest.nodes[0]!,
+        blocks: [
+          {
+            kind: "prose",
+            markdown: "INTRO_PARAGRAPH_BEFORE_WIDGET",
+            citationIds: ["cit-2024"],
+          },
+          {
+            kind: "interactive-widget",
+            modeOrigin: "explorable",
+            widgetComponent: "MockPartitionWidget",
+            caption: "Inline breakout widget",
+            initialParams: { partitions: 6, rf: 3 },
+          },
+          {
+            kind: "prose",
+            markdown: "FOLLOWUP_PARAGRAPH_AFTER_WIDGET",
+            citationIds: ["cit-2026"],
+          },
+        ],
+      },
+    ];
+
+    setCourseRegistrySource({
+      manifests: {
+        "../../../../courses/kafka-internals/manifest.json": manifest,
+      },
+      widgets: {
+        "../../../../courses/kafka-internals/widgets/MockPartitionWidget.tsx":
+          async () => ({ MockPartitionWidget }),
+      },
+    });
+
+    window.history.replaceState(null, "", "/course/kafka-internals?studio=editorial");
+    render(<App />);
+
+    const intro = screen.getByText("INTRO_PARAGRAPH_BEFORE_WIDGET");
+    const widget = await screen.findByTestId("mock-widget-readout");
+    const followup = screen.getByText("FOLLOWUP_PARAGRAPH_AFTER_WIDGET");
+
+    // Verify authored DOM sequence: intro -> widget -> followup
+    expect(
+      intro.compareDocumentPosition(widget) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      widget.compareDocumentPosition(followup) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
   it("renders TokenBucketVsSlidingLogSim and BetaPosteriorExplorer cleanly with exact Bayesian decision math", () => {
     const onSetParam = vi.fn();
     render(

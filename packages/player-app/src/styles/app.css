@@ -128,10 +128,10 @@ code {
   margin: 0 auto;
 }
 
-/* Shift slightly left on wide viewports so the 230px right-margin sidenote track breathes cleanly */
+/* Shift left on wide viewports so the 220px right-margin sidenote track fits cleanly without right-edge clipping */
 @media (min-width: 1200px) {
   .al-editorial__column {
-    transform: translateX(-80px);
+    transform: translateX(-110px);
   }
 }
 
@@ -267,7 +267,7 @@ code {
   clear: both;
   width: 100%;
   max-width: var(--stage-measure);
-  margin: 1.75rem auto 0;
+  margin: 1.5rem auto 1.75rem;
 }
 
 /* Inside breakout container, prevent double transform breakout on SimulationFrame */

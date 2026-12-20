@@ -736,6 +736,16 @@
   gap: 1.25rem;
 }
 
+/* In Editorial Lab, avoid flex-item BFCs around prose so right-margin sidenotes
+   float naturally alongside subsequent paragraphs without creating blank vertical gaps. */
+:root[data-design="editorial"] .al-node-blocks {
+  display: block;
+}
+
+:root[data-design="editorial"] .al-node-blocks > * + * {
+  margin-top: 1.25rem;
+}
+
 .al-pruned-note {
   padding: 0.55rem 0.75rem;
   border-left: 2px solid var(--provenance-conflict);
@@ -801,6 +811,11 @@
   flex-wrap: wrap;
   gap: 0.25rem;
   margin-left: 0.2rem;
+}
+
+:root[data-design="editorial"] .al-prose-citations {
+  display: inline;
+  margin-left: 0.1rem;
 }
 
 /* Keep citations inline in Editorial so margin sidenotes float from the prose column */
@@ -1108,6 +1123,84 @@
 .al-feynman__rubric-label input {
   margin-top: 0.18rem;
   accent-color: var(--accent-interactive);
+}
+
+.al-feynman__live {
+  margin-bottom: 0.95rem;
+  padding: 0.75rem 0.8rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.al-feynman__turns {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.al-feynman__turn {
+  padding: 0.55rem 0.7rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-elevated);
+}
+
+.al-feynman__turn[data-role="assistant"] {
+  border-left: 2px solid var(--accent-interactive);
+}
+
+.al-feynman__turn-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  margin-bottom: 0.25rem;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+}
+
+.al-feynman__turn-provider {
+  font-weight: 500;
+  color: var(--accent-interactive);
+}
+
+.al-feynman__turn-body {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.5;
+  color: var(--ink-primary);
+  white-space: pre-wrap;
+}
+
+.al-feynman__composer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.al-feynman__composer-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.al-feynman__error {
+  padding: 0.5rem 0.65rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--status-fail);
+  background: var(--surface-elevated);
+  font-size: 0.78rem;
+  color: var(--status-fail);
 }
 
 /* --------------------------------------------------------------------------

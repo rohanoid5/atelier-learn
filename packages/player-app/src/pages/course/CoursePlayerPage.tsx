@@ -1,16 +1,21 @@
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { RetrievalGate } from "@atelier/ui-primitives";
 import { useDesignSystem } from "../../design-system";
 import { MODE_META } from "../../intake/modes";
 import { compileCommandFor } from "../../intake/request";
-import { isAuthoringEnabled } from "../../platform";
+import { isAuthoringEnabled, isDesktopRuntime } from "../../platform";
 import {
   EditorialLayout,
   InstrumentLayout,
   SpatialLayout,
+  type EditorialFlowSegment,
   type ShellNode,
 } from "../../layouts";
-import { getCompiledCourse } from "../../runtime/courseRegistry";
+import {
+  getCompiledCourse,
+  loadCompiledCourse,
+  type CourseLookupResult,
+} from "../../runtime/courseRegistry";
 import {
   CourseRuntimeProvider,
   makeBlockKey,
@@ -76,9 +81,38 @@ function CoursePlayerShell({
 
       const narrativeItems: React.ReactNode[] = [];
       const stageItems: React.ReactNode[] = [];
+      const editorialFlow: EditorialFlowSegment[] = [];
+      let pendingEditorialNarrative: React.ReactNode[] = [];
+      let flowSegmentIdx = 0;
+
+      const flushEditorialNarrative = () => {
+        if (pendingEditorialNarrative.length === 0) return;
+        const items = pendingEditorialNarrative;
+        pendingEditorialNarrative = [];
+        editorialFlow.push({
+          key: `${node.id}-flow-narr-${flowSegmentIdx++}`,
+          kind: "narrative",
+          content: <div className="al-node-blocks">{items}</div>,
+        });
+      };
+
+      const pushNarrative = (el: React.ReactNode) => {
+        narrativeItems.push(el);
+        pendingEditorialNarrative.push(el);
+      };
+
+      const pushStage = (key: string, el: React.ReactNode) => {
+        stageItems.push(el);
+        flushEditorialNarrative();
+        editorialFlow.push({
+          key: `${key}-flow-stage`,
+          kind: "stage",
+          content: <div className="al-stage-stack">{el}</div>,
+        });
+      };
 
       if (node.prunedByTimeBudget) {
-        narrativeItems.push(
+        pushNarrative(
           <div key={`${node.id}-pruned`} className="al-pruned-note">
             <strong>Optional deep dive</strong> —{" "}
             {node.pruneReason ??
@@ -90,7 +124,7 @@ function CoursePlayerShell({
       node.blocks.forEach((block, blockIdx) => {
         const blockKey = makeBlockKey(node.id, blockIdx);
         if (block.kind === "prose") {
-          narrativeItems.push(
+          pushNarrative(
             <ProseBlock
               key={blockKey}
               nodeId={node.id}
@@ -99,7 +133,7 @@ function CoursePlayerShell({
             />,
           );
         } else if (block.kind === "retrieval-gate") {
-          narrativeItems.push(
+          pushNarrative(
             <RetrievalGate
               key={blockKey}
               timing={block.timing}
@@ -113,7 +147,7 @@ function CoursePlayerShell({
             />,
           );
         } else if (block.kind === "feynman-challenger") {
-          narrativeItems.push(
+          pushNarrative(
             <FeynmanChallengerBlock
               key={blockKey}
               nodeId={node.id}
@@ -122,7 +156,8 @@ function CoursePlayerShell({
             />,
           );
         } else if (block.kind === "interactive-widget") {
-          stageItems.push(
+          pushStage(
+            blockKey,
             <InteractiveWidgetBlock
               key={blockKey}
               nodeId={node.id}
@@ -130,7 +165,8 @@ function CoursePlayerShell({
             />,
           );
         } else if (block.kind === "fault-sandbox") {
-          stageItems.push(
+          pushStage(
+            blockKey,
             <FaultSandboxBlock
               key={blockKey}
               nodeId={node.id}
@@ -146,7 +182,7 @@ function CoursePlayerShell({
         return s !== "mastered" && s !== "pre-mastered";
       });
 
-      narrativeItems.push(
+      pushNarrative(
         <div key={`${node.id}-mastery-foot`} className="al-node-mastery-bar">
           <div className="al-node-mastery-bar__info">
             <span className="al-mastery-pill" data-status={masteryStatus}>
@@ -176,6 +212,7 @@ function CoursePlayerShell({
           </button>
         </div>,
       );
+      flushEditorialNarrative();
 
       const modeLabels = node.activeModes.map((m) => MODE_META[m].label);
 
@@ -215,6 +252,7 @@ function CoursePlayerShell({
           stageItems.length > 0 ? (
             <div className="al-stage-stack">{stageItems}</div>
           ) : undefined,
+        editorialFlow,
       };
     });
   }, [
@@ -290,7 +328,47 @@ export function CoursePlayerPage({
   slug: string;
   navigate: (path: string) => void;
 }) {
-  const lookup = getCompiledCourse(slug);
+  const desktopRuntime = isDesktopRuntime();
+  const initialLookup = getCompiledCourse(slug);
+  const [lookup, setLookup] = useState<CourseLookupResult>(initialLookup);
+  const [checkingDesktop, setCheckingDesktop] = useState<boolean>(
+    desktopRuntime && initialLookup.status === "not-found",
+  );
+
+  useEffect(() => {
+    const syncLookup = getCompiledCourse(slug);
+    setLookup(syncLookup);
+
+    if (!desktopRuntime) {
+      setCheckingDesktop(false);
+      return;
+    }
+
+    let cancelled = false;
+    if (syncLookup.status === "not-found") {
+      setCheckingDesktop(true);
+    }
+    void loadCompiledCourse(slug).then((resolved) => {
+      if (cancelled) return;
+      if (resolved.status !== "not-found" || syncLookup.status === "not-found") {
+        setLookup(resolved);
+      }
+      setCheckingDesktop(false);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [desktopRuntime, slug]);
+
+  if (checkingDesktop && lookup.status === "not-found") {
+    return (
+      <main className="al-not-found">
+        <div className="al-not-found__code">COURSE // LOADING</div>
+        <h1>Loading “{slug}” from Desktop Studio…</h1>
+      </main>
+    );
+  }
 
   if (lookup.status === "not-found") {
     return (

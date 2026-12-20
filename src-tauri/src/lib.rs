@@ -1,14 +1,28 @@
+pub mod compiler;
+pub mod manifest_schema;
+pub mod vault;
 pub mod widget_compiler;
 
+use compiler::{
+    list_available_models, load_bundled_skills, now_timestamp, probe_copilot_sdk_auth,
+    resolve_active_backend, run_course_compile_pipeline, run_feynman_turn, CompileCancelRegistry,
+    CompileEvent, FeynmanTurnRequest, FeynmanTurnResponse, ListModelsRequest, ProviderModelOption,
+};
+use manifest_schema::CourseRequest;
 use serde::Serialize;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::http::{header, Method, Request, Response, StatusCode};
 use tauri::ipc::Channel;
-use tauri::Manager;
+use tauri::{Manager, State};
 use tauri_plugin_sql::{Migration, MigrationKind};
+use vault::{
+    build_provider_status_with_copilot, delete_provider_secret, find_binary_on_path,
+    probe_copilot_auth_status, save_provider_settings_and_secret, trigger_copilot_oauth,
+    CopilotAuthStatus, CopilotOAuthResult, OsKeyringStore, ProviderStatusResponse,
+    SaveProviderInput, SecretStore,
+};
 
 const INIT_MIGRATION_SQL: &str = include_str!("../migrations/0001_init.sql");
 
@@ -30,46 +44,192 @@ pub struct SaveRequestResponse {
 }
 
 #[derive(Debug, Clone, Serialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-pub enum CompileEvent {
-    Started {
-        slug: String,
-        message: String,
-        timestamp: String,
-    },
-    Progress {
-        slug: String,
-        stage: String,
-        percent: u8,
-        message: String,
-        timestamp: String,
-    },
-    Log {
-        slug: String,
-        level: String,
-        message: String,
-        timestamp: String,
-    },
-    Completed {
-        slug: String,
-        #[serde(rename = "manifestPath")]
-        manifest_path: String,
-        message: String,
-        timestamp: String,
-    },
-    Failed {
-        slug: String,
-        error: String,
-        timestamp: String,
-    },
+#[serde(rename_all = "camelCase")]
+pub struct DesktopCourseSummary {
+    pub slug: String,
+    pub has_request: bool,
+    pub has_manifest: bool,
+    pub widget_count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preferred_studio: Option<String>,
+    pub updated_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request: Option<serde_json::Value>,
 }
 
-fn now_timestamp() -> String {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
+fn format_system_time_iso(time: std::time::SystemTime) -> String {
+    let secs = time
+        .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    format!("{secs}")
+    // Zero-padded epoch seconds sort lexicographically alongside ISO timestamps
+    // when converted to a stable UTC-like key, or compute exact YYYY-MM-DDTHH:MM:SSZ.
+    let days = (secs / 86_400) as i64;
+    let sod = secs % 86_400;
+    let hour = sod / 3600;
+    let min = (sod % 3600) / 60;
+    let sec = sod % 60;
+    // Civil date from Unix days (Howard Hinnant's algorithm)
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { y + 1 } else { y };
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{min:02}:{sec:02}Z")
+}
+
+/// Scans `$APPDATA/courses/` for both compiled courses (`manifest.json`) and
+/// saved/in-progress drafts (`request.json` and any authored `widgets/*.tsx`).
+pub fn scan_courses_directory(courses_root: &std::path::Path) -> Vec<DesktopCourseSummary> {
+    let Ok(entries) = fs::read_dir(courses_root) else {
+        return Vec::new();
+    };
+    let mut results = Vec::new();
+
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let slug = entry.file_name().to_string_lossy().into_owned();
+        if !is_valid_slug(&slug) {
+            continue;
+        }
+
+        let request_path = dir.join("request.json");
+        let manifest_path = dir.join("manifest.json");
+        let has_request = request_path.is_file();
+        let has_manifest = manifest_path.is_file();
+
+        let widgets_dir = dir.join("widgets");
+        let mut widget_count = 0usize;
+        let mut latest_mtime = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .unwrap_or(std::time::UNIX_EPOCH);
+
+        if let Ok(meta) = fs::metadata(&request_path) {
+            if let Ok(m) = meta.modified() {
+                if m > latest_mtime {
+                    latest_mtime = m;
+                }
+            }
+        }
+        if let Ok(meta) = fs::metadata(&manifest_path) {
+            if let Ok(m) = meta.modified() {
+                if m > latest_mtime {
+                    latest_mtime = m;
+                }
+            }
+        }
+        if let Ok(widget_entries) = fs::read_dir(&widgets_dir) {
+            for w in widget_entries.flatten() {
+                let p = w.path();
+                if p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("tsx") {
+                    widget_count += 1;
+                    if let Ok(m) = w.metadata().and_then(|md| md.modified()) {
+                        if m > latest_mtime {
+                            latest_mtime = m;
+                        }
+                    }
+                }
+            }
+        }
+
+        if !has_request && !has_manifest && widget_count == 0 {
+            continue;
+        }
+
+        let parsed_request: Option<serde_json::Value> = fs::read_to_string(&request_path)
+            .ok()
+            .and_then(|raw| serde_json::from_str(&raw).ok());
+        let parsed_manifest: Option<serde_json::Value> = fs::read_to_string(&manifest_path)
+            .ok()
+            .and_then(|raw| serde_json::from_str(&raw).ok());
+
+        let topic = parsed_manifest
+            .as_ref()
+            .and_then(|m| m.pointer("/request/topic"))
+            .and_then(|v| v.as_str())
+            .or_else(|| {
+                parsed_request
+                    .as_ref()
+                    .and_then(|r| r.get("topic"))
+                    .and_then(|v| v.as_str())
+            })
+            .map(ToString::to_string);
+
+        let preferred_studio = parsed_manifest
+            .as_ref()
+            .and_then(|m| m.pointer("/request/preferredStudio"))
+            .and_then(|v| v.as_str())
+            .or_else(|| {
+                parsed_request
+                    .as_ref()
+                    .and_then(|r| r.get("preferredStudio"))
+                    .and_then(|v| v.as_str())
+            })
+            .map(ToString::to_string);
+
+        let updated_at = parsed_manifest
+            .as_ref()
+            .and_then(|m| m.get("compiledAt"))
+            .and_then(|v| v.as_str())
+            .map(ToString::to_string)
+            .unwrap_or_else(|| format_system_time_iso(latest_mtime));
+
+        results.push(DesktopCourseSummary {
+            slug,
+            has_request,
+            has_manifest,
+            widget_count,
+            topic,
+            preferred_studio,
+            updated_at,
+            request: parsed_request,
+        });
+    }
+
+    results.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    results
+}
+
+/// Reads `$APPDATA/courses/<slug>/manifest.json` with strict canonicalization confinement.
+pub fn read_confined_course_manifest(
+    courses_root: &std::path::Path,
+    slug: &str,
+) -> Result<Option<serde_json::Value>, String> {
+    if !is_valid_slug(slug) {
+        return Err(format!("Unsafe or invalid course slug: {slug}"));
+    }
+    if !courses_root.exists() {
+        return Ok(None);
+    }
+    let canonical_root = fs::canonicalize(courses_root)
+        .map_err(|e| format!("Failed to canonicalize courses root: {e}"))?;
+    let candidate = canonical_root.join(slug).join("manifest.json");
+    match fs::symlink_metadata(&candidate) {
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(format!("Failed to inspect manifest path: {err}")),
+        Ok(_) => {}
+    }
+    let canonical_file = fs::canonicalize(&candidate)
+        .map_err(|e| format!("Failed to canonicalize manifest path: {e}"))?;
+    if !canonical_file.starts_with(&canonical_root) {
+        return Err("Manifest path escapes confined courses directory".to_string());
+    }
+    let raw = fs::read_to_string(&canonical_file)
+        .map_err(|e| format!("Failed to read manifest.json: {e}"))?;
+    let parsed: serde_json::Value = serde_json::from_str(&raw)
+        .map_err(|e| format!("Invalid manifest.json JSON: {e}"))?;
+    Ok(Some(parsed))
 }
 
 fn is_valid_slug(slug: &str) -> bool {
@@ -90,12 +250,28 @@ fn extract_slug(request: &serde_json::Value) -> Result<String, String> {
     Ok(slug.to_string())
 }
 
-fn resolve_appdata_course_dir(app: &tauri::AppHandle, slug: &str) -> Result<PathBuf, String> {
-    let app_data_dir = app
-        .path()
+fn resolve_app_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    app.path()
         .app_data_dir()
-        .map_err(|e| format!("Failed to resolve $APPDATA directory: {e}"))?;
-    Ok(app_data_dir.join("courses").join(slug))
+        .map_err(|e| format!("Failed to resolve $APPDATA directory: {e}"))
+}
+
+fn resolve_appdata_course_dir(app: &tauri::AppHandle, slug: &str) -> Result<PathBuf, String> {
+    Ok(resolve_app_data_dir(app)?.join("courses").join(slug))
+}
+
+fn collect_skill_roots(app: &tauri::AppHandle) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Ok(resource_dir) = app.path().resource_dir() {
+        roots.push(resource_dir.join("skills"));
+    }
+    #[cfg(debug_assertions)]
+    {
+        if let Some(workspace_root) = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent() {
+            roots.push(workspace_root.join(".agents").join("skills"));
+        }
+    }
+    roots
 }
 
 #[tauri::command]
@@ -134,72 +310,176 @@ async fn save_course_request(
 #[tauri::command]
 async fn start_course_compile(
     app: tauri::AppHandle,
-    request: serde_json::Value,
+    cancel_registry: State<'_, CompileCancelRegistry>,
+    request: CourseRequest,
     on_event: Channel<CompileEvent>,
 ) -> Result<(), String> {
-    let slug = extract_slug(&request)?;
-    let topic = request
-        .get("topic")
-        .and_then(|v| v.as_str())
-        .unwrap_or(&slug)
-        .to_string();
-
-    let _ = on_event.send(CompileEvent::Started {
-        slug: slug.clone(),
-        message: format!("Initializing Desktop Authoring compile for \"{topic}\""),
-        timestamp: now_timestamp(),
-    });
-
-    let course_dir = resolve_appdata_course_dir(&app, &slug)?;
-    if let Err(err) = fs::create_dir_all(&course_dir) {
-        let msg = format!("Failed to create course directory: {err}");
-        let _ = on_event.send(CompileEvent::Failed {
-            slug,
-            error: msg.clone(),
-            timestamp: now_timestamp(),
-        });
-        return Err(msg);
+    if !is_valid_slug(&request.slug) {
+        return Err(format!("Unsafe or invalid course slug: {}", request.slug));
     }
 
-    let request_path = course_dir.join("request.json");
-    let serialized = serde_json::to_string_pretty(&request)
-        .map_err(|e| format!("Failed to serialize course request: {e}"))?;
-    if let Err(err) = fs::write(&request_path, format!("{serialized}\n")) {
-        let msg = format!("Failed to persist request.json: {err}");
-        let _ = on_event.send(CompileEvent::Failed {
-            slug,
-            error: msg.clone(),
-            timestamp: now_timestamp(),
-        });
-        return Err(msg);
+    let slug = request.slug.clone();
+    let app_data_dir = resolve_app_data_dir(&app)?;
+    let course_dir = app_data_dir.join("courses").join(&slug);
+    let skills = load_bundled_skills(&collect_skill_roots(&app));
+    let store = OsKeyringStore;
+
+    let (_settings, backend) = match resolve_active_backend(&app_data_dir, &store) {
+        Ok(resolved) => resolved,
+        Err(err) => {
+            let _ = on_event.send(CompileEvent::Failed {
+                slug,
+                error: err.clone(),
+                timestamp: now_timestamp(),
+            });
+            return Err(err);
+        }
+    };
+
+    let (cancel_rx, _cancel_guard) = cancel_registry.register(&slug)?;
+
+    run_course_compile_pipeline(
+        request,
+        course_dir,
+        skills,
+        backend.as_ref(),
+        cancel_rx,
+        |ev| {
+            let _ = on_event.send(ev);
+        },
+    )
+    .await
+    .map(|_| ())
+}
+
+#[tauri::command]
+async fn cancel_course_compile(
+    cancel_registry: State<'_, CompileCancelRegistry>,
+    slug: String,
+) -> Result<bool, String> {
+    if !is_valid_slug(&slug) {
+        return Err(format!("Unsafe or invalid course slug: {slug}"));
     }
+    Ok(cancel_registry.cancel(&slug))
+}
 
-    let _ = on_event.send(CompileEvent::Progress {
-        slug: slug.clone(),
-        stage: "save-request".to_string(),
-        percent: 45,
-        message: format!("Saved request at {}", request_path.to_string_lossy()),
-        timestamp: now_timestamp(),
-    });
+async fn resolve_live_copilot_status(store: &dyn SecretStore) -> CopilotAuthStatus {
+    if let Some(copilot_bin) = find_binary_on_path("copilot") {
+        let token = store.get_secret("github-copilot:oauth").ok().flatten();
+        if let Some((is_auth, login, msg)) =
+            probe_copilot_sdk_auth(&copilot_bin, token.as_deref()).await
+        {
+            let status_message = match msg.filter(|s| {
+                let trimmed = s.trim();
+                !trimmed.is_empty() && login.as_deref() != Some(trimmed)
+            }) {
+                Some(m) => m,
+                None if is_auth => match &login {
+                    Some(user) => {
+                        format!("Signed in to GitHub Copilot SDK as @{user} (stdio subprocess ready).")
+                    }
+                    None => "Signed in to GitHub Copilot SDK (stdio subprocess ready).".to_string(),
+                },
+                None => "Copilot CLI detected, but not signed in yet. Click Sign in with GitHub OAuth."
+                    .to_string(),
+            };
+            return CopilotAuthStatus {
+                cli_found: true,
+                cli_path: Some(copilot_bin.to_string_lossy().into_owned()),
+                authenticated: is_auth,
+                login,
+                status_message,
+            };
+        }
+    }
+    probe_copilot_auth_status(store)
+}
 
-    let manifest_path = course_dir.join("manifest.json");
-    let compile_cmd = format!("@curriculum-compiler Compile courses/{slug}/request.json");
+#[tauri::command]
+async fn get_ai_provider_status(app: tauri::AppHandle) -> Result<ProviderStatusResponse, String> {
+    let app_data_dir = resolve_app_data_dir(&app)?;
+    let store = OsKeyringStore;
+    let copilot = resolve_live_copilot_status(&store).await;
+    Ok(build_provider_status_with_copilot(&app_data_dir, &store, copilot))
+}
 
-    let _ = on_event.send(CompileEvent::Log {
-        slug: slug.clone(),
-        level: "info".to_string(),
-        message: format!("Ready for Curriculum Compiler execution: {compile_cmd}"),
-        timestamp: now_timestamp(),
-    });
+#[tauri::command]
+async fn save_ai_provider_config(
+    app: tauri::AppHandle,
+    input: SaveProviderInput,
+) -> Result<ProviderStatusResponse, String> {
+    let app_data_dir = resolve_app_data_dir(&app)?;
+    let store = OsKeyringStore;
+    save_provider_settings_and_secret(&app_data_dir, &store, &input)?;
+    let copilot = resolve_live_copilot_status(&store).await;
+    Ok(build_provider_status_with_copilot(&app_data_dir, &store, copilot))
+}
 
-    let _ = on_event.send(CompileEvent::Completed {
-        slug,
-        manifest_path: manifest_path.to_string_lossy().into_owned(),
-        message: "Desktop compile handoff staged in $APPDATA.".to_string(),
-        timestamp: now_timestamp(),
-    });
+#[tauri::command]
+async fn delete_ai_provider_secret(
+    app: tauri::AppHandle,
+    account: String,
+) -> Result<ProviderStatusResponse, String> {
+    let app_data_dir = resolve_app_data_dir(&app)?;
+    let store = OsKeyringStore;
+    delete_provider_secret(&store, &account)?;
+    let copilot = resolve_live_copilot_status(&store).await;
+    Ok(build_provider_status_with_copilot(&app_data_dir, &store, copilot))
+}
 
-    Ok(())
+#[tauri::command]
+async fn trigger_copilot_oauth_signin() -> Result<CopilotOAuthResult, String> {
+    let store = OsKeyringStore;
+    let live = resolve_live_copilot_status(&store).await;
+    if live.authenticated {
+        return Ok(CopilotOAuthResult {
+            started: false,
+            authenticated: true,
+            login: live.login,
+            message: live.status_message,
+            command_hint: None,
+        });
+    }
+    Ok(trigger_copilot_oauth(&store))
+}
+
+#[tauri::command]
+async fn list_ai_provider_models(
+    request: ListModelsRequest,
+) -> Result<Vec<ProviderModelOption>, String> {
+    let store = OsKeyringStore;
+    list_available_models(&request, &store).await
+}
+
+#[tauri::command]
+async fn list_appdata_courses(app: tauri::AppHandle) -> Result<Vec<DesktopCourseSummary>, String> {
+    let courses_root = resolve_app_data_dir(&app)?.join("courses");
+    Ok(scan_courses_directory(&courses_root))
+}
+
+#[tauri::command]
+async fn read_appdata_course_manifest(
+    app: tauri::AppHandle,
+    slug: String,
+) -> Result<Option<serde_json::Value>, String> {
+    let courses_root = resolve_app_data_dir(&app)?.join("courses");
+    read_confined_course_manifest(&courses_root, &slug)
+}
+
+#[tauri::command]
+async fn send_feynman_turn(
+    app: tauri::AppHandle,
+    request: FeynmanTurnRequest,
+) -> Result<FeynmanTurnResponse, String> {
+    if !is_valid_slug(&request.slug) {
+        return Err(format!("Unsafe or invalid course slug: {}", request.slug));
+    }
+    let app_data_dir = resolve_app_data_dir(&app)?;
+    let course_dir = app_data_dir.join("courses").join(&request.slug);
+    let _ = fs::create_dir_all(&course_dir);
+    let store = OsKeyringStore;
+    let (_settings, backend) = resolve_active_backend(&app_data_dir, &store)?;
+    run_feynman_turn(&request, course_dir, backend.as_ref()).await
 }
 
 fn is_valid_widget_name(name: &str) -> bool {
@@ -484,6 +764,7 @@ fn sqlite_migrations() -> Vec<Migration> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(CompileCancelRegistry::default())
         .register_asynchronous_uri_scheme_protocol("atelier", |ctx, request, responder| {
             let app_handle = ctx.app_handle().clone();
             std::thread::spawn(move || {
@@ -502,7 +783,16 @@ pub fn run() {
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .invoke_handler(tauri::generate_handler![
             save_course_request,
-            start_course_compile
+            start_course_compile,
+            cancel_course_compile,
+            get_ai_provider_status,
+            save_ai_provider_config,
+            delete_ai_provider_secret,
+            trigger_copilot_oauth_signin,
+            list_ai_provider_models,
+            list_appdata_courses,
+            read_appdata_course_manifest,
+            send_feynman_turn
         ])
         .run(tauri::generate_context!())
         .expect("error while running Atelier Learn desktop shell");
@@ -545,6 +835,55 @@ mod tests {
         assert!(!is_valid_slug("../escape"));
         assert!(!is_valid_slug("UpperCase"));
         assert!(!is_valid_slug("nested/path"));
+    }
+
+    #[test]
+    fn scans_appdata_courses_and_reads_confined_manifests() {
+        let temp = TempDirGuard::new("appdata-scan");
+        let courses_root = temp.path.join("courses");
+
+        // 1. In-progress draft with request.json + 2 authored widgets (no manifest.json yet)
+        let draft_dir = courses_root.join("consistent-hashing");
+        fs::create_dir_all(draft_dir.join("widgets")).unwrap();
+        fs::write(
+            draft_dir.join("request.json"),
+            r#"{"slug":"consistent-hashing","topic":"Consistent Hashing","preferredStudio":"spatial"}"#,
+        )
+        .unwrap();
+        fs::write(draft_dir.join("widgets").join("RingSim.tsx"), "export const RingSim = () => null;").unwrap();
+        fs::write(draft_dir.join("widgets").join("VnodeSim.tsx"), "export const VnodeSim = () => null;").unwrap();
+
+        // 2. Compiled course with manifest.json
+        let compiled_dir = courses_root.join("raft-consensus");
+        fs::create_dir_all(&compiled_dir).unwrap();
+        fs::write(
+            compiled_dir.join("manifest.json"),
+            r#"{"version":"1.0","compiledAt":"2026-12-18T12:00:00Z","request":{"slug":"raft-consensus","topic":"Raft Consensus","preferredStudio":"instrument"}}"#,
+        )
+        .unwrap();
+
+        let scanned = scan_courses_directory(&courses_root);
+        assert_eq!(scanned.len(), 2);
+
+        let draft = scanned
+            .iter()
+            .find(|c| c.slug == "consistent-hashing")
+            .expect("draft course found");
+        assert!(draft.has_request);
+        assert!(!draft.has_manifest);
+        assert_eq!(draft.widget_count, 2);
+        assert_eq!(draft.topic.as_deref(), Some("Consistent Hashing"));
+        assert_eq!(draft.preferred_studio.as_deref(), Some("spatial"));
+        assert!(draft.request.is_some());
+
+        let manifest = read_confined_course_manifest(&courses_root, "raft-consensus")
+            .unwrap()
+            .expect("manifest read");
+        assert_eq!(manifest["version"], "1.0");
+        assert!(read_confined_course_manifest(&courses_root, "consistent-hashing")
+            .unwrap()
+            .is_none());
+        assert!(read_confined_course_manifest(&courses_root, "../escape").is_err());
     }
 
     #[test]

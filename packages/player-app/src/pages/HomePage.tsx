@@ -1,9 +1,16 @@
 import React, { useEffect, useMemo, useState } from "react";
+import type { CourseRequest } from "@atelier/schema";
 import { MODE_PRESETS } from "../intake/modes";
-import { loadDraft, saveDraft } from "../intake/request";
+import {
+  EMPTY_DRAFT,
+  clearDraft,
+  draftFromCourseRequest,
+  saveDraft,
+} from "../intake/request";
 import { STUDIO_META } from "../intake/studios";
 import {
   formatRouteHref,
+  getDesktopCoursesAdapter,
   getStorageAdapter,
   isAuthoringEnabled,
   isDesktopRuntime,
@@ -12,9 +19,14 @@ import {
 import { listCompiledCourses } from "../runtime/courseRegistry";
 import type { CourseSummary } from "../server/courseBridge";
 
+interface HomeCourseEntry extends CourseSummary {
+  widgetCount?: number;
+  request?: CourseRequest;
+}
+
 type LoadState =
   | { status: "loading" }
-  | { status: "ready"; courses: CourseSummary[] }
+  | { status: "ready"; courses: HomeCourseEntry[] }
   | { status: "error"; message: string };
 
 export function HomePage({ navigate }: { navigate: (path: string) => void }) {
@@ -36,27 +48,44 @@ export function HomePage({ navigate }: { navigate: (path: string) => void }) {
     }
 
     if (desktopRuntime) {
-      void getStorageAdapter()
-        .listCourseCatalog()
-        .then((catalog) => {
-          if (cancelled) return;
-          setState({
-            status: "ready",
-            courses: catalog.map((item) => ({
-              slug: item.slug,
-              hasRequest: item.hasRequest,
-              hasManifest: item.hasManifest,
-              topic: item.topic,
-              preferredStudio: item.preferredStudio,
-              updatedAt: item.updatedAt,
-            })),
+      void Promise.all([
+        getDesktopCoursesAdapter()
+          .listCourses()
+          .catch(() => []),
+        getStorageAdapter()
+          .listCourseCatalog()
+          .catch(() => []),
+      ]).then(([appdataCourses, catalog]) => {
+        if (cancelled) return;
+        const merged = new Map<string, HomeCourseEntry>();
+        for (const item of catalog) {
+          merged.set(item.slug, {
+            slug: item.slug,
+            hasRequest: item.hasRequest,
+            hasManifest: item.hasManifest,
+            topic: item.topic,
+            preferredStudio: item.preferredStudio,
+            updatedAt: item.updatedAt,
           });
-        })
-        .catch(() => {
-          if (!cancelled) {
-            setState({ status: "ready", courses: [] });
-          }
+        }
+        for (const disk of appdataCourses) {
+          const prev = merged.get(disk.slug);
+          merged.set(disk.slug, {
+            slug: disk.slug,
+            hasRequest: disk.hasRequest || Boolean(prev?.hasRequest),
+            hasManifest: disk.hasManifest || Boolean(prev?.hasManifest),
+            widgetCount: disk.widgetCount,
+            topic: disk.topic ?? prev?.topic,
+            preferredStudio: disk.preferredStudio ?? prev?.preferredStudio,
+            updatedAt: disk.updatedAt || prev?.updatedAt,
+            request: disk.request,
+          });
+        }
+        setState({
+          status: "ready",
+          courses: [...merged.values()],
         });
+      });
       return () => {
         cancelled = true;
       };
@@ -84,12 +113,21 @@ export function HomePage({ navigate }: { navigate: (path: string) => void }) {
 
   const startWithPreset = (presetId?: string) => {
     const preset = MODE_PRESETS.find((p) => p.id === presetId);
-    if (preset) saveDraft({ ...loadDraft(), weights: { ...preset.weights } });
+    if (preset) {
+      saveDraft({ ...EMPTY_DRAFT, weights: { ...preset.weights } });
+    } else {
+      clearDraft();
+    }
+    navigate("/new");
+  };
+
+  const startCustomCourse = () => {
+    clearDraft();
     navigate("/new");
   };
 
   const courses = useMemo(() => {
-    const bySlug = new Map<string, CourseSummary>();
+    const bySlug = new Map<string, HomeCourseEntry>();
     for (const entry of listCompiledCourses()) {
       bySlug.set(entry.slug, {
         slug: entry.slug,
@@ -115,6 +153,13 @@ export function HomePage({ navigate }: { navigate: (path: string) => void }) {
       (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""),
     );
   }, [state]);
+
+  const resumeDraftCompile = (course: HomeCourseEntry) => {
+    if (course.request) {
+      saveDraft(draftFromCourseRequest(course.request));
+    }
+    navigate(`/new?resume=${encodeURIComponent(course.slug)}`);
+  };
 
   const isEmpty = state.status !== "loading" && courses.length === 0;
 
@@ -185,6 +230,17 @@ export function HomePage({ navigate }: { navigate: (path: string) => void }) {
                 >
                   Open studio →
                 </a>
+              ) : c.request && authoringEnabled ? (
+                <button
+                  type="button"
+                  className="al-intake-badge al-home__open"
+                  data-tone="pending"
+                  onClick={() => resumeDraftCompile(c)}
+                >
+                  {c.widgetCount && c.widgetCount > 0
+                    ? `${c.widgetCount} widget${c.widgetCount === 1 ? "" : "s"} · Resume compile →`
+                    : "Resume compile →"}
+                </button>
               ) : (
                 <span className="al-intake-badge" data-tone="pending">
                   Awaiting compile
@@ -218,7 +274,7 @@ export function HomePage({ navigate }: { navigate: (path: string) => void }) {
               type="button"
               className="al-intake-btn"
               data-variant="primary"
-              onClick={() => navigate("/new")}
+              onClick={startCustomCourse}
             >
               Configure a custom course
             </button>

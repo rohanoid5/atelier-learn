@@ -1,0 +1,664 @@
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+
+/// OS Keychain service identifier for all Atelier Learn AI credentials.
+pub const KEYRING_SERVICE: &str = "com.atelier.learn";
+
+const PROVIDER_CONFIG_FILENAME: &str = "provider-config.json";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum AuthMode {
+    #[default]
+    GithubCopilot,
+    Byok,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum ByokProviderKind {
+    #[default]
+    Anthropic,
+    Openai,
+    Gemini,
+    Ollama,
+}
+
+impl ByokProviderKind {
+    pub fn keychain_account(self) -> &'static str {
+        match self {
+            Self::Anthropic => "byok:anthropic",
+            Self::Openai => "byok:openai",
+            Self::Gemini => "byok:gemini",
+            Self::Ollama => "byok:ollama",
+        }
+    }
+
+    pub fn default_model(self) -> &'static str {
+        match self {
+            Self::Anthropic => "claude-sonnet-4-5",
+            Self::Openai => "gpt-4.1",
+            Self::Gemini => "gemini-2.5-pro",
+            Self::Ollama => "qwen2.5-coder:14b",
+        }
+    }
+
+    pub fn default_endpoint(self) -> Option<&'static str> {
+        match self {
+            Self::Anthropic => Some("https://api.anthropic.com"),
+            Self::Openai => Some("https://api.openai.com/v1"),
+            Self::Gemini => Some("https://generativelanguage.googleapis.com/v1beta/openai"),
+            Self::Ollama => Some("http://localhost:11434"),
+        }
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Anthropic => "Anthropic",
+            Self::Openai => "OpenAI",
+            Self::Gemini => "Gemini / Compatible",
+            Self::Ollama => "Local Ollama",
+        }
+    }
+
+    pub fn requires_api_key(self) -> bool {
+        !matches!(self, Self::Ollama)
+    }
+}
+
+/// Non-secret provider configuration persisted in `$APPDATA/provider-config.json`.
+/// Secrets (API keys, OAuth tokens) are NEVER serialized here or in SQLite.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderSettings {
+    pub auth_mode: AuthMode,
+    pub byok_provider: ByokProviderKind,
+    pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint_url: Option<String>,
+}
+
+impl Default for ProviderSettings {
+    fn default() -> Self {
+        Self {
+            auth_mode: AuthMode::GithubCopilot,
+            byok_provider: ByokProviderKind::Anthropic,
+            model: ByokProviderKind::Anthropic.default_model().to_string(),
+            endpoint_url: None,
+        }
+    }
+}
+
+impl ProviderSettings {
+    pub fn active_keychain_account(&self) -> &'static str {
+        match self.auth_mode {
+            AuthMode::GithubCopilot => "github-copilot:oauth",
+            AuthMode::Byok => self.byok_provider.keychain_account(),
+        }
+    }
+
+    pub fn provider_label(&self) -> String {
+        match self.auth_mode {
+            AuthMode::GithubCopilot => {
+                if self.model.trim().is_empty() {
+                    "GitHub Copilot".to_string()
+                } else {
+                    format!("GitHub Copilot · {}", self.model.trim())
+                }
+            }
+            AuthMode::Byok => {
+                let model = if self.model.trim().is_empty() {
+                    self.byok_provider.default_model()
+                } else {
+                    self.model.trim()
+                };
+                format!("{} · {model}", self.byok_provider.display_name())
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveProviderInput {
+    pub auth_mode: AuthMode,
+    pub byok_provider: ByokProviderKind,
+    pub model: String,
+    #[serde(default)]
+    pub endpoint_url: Option<String>,
+    /// Secret API key or token; persisted strictly to OS Keychain and never echoed back.
+    #[serde(default)]
+    pub api_key: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CopilotAuthStatus {
+    pub cli_found: bool,
+    pub cli_path: Option<String>,
+    pub authenticated: bool,
+    pub login: Option<String>,
+    pub status_message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderStatusResponse {
+    pub settings: ProviderSettings,
+    pub has_stored_secret: bool,
+    pub stored_secret_account: String,
+    pub copilot: CopilotAuthStatus,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CopilotOAuthResult {
+    pub started: bool,
+    pub authenticated: bool,
+    pub login: Option<String>,
+    pub message: String,
+    pub command_hint: Option<String>,
+}
+
+/// Abstract secret storage backend so production uses the OS Keychain (`keyring`)
+/// while unit tests use an isolated in-memory store.
+pub trait SecretStore: Send + Sync {
+    fn set_secret(&self, account: &str, secret: &str) -> Result<(), String>;
+    fn get_secret(&self, account: &str) -> Result<Option<String>, String>;
+    fn delete_secret(&self, account: &str) -> Result<(), String>;
+}
+
+/// Production OS Keychain vault backed by the `keyring` crate under `"com.atelier.learn"`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct OsKeyringStore;
+
+impl SecretStore for OsKeyringStore {
+    fn set_secret(&self, account: &str, secret: &str) -> Result<(), String> {
+        let entry = keyring::Entry::new(KEYRING_SERVICE, account)
+            .map_err(|e| format!("Failed to initialize OS Keychain entry ({account}): {e}"))?;
+        entry
+            .set_password(secret)
+            .map_err(|e| format!("Failed to store credential in OS Keychain ({account}): {e}"))
+    }
+
+    fn get_secret(&self, account: &str) -> Result<Option<String>, String> {
+        let entry = keyring::Entry::new(KEYRING_SERVICE, account)
+            .map_err(|e| format!("Failed to initialize OS Keychain entry ({account}): {e}"))?;
+        match entry.get_password() {
+            Ok(secret) => Ok(Some(secret)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(format!(
+                "Failed to retrieve credential from OS Keychain ({account}): {e}"
+            )),
+        }
+    }
+
+    fn delete_secret(&self, account: &str) -> Result<(), String> {
+        let entry = keyring::Entry::new(KEYRING_SERVICE, account)
+            .map_err(|e| format!("Failed to initialize OS Keychain entry ({account}): {e}"))?;
+        match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(format!(
+                "Failed to delete credential from OS Keychain ({account}): {e}"
+            )),
+        }
+    }
+}
+
+/// Thread-safe in-memory secret store for deterministic unit testing.
+#[derive(Debug, Default, Clone)]
+pub struct MemorySecretStore {
+    entries: Arc<Mutex<HashMap<String, String>>>,
+}
+
+impl SecretStore for MemorySecretStore {
+    fn set_secret(&self, account: &str, secret: &str) -> Result<(), String> {
+        let mut guard = self
+            .entries
+            .lock()
+            .map_err(|_| "Secret store lock poisoned".to_string())?;
+        guard.insert(account.to_string(), secret.to_string());
+        Ok(())
+    }
+
+    fn get_secret(&self, account: &str) -> Result<Option<String>, String> {
+        let guard = self
+            .entries
+            .lock()
+            .map_err(|_| "Secret store lock poisoned".to_string())?;
+        Ok(guard.get(account).cloned())
+    }
+
+    fn delete_secret(&self, account: &str) -> Result<(), String> {
+        let mut guard = self
+            .entries
+            .lock()
+            .map_err(|_| "Secret store lock poisoned".to_string())?;
+        guard.remove(account);
+        Ok(())
+    }
+}
+
+pub fn is_valid_keychain_account(account: &str) -> bool {
+    matches!(
+        account,
+        "github-copilot:oauth"
+            | "byok:anthropic"
+            | "byok:openai"
+            | "byok:gemini"
+            | "byok:ollama"
+    )
+}
+
+pub fn load_provider_settings(app_data_dir: &Path) -> ProviderSettings {
+    let path = app_data_dir.join(PROVIDER_CONFIG_FILENAME);
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return ProviderSettings::default();
+    };
+    serde_json::from_str::<ProviderSettings>(&raw).unwrap_or_default()
+}
+
+pub fn save_provider_settings_and_secret(
+    app_data_dir: &Path,
+    store: &dyn SecretStore,
+    input: &SaveProviderInput,
+) -> Result<ProviderSettings, String> {
+    let normalized_endpoint = input
+        .endpoint_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.trim_end_matches('/').to_string());
+
+    if let Some(ref url) = normalized_endpoint {
+        if !(url.starts_with("http://") || url.starts_with("https://")) {
+            return Err(format!(
+                "Endpoint URL must start with http:// or https:// (got \"{url}\")"
+            ));
+        }
+    }
+
+    let normalized_model = {
+        let trimmed = input.model.trim();
+        if trimmed.is_empty() {
+            match input.auth_mode {
+                AuthMode::GithubCopilot => "gpt-5".to_string(),
+                AuthMode::Byok => input.byok_provider.default_model().to_string(),
+            }
+        } else {
+            trimmed.to_string()
+        }
+    };
+
+    let settings = ProviderSettings {
+        auth_mode: input.auth_mode,
+        byok_provider: input.byok_provider,
+        model: normalized_model,
+        endpoint_url: normalized_endpoint,
+    };
+
+    // Persist ONLY non-secret metadata to `$APPDATA/provider-config.json`.
+    fs::create_dir_all(app_data_dir)
+        .map_err(|e| format!("Failed to create app data directory: {e}"))?;
+    let serialized = serde_json::to_string_pretty(&settings)
+        .map_err(|e| format!("Failed to serialize provider config: {e}"))?;
+    fs::write(
+        app_data_dir.join(PROVIDER_CONFIG_FILENAME),
+        format!("{serialized}\n"),
+    )
+    .map_err(|e| format!("Failed to write provider config: {e}"))?;
+
+    // Persist secret strictly to OS Keychain ("com.atelier.learn"), never disk or SQLite.
+    if let Some(raw_key) = input.api_key.as_deref() {
+        let trimmed = raw_key.trim();
+        if !trimmed.is_empty() {
+            let account = settings.active_keychain_account();
+            store.set_secret(account, trimmed)?;
+        }
+    }
+
+    Ok(settings)
+}
+
+pub fn delete_provider_secret(store: &dyn SecretStore, account: &str) -> Result<(), String> {
+    if !is_valid_keychain_account(account) {
+        return Err(format!("Unsupported keychain account: {account}"));
+    }
+    store.delete_secret(account)
+}
+
+/// Locates an executable binary on `PATH`.
+pub fn find_binary_on_path(binary: &str) -> Option<PathBuf> {
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        let candidate = dir.join(binary);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+        #[cfg(windows)]
+        {
+            let exe = dir.join(format!("{binary}.exe"));
+            if exe.is_file() {
+                return Some(exe);
+            }
+        }
+    }
+    None
+}
+
+/// Probes GitHub Copilot CLI / GitHub CLI authentication status without mutating state.
+pub fn probe_copilot_auth_status(store: &dyn SecretStore) -> CopilotAuthStatus {
+    let copilot_bin = find_binary_on_path("copilot");
+    let gh_bin = find_binary_on_path("gh");
+    let cli_path = copilot_bin
+        .as_ref()
+        .or(gh_bin.as_ref())
+        .map(|p| p.to_string_lossy().into_owned());
+
+    // 1. Check stored GitHub OAuth token in OS Keychain or standard env vars.
+    let has_keychain_token = store
+        .get_secret("github-copilot:oauth")
+        .ok()
+        .flatten()
+        .is_some();
+    let has_env_token = std::env::var("COPILOT_GITHUB_TOKEN")
+        .or_else(|_| std::env::var("GH_TOKEN"))
+        .or_else(|_| std::env::var("GITHUB_TOKEN"))
+        .map(|v| !v.trim().is_empty())
+        .unwrap_or(false);
+
+    // 2. Check `gh auth status` for existing GitHub CLI session login.
+    if let Some(gh) = gh_bin {
+        if let Ok(output) = Command::new(gh).args(["auth", "status"]).output() {
+            if output.status.success() {
+                let combined = format!(
+                    "{}\n{}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                let login = extract_gh_login(&combined);
+                let status_message = if copilot_bin.is_some() {
+                    match &login {
+                        Some(user) => {
+                            format!("Authenticated via GitHub CLI as @{user} (Copilot CLI ready).")
+                        }
+                        None => "Authenticated via GitHub CLI (Copilot CLI ready).".to_string(),
+                    }
+                } else {
+                    match &login {
+                        Some(user) => format!(
+                            "Authenticated via GitHub CLI as @{user}. Install GitHub Copilot CLI (`copilot`) for subprocess SDK execution."
+                        ),
+                        None => "Authenticated via GitHub CLI. Install `copilot` CLI for subprocess SDK execution.".to_string(),
+                    }
+                };
+                return CopilotAuthStatus {
+                    cli_found: copilot_bin.is_some(),
+                    cli_path,
+                    authenticated: true,
+                    login,
+                    status_message,
+                };
+            }
+        }
+    }
+
+    if has_keychain_token || has_env_token {
+        return CopilotAuthStatus {
+            cli_found: copilot_bin.is_some(),
+            cli_path,
+            authenticated: true,
+            login: None,
+            status_message: if copilot_bin.is_some() {
+                "GitHub token detected (OS Keychain / environment) with Copilot CLI ready."
+                    .to_string()
+            } else {
+                "GitHub token detected. Install `copilot` CLI to run crash-isolated SDK sessions."
+                    .to_string()
+            },
+        };
+    }
+
+    if copilot_bin.is_some() {
+        CopilotAuthStatus {
+            cli_found: true,
+            cli_path,
+            authenticated: false,
+            login: None,
+            status_message:
+                "Copilot CLI detected, but no active GitHub sign-in found. Trigger OAuth sign-in below."
+                    .to_string(),
+        }
+    } else {
+        CopilotAuthStatus {
+            cli_found: false,
+            cli_path: None,
+            authenticated: false,
+            login: None,
+            status_message:
+                "Copilot CLI not found on PATH. Install GitHub Copilot CLI or switch to BYOK."
+                    .to_string(),
+        }
+    }
+}
+
+fn extract_gh_login(output: &str) -> Option<String> {
+    for line in output.lines() {
+        if let Some(idx) = line.find("account ") {
+            let rest = &line[idx + "account ".len()..];
+            let token = rest
+                .split(|c: char| c.is_whitespace() || c == '(' || c == ')')
+                .next()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            if let Some(user) = token {
+                return Some(user.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Triggers an interactive GitHub Copilot / GitHub CLI OAuth sign-in flow when
+/// the user isn't already authenticated.
+pub fn trigger_copilot_oauth(store: &dyn SecretStore) -> CopilotOAuthResult {
+    let status = probe_copilot_auth_status(store);
+    if status.authenticated {
+        return CopilotOAuthResult {
+            started: false,
+            authenticated: true,
+            login: status.login,
+            message: status.status_message,
+            command_hint: None,
+        };
+    }
+
+    if let Some(copilot) = find_binary_on_path("copilot") {
+        let spawn_result = Command::new(&copilot)
+            .args(["login", "--web-flow"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+        return match spawn_result {
+            Ok(_) => CopilotOAuthResult {
+                started: true,
+                authenticated: false,
+                login: None,
+                message: "Launched `copilot login --web-flow`. Complete OAuth sign-in in your browser, then click Re-check status.".to_string(),
+                command_hint: Some("copilot login --web-flow".to_string()),
+            },
+            Err(err) => CopilotOAuthResult {
+                started: false,
+                authenticated: false,
+                login: None,
+                message: format!("Could not launch `copilot login --web-flow`: {err}"),
+                command_hint: Some("copilot login --web-flow".to_string()),
+            },
+        };
+    }
+
+    if let Some(gh) = find_binary_on_path("gh") {
+        let spawn_result = Command::new(&gh)
+            .args(["auth", "login", "--web", "-h", "github.com"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+        return match spawn_result {
+            Ok(_) => CopilotOAuthResult {
+                started: true,
+                authenticated: false,
+                login: None,
+                message: "Launched `gh auth login --web` OAuth sign-in. Complete sign-in in your browser, then click Re-check status.".to_string(),
+                command_hint: Some("gh auth login --web".to_string()),
+            },
+            Err(err) => CopilotOAuthResult {
+                started: false,
+                authenticated: false,
+                login: None,
+                message: format!("Could not launch `gh auth login --web`: {err}"),
+                command_hint: Some("gh auth login --web".to_string()),
+            },
+        };
+    }
+
+    CopilotOAuthResult {
+        started: false,
+        authenticated: false,
+        login: None,
+        message: "Neither `copilot` nor `gh` CLI is installed on PATH. Install GitHub Copilot CLI or configure a BYOK provider below.".to_string(),
+        command_hint: Some("npm i -g @github/copilot && copilot login".to_string()),
+    }
+}
+
+pub fn build_provider_status_with_copilot(
+    app_data_dir: &Path,
+    store: &dyn SecretStore,
+    copilot: CopilotAuthStatus,
+) -> ProviderStatusResponse {
+    let settings = load_provider_settings(app_data_dir);
+    let account = settings.active_keychain_account().to_string();
+    let has_stored_secret = store
+        .get_secret(&account)
+        .ok()
+        .flatten()
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
+
+    ProviderStatusResponse {
+        settings,
+        has_stored_secret,
+        stored_secret_account: account,
+        copilot,
+    }
+}
+
+pub fn build_provider_status(
+    app_data_dir: &Path,
+    store: &dyn SecretStore,
+) -> ProviderStatusResponse {
+    let copilot = probe_copilot_auth_status(store);
+    build_provider_status_with_copilot(app_data_dir, store, copilot)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static VAULT_TMP_ID: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_dir(prefix: &str) -> PathBuf {
+        let id = VAULT_TMP_ID.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "atelier-vault-{prefix}-{}-{id}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    #[test]
+    fn stores_retrieves_and_deletes_secrets_without_writing_secrets_to_disk() {
+        let dir = temp_dir("secret-isolation");
+        let store = MemorySecretStore::default();
+        let secret_key = "sk-ant-super-secret-key-9999";
+
+        let saved = save_provider_settings_and_secret(
+            &dir,
+            &store,
+            &SaveProviderInput {
+                auth_mode: AuthMode::Byok,
+                byok_provider: ByokProviderKind::Anthropic,
+                model: "claude-sonnet-4-5".to_string(),
+                endpoint_url: None,
+                api_key: Some(secret_key.to_string()),
+            },
+        )
+        .expect("save provider settings");
+
+        assert_eq!(saved.auth_mode, AuthMode::Byok);
+        assert_eq!(saved.byok_provider, ByokProviderKind::Anthropic);
+
+        // Secret MUST live only in the SecretStore, never in provider-config.json on disk.
+        let on_disk = fs::read_to_string(dir.join(PROVIDER_CONFIG_FILENAME)).unwrap();
+        assert!(!on_disk.contains(secret_key));
+        assert!(!on_disk.contains("apiKey"));
+
+        assert_eq!(
+            store.get_secret("byok:anthropic").unwrap().as_deref(),
+            Some(secret_key)
+        );
+
+        let status = build_provider_status(&dir, &store);
+        assert!(status.has_stored_secret);
+        assert_eq!(status.stored_secret_account, "byok:anthropic");
+
+        // Deleting secret clears the store cleanly.
+        delete_provider_secret(&store, "byok:anthropic").expect("delete secret");
+        assert_eq!(store.get_secret("byok:anthropic").unwrap(), None);
+
+        let status_after = build_provider_status(&dir, &store);
+        assert!(!status_after.has_stored_secret);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rejects_invalid_endpoint_urls_and_unknown_keychain_accounts() {
+        let dir = temp_dir("validation");
+        let store = MemorySecretStore::default();
+
+        let err = save_provider_settings_and_secret(
+            &dir,
+            &store,
+            &SaveProviderInput {
+                auth_mode: AuthMode::Byok,
+                byok_provider: ByokProviderKind::Ollama,
+                model: "qwen2.5-coder:14b".to_string(),
+                endpoint_url: Some("file:///etc/passwd".to_string()),
+                api_key: None,
+            },
+        )
+        .expect_err("non-http endpoint must be rejected");
+        assert!(err.contains("http:// or https://"));
+
+        let del_err = delete_provider_secret(&store, "arbitrary:account")
+            .expect_err("unsupported account must be rejected");
+        assert!(del_err.contains("Unsupported keychain account"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extracts_github_login_from_gh_auth_status_output() {
+        let sample = "github.com\n  ✓ Logged in to github.com account rohan-dey (keyring)\n";
+        assert_eq!(extract_gh_login(sample).as_deref(), Some("rohan-dey"));
+    }
+}

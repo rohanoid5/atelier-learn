@@ -3,6 +3,14 @@ import type { CourseRequest } from "@atelier/schema";
 import { compileCommandFor } from "../intake/request";
 import { isDesktopRuntime, isStaticSiteMode } from "./runtime";
 
+export type CompilePhase =
+  | "DiscoveringSources"
+  | "ReconcilingStaleness"
+  | "PlanningDAG"
+  | "SynthesizingWidgets"
+  | "ValidatingArtifacts"
+  | "Completed";
+
 export type CompileEvent =
   | {
       kind: "started";
@@ -13,6 +21,7 @@ export type CompileEvent =
   | {
       kind: "progress";
       slug: string;
+      phase?: CompilePhase;
       stage: string;
       percent: number;
       message: string;
@@ -22,6 +31,21 @@ export type CompileEvent =
       kind: "log";
       slug: string;
       level: "info" | "warn" | "error";
+      message: string;
+      timestamp: string;
+    }
+  | {
+      kind: "self-healing-attempt";
+      slug: string;
+      attempt: number;
+      maxAttempts: number;
+      diagnostics: string[];
+      message: string;
+      timestamp: string;
+    }
+  | {
+      kind: "cancelled";
+      slug: string;
       message: string;
       timestamp: string;
     }
@@ -151,6 +175,9 @@ export class TauriCompilerAdapter implements CompilerAdapter {
     return {
       cancel: () => {
         cancelled = true;
+        void this.invokeFn<boolean>("cancel_course_compile", {
+          slug: request.slug,
+        }).catch(() => undefined);
       },
       done,
     };

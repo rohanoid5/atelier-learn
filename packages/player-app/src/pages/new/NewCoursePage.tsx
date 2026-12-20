@@ -31,7 +31,9 @@ import { STUDIO_IDS, STUDIO_META, recommendStudio } from "../../intake/studios";
 import {
   formatRouteHref,
   getCompilerAdapter,
+  getCurrentSearchParams,
   type CompileEvent,
+  type CompilePhase,
 } from "../../platform";
 import {
   initialPreviewState,
@@ -49,6 +51,21 @@ const STEPS = [
   { id: "intake-preview", label: "Live Preview" },
   { id: "intake-save", label: "Save Request" },
 ] as const;
+
+const COMPILE_PHASES: ReadonlyArray<{ id: CompilePhase; short: string }> = [
+  { id: "DiscoveringSources", short: "Discover" },
+  { id: "ReconcilingStaleness", short: "Reconcile" },
+  { id: "PlanningDAG", short: "DAG" },
+  { id: "SynthesizingWidgets", short: "Widgets" },
+  { id: "ValidatingArtifacts", short: "Validate" },
+  { id: "Completed", short: "Done" },
+];
+
+function formatElapsed(seconds: number): string {
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
 
 type SaveState =
   | { status: "idle" }
@@ -125,15 +142,40 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
   const [save, setSave] = useState<SaveState>({ status: "idle" });
   const [compileEvents, setCompileEvents] = useState<CompileEvent[]>([]);
   const [compiling, setCompiling] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
   const [touched, setTouched] = useState(false);
   const frameRefs = useRef<Partial<Record<DesignStudio, HTMLIFrameElement | null>>>({});
   const compileCancelRef = useRef<(() => void) | null>(null);
+  const compileLogRef = useRef<HTMLUListElement | null>(null);
 
   useEffect(() => {
     return () => {
       compileCancelRef.current?.();
     };
   }, []);
+
+  useEffect(() => {
+    const resumeSlug = getCurrentSearchParams().get("resume");
+    if (!resumeSlug) return;
+    const saveEl = document.getElementById("intake-save");
+    saveEl?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  }, []);
+
+  useEffect(() => {
+    if (!compiling) return;
+    setElapsedSec(0);
+    const id = window.setInterval(() => {
+      setElapsedSec((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [compiling]);
+
+  useEffect(() => {
+    const el = compileLogRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [compileEvents.length]);
 
   const update = useCallback((patch: Partial<IntakeDraft>) => {
     setDraft((prev) => ({ ...prev, ...patch }));
@@ -288,6 +330,9 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
     setCompiling(true);
     const handle = getCompilerAdapter().startCourseCompile(request, (event) => {
       setCompileEvents((prev) => [...prev, event]);
+      if (event.kind === "completed") {
+        clearDraft();
+      }
     });
     compileCancelRef.current = handle.cancel;
     void handle.done.finally(() => {
@@ -775,6 +820,19 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
             >
               {compiling ? "Compiling…" : "Start compile stream"}
             </button>
+            {compiling ? (
+              <button
+                type="button"
+                className="al-intake-btn"
+                data-variant="ghost"
+                onClick={() => {
+                  compileCancelRef.current?.();
+                  setCompiling(false);
+                }}
+              >
+                Cancel compile
+              </button>
+            ) : null}
             <button
               type="button"
               className="al-intake-btn"
@@ -791,20 +849,164 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
             </button>
           </div>
 
-          {compileEvents.length > 0 ? (
-            <ul
-              className="al-intake-issues"
-              aria-label="Compiler stream events"
-              data-testid="compiler-stream-log"
-            >
-              {compileEvents.map((ev, idx) => (
-                <li key={`${ev.kind}-${idx}`}>
-                  <code>{ev.kind}</code>{" "}
-                  {"message" in ev ? ev.message : ev.error}
-                </li>
-              ))}
-            </ul>
-          ) : null}
+          {compileEvents.length > 0 ? (() => {
+            const lastEvent = compileEvents[compileEvents.length - 1];
+            const hasFailed = compileEvents.some((e) => e.kind === "failed");
+            const hasCancelled = compileEvents.some((e) => e.kind === "cancelled");
+            const hasCompleted = compileEvents.some((e) => e.kind === "completed");
+            const latestProgress = [...compileEvents]
+              .reverse()
+              .find((e): e is Extract<CompileEvent, { kind: "progress" }> => e.kind === "progress");
+            const pct = hasCompleted ? 100 : (latestProgress?.percent ?? 8);
+            const activePhase = hasCompleted
+              ? "Completed"
+              : (latestProgress?.phase ?? "DiscoveringSources");
+            const activePhaseIdx = COMPILE_PHASES.findIndex((p) => p.id === activePhase);
+            const panelState = hasFailed
+              ? "error"
+              : hasCancelled
+                ? "cancelled"
+                : hasCompleted
+                  ? "done"
+                  : "running";
+
+            return (
+              <section
+                className="al-compile-panel"
+                data-state={panelState}
+                aria-label="Compiler progress"
+                aria-live="polite"
+              >
+                <div className="al-compile-panel__head">
+                  <div className="al-compile-panel__status">
+                    <span
+                      className="al-compile-panel__beacon"
+                      data-state={panelState}
+                      aria-hidden="true"
+                    />
+                    <span className="al-compile-panel__label">
+                      {panelState === "running"
+                        ? "LIVE · COMPILING COURSE"
+                        : panelState === "done"
+                          ? "VERIFIED · COMPILE COMPLETE"
+                          : panelState === "cancelled"
+                            ? "CANCELLED"
+                            : "COMPILE FAILED"}
+                    </span>
+                  </div>
+                  <div className="al-compile-panel__metrics">
+                    <span>{formatElapsed(elapsedSec)}</span>
+                    <span>{String(pct).padStart(2, "0")}%</span>
+                  </div>
+                </div>
+
+                <div
+                  className="al-compile-progress"
+                  role="progressbar"
+                  aria-valuenow={pct}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                >
+                  <div
+                    className="al-compile-progress__fill"
+                    data-state={panelState}
+                    style={{ width: `${pct}%` }}
+                  />
+                  {panelState === "running" ? (
+                    <span className="al-compile-progress__shuttle" aria-hidden="true" />
+                  ) : null}
+                </div>
+
+                <ol className="al-compile-phases" aria-label="Compilation phases">
+                  {COMPILE_PHASES.map((step, idx) => {
+                    const done =
+                      hasCompleted || (activePhaseIdx > idx && !hasFailed);
+                    const current =
+                      !hasCompleted && activePhaseIdx === idx && !hasFailed;
+                    const stepState = done
+                      ? "done"
+                      : current
+                        ? "active"
+                        : "pending";
+                    return (
+                      <li
+                        key={step.id}
+                        className="al-compile-phases__item"
+                        data-step-state={stepState}
+                      >
+                        <span className="al-compile-phases__dot" aria-hidden="true">
+                          {done ? "✓" : String(idx + 1)}
+                        </span>
+                        <span>{step.short}</span>
+                      </li>
+                    );
+                  })}
+                </ol>
+
+                {panelState === "running" && lastEvent ? (
+                  <div className="al-compile-panel__current">
+                    {"message" in lastEvent ? lastEvent.message : lastEvent.error}
+                  </div>
+                ) : null}
+
+                <ul
+                  ref={compileLogRef}
+                  className="al-compile-log"
+                  aria-label="Compiler stream events"
+                  data-testid="compiler-stream-log"
+                >
+                  {compileEvents.map((ev, idx) => {
+                    const tone =
+                      ev.kind === "failed"
+                        ? "fail"
+                        : ev.kind === "self-healing-attempt" || ev.kind === "cancelled"
+                          ? "warn"
+                          : ev.kind === "log"
+                            ? "info"
+                            : "pass";
+                    return (
+                      <li key={`${ev.kind}-${idx}`} className="al-compile-log__item" data-tone={tone}>
+                        <code className="al-compile-log__tag" data-tone={tone}>
+                          {ev.kind === "progress" && ev.phase
+                            ? `${ev.phase} · ${String(ev.percent).padStart(2, "0")}%`
+                            : ev.kind === "self-healing-attempt"
+                              ? `SelfHealing ${ev.attempt}/${ev.maxAttempts}`
+                              : ev.kind}
+                        </code>
+                        <span className="al-compile-log__msg">
+                          {"message" in ev ? ev.message : ev.error}
+                        </span>
+                        {ev.kind === "self-healing-attempt" && ev.diagnostics.length > 0 ? (
+                          <ul className="al-compile-diags">
+                            {ev.diagnostics.map((d, dIdx) => (
+                              <li key={`${idx}-d-${dIdx}`}>
+                                <code>{d}</code>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+                {panelState === "done" ? (
+                  <div className="al-intake-actions">
+                    <a
+                      href={formatRouteHref(`/course/${request.slug}`)}
+                      className="al-intake-btn"
+                      data-variant="primary"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigate(`/course/${request.slug}`);
+                      }}
+                    >
+                      Open compiled studio →
+                    </a>
+                  </div>
+                ) : null}
+              </section>
+            );
+          })() : null}
 
           <div aria-live="polite">
             {save.status === "conflict" ? (

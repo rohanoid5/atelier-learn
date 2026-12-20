@@ -8,11 +8,19 @@ export type NodeMasteryStatus =
   | "mastered"
   | "pre-mastered";
 
+export interface FeynmanTurnEntry {
+  role: "user" | "assistant";
+  content: string;
+  timestamp: string;
+  providerLabel?: string;
+}
+
 export interface FeynmanBlockState {
   explanation: string;
   probeResponses: Record<number, string>;
   revealedProbes: number;
   checkedRubricIndices: number[];
+  transcript?: FeynmanTurnEntry[];
 }
 
 export interface CalibrationProgress {

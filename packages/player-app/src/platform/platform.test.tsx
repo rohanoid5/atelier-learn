@@ -25,6 +25,7 @@ import { createEmptyCourseState } from "../runtime/persistence";
 import { scheduleNodeReview } from "../runtime/spacedReview";
 import {
   DisabledCompilerAdapter,
+  TauriAiProviderAdapter,
   TauriCompilerAdapter,
   TauriSqliteStorageAdapter,
   ViteDevCompilerAdapter,
@@ -32,10 +33,15 @@ import {
   getCompilerAdapter,
   getStorageAdapter,
   parseHashLocation,
+  setAiProviderAdapterForTest,
   setCompilerAdapterForTest,
+  setDesktopCoursesAdapterForTest,
   setPlatformOverridesForTest,
   setStorageAdapterForTest,
+  type AiProviderAdapter,
   type CompileEvent,
+  type DesktopCoursesAdapter,
+  type ProviderStatusResponse,
   type SqlDatabaseLike,
 } from "./index";
 
@@ -119,6 +125,8 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
     setPlatformOverridesForTest(null);
     setStorageAdapterForTest(null);
     setCompilerAdapterForTest(null);
+    setAiProviderAdapterForTest(null);
+    setDesktopCoursesAdapterForTest(null);
     setDynamicWidgetImporterForTest(null);
     setCourseRegistrySource({
       manifests: {
@@ -133,6 +141,8 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
     setPlatformOverridesForTest(null);
     setStorageAdapterForTest(null);
     setCompilerAdapterForTest(null);
+    setAiProviderAdapterForTest(null);
+    setDesktopCoursesAdapterForTest(null);
     setDynamicWidgetImporterForTest(null);
     setCourseRegistrySource(null);
     window.history.replaceState(null, "", "/");
@@ -560,6 +570,278 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
     );
     expect(() => resolveWidgetModuleUrl("raft-safety", "../Evil")).toThrow(
       /Unsafe widget component name/,
+    );
+  });
+
+  it("manages GitHub Copilot OAuth and BYOK OS Keychain credentials in Settings -> AI Provider drawer", async () => {
+    let currentStatus: ProviderStatusResponse = {
+      settings: {
+        authMode: "github-copilot",
+        byokProvider: "anthropic",
+        model: "gpt-5",
+      },
+      hasStoredSecret: false,
+      storedSecretAccount: "github-copilot:oauth",
+      copilot: {
+        cliFound: true,
+        cliPath: "/usr/local/bin/copilot",
+        authenticated: false,
+        login: null,
+        statusMessage: "Copilot CLI detected; sign in via OAuth.",
+      },
+    };
+
+    const invokeMock = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "get_ai_provider_status") {
+        return currentStatus;
+      }
+      if (cmd === "trigger_copilot_oauth_signin") {
+        return {
+          started: true,
+          authenticated: false,
+          login: null,
+          message: "Launched `copilot login --web-flow` OAuth flow.",
+          commandHint: "copilot login --web-flow",
+        };
+      }
+      if (cmd === "save_ai_provider_config") {
+        const input = (args as { input: { authMode: "github-copilot" | "byok"; byokProvider: "anthropic" | "openai" | "gemini" | "ollama"; model: string; endpointUrl?: string; apiKey?: string } }).input;
+        currentStatus = {
+          ...currentStatus,
+          settings: {
+            authMode: input.authMode,
+            byokProvider: input.byokProvider,
+            model: input.model,
+            endpointUrl: input.endpointUrl,
+          },
+          hasStoredSecret: Boolean(input.apiKey) || currentStatus.hasStoredSecret,
+          storedSecretAccount:
+            input.authMode === "byok"
+              ? `byok:${input.byokProvider}`
+              : "github-copilot:oauth",
+        };
+        return currentStatus;
+      }
+      if (cmd === "delete_ai_provider_secret") {
+        currentStatus = {
+          ...currentStatus,
+          hasStoredSecret: false,
+        };
+        return currentStatus;
+      }
+      if (cmd === "list_ai_provider_models") {
+        return [
+          { id: "claude-sonnet-4.5", name: "Claude Sonnet 4.5" },
+          { id: "gpt-5.4", name: "GPT-5.4" },
+        ];
+      }
+      return undefined as never;
+    });
+
+    setPlatformOverridesForTest({ appTarget: "desktop", isTauri: true });
+    setAiProviderAdapterForTest(new TauriAiProviderAdapter(invokeMock as never));
+    window.history.replaceState(null, "", "/settings");
+    render(<App />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Configure AI Provider" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("ai-provider-drawer")).toBeInTheDocument(),
+    );
+
+    // 1. GitHub Copilot OAuth trigger + Fetch models dropdown
+    fireEvent.click(
+      screen.getByRole("button", { name: "Sign in with GitHub OAuth" }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByText(/Launched `copilot login --web-flow` OAuth flow/i),
+      ).toBeInTheDocument(),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Fetch models" }));
+    await waitFor(() =>
+      expect(screen.getByText("02 available")).toBeInTheDocument(),
+    );
+    fireEvent.change(screen.getByLabelText("Copilot model"), {
+      target: { value: "gpt-5.4" },
+    });
+    expect((screen.getByLabelText("Copilot model") as HTMLSelectElement).value).toBe(
+      "gpt-5.4",
+    );
+
+    // 2. Switch to BYOK -> Anthropic -> save secret to OS Keychain
+    fireEvent.click(screen.getByRole("radio", { name: /Bring Your Own Key/i }));
+    fireEvent.change(screen.getByLabelText(/API key/i), {
+      target: { value: "sk-ant-test-key" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save AI Provider" }));
+
+    await waitFor(() =>
+      expect(screen.getByText("Stored in OS Keychain")).toBeInTheDocument(),
+    );
+    expect(invokeMock).toHaveBeenCalledWith(
+      "save_ai_provider_config",
+      expect.objectContaining({
+        input: expect.objectContaining({
+          authMode: "byok",
+          byokProvider: "anthropic",
+          apiKey: "sk-ant-test-key",
+        }),
+      }),
+    );
+
+    // 3. Delete stored credential from OS Keychain
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove stored key from Keychain" }),
+    );
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("delete_ai_provider_secret", {
+        account: "byok:anthropic",
+      }),
+    );
+  });
+
+  it("conducts live multi-turn Socratic Feynman questioning in Desktop Studio and invokes cancel_course_compile", async () => {
+    const sendTurnMock = vi.fn(async () => ({
+      reply: "What if a stale leader wakes up from a GC pause after two terms?",
+      coveredRubricIndices: [0],
+      providerLabel: "Anthropic · claude-sonnet-4-5",
+      masteryReady: false,
+    }));
+
+    const providerStub: AiProviderAdapter = {
+      mode: "tauri",
+      getStatus: vi.fn(),
+      saveConfig: vi.fn(),
+      deleteSecret: vi.fn(),
+      triggerCopilotOAuth: vi.fn(),
+      listModels: vi.fn(async () => []),
+      sendFeynmanTurn: sendTurnMock,
+    };
+
+    setPlatformOverridesForTest({ appTarget: "desktop", isTauri: true });
+    setAiProviderAdapterForTest(providerStub);
+    window.history.replaceState(null, "", "/course/raft-safety");
+    render(<App />);
+
+    expect(screen.getByTestId("feynman-live-thread")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Live Socratic reply"), {
+      target: {
+        value: "Any two majorities must share at least one overlapping voter.",
+      },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Send Socratic Reply" }),
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.getByText(/stale leader wakes up from a GC pause/i),
+      ).toBeInTheDocument(),
+    );
+    expect(screen.getByText("Anthropic · claude-sonnet-4-5")).toBeInTheDocument();
+    expect(screen.getByText(/RUBRIC 01\/02/)).toBeInTheDocument();
+    expect(sendTurnMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        slug: "raft-safety",
+        nodeId: "election-safety",
+        persona: "Skeptical Distributed Systems Engineer",
+      }),
+    );
+
+    // Also verify TauriCompilerAdapter.cancel() invokes cancel_course_compile
+    const invokeCancel = vi.fn(async () => true as never);
+    const fakeChannelFactory = <T,>() =>
+      ({ id: 1, onmessage: () => undefined }) as unknown as import("@tauri-apps/api/core").Channel<T>;
+    const compiler = new TauriCompilerAdapter(invokeCancel, fakeChannelFactory);
+    const handle = compiler.startCourseCompile(SAMPLE_REQUEST, () => undefined);
+    handle.cancel();
+    expect(invokeCancel).toHaveBeenCalledWith("cancel_course_compile", {
+      slug: SAMPLE_REQUEST.slug,
+    });
+    await handle.done;
+  });
+
+  it("discovers $APPDATA in-progress drafts with Resume compile and opens runtime-compiled Desktop manifests", async () => {
+    const appdataRequest: CourseRequest = {
+      ...SAMPLE_REQUEST,
+      slug: "consistent-hashing-vnodes",
+      topic: "Consistent Hashing & Virtual Nodes",
+      preferredStudio: "spatial",
+    };
+    const appdataManifest: CourseManifest = {
+      ...buildSampleManifest(),
+      request: appdataRequest,
+    };
+
+    const desktopCoursesStub: DesktopCoursesAdapter = {
+      listCourses: vi.fn(async () => [
+        {
+          slug: appdataRequest.slug,
+          hasRequest: true,
+          hasManifest: false,
+          widgetCount: 3,
+          topic: appdataRequest.topic,
+          preferredStudio: "spatial",
+          updatedAt: "2026-12-18T12:52:00Z",
+          request: appdataRequest,
+        },
+      ]),
+      readManifest: vi.fn(async (slug: string) =>
+        slug === appdataRequest.slug ? appdataManifest : null,
+      ),
+    };
+
+    setPlatformOverridesForTest({ appTarget: "desktop", isTauri: true });
+    setDesktopCoursesAdapterForTest(desktopCoursesStub);
+    setCourseRegistrySource({ manifests: {}, widgets: {} });
+
+    window.history.replaceState(null, "", "/");
+    render(<App />);
+
+    // 1. In-progress $APPDATA course appears on Home with widget count & Resume compile button
+    const resumeBtn = await screen.findByRole("button", {
+      name: /3 widgets · Resume compile →/i,
+    });
+    expect(screen.getByText("consistent-hashing-vnodes")).toBeInTheDocument();
+
+    fireEvent.click(resumeBtn);
+    await waitFor(() =>
+      expect(window.location.pathname).toBe("/new"),
+    );
+    expect(
+      screen.getByDisplayValue("Consistent Hashing & Virtual Nodes"),
+    ).toBeInTheDocument();
+
+    // 2. Starting a brand-new course from Home resets any previous intake draft
+    cleanup();
+    window.history.replaceState(null, "", "/");
+    render(<App />);
+    const customBtn = await screen.findByRole("button", {
+      name: "Configure a custom course",
+    });
+    fireEvent.click(customBtn);
+    await waitFor(() => expect(window.location.pathname).toBe("/new"));
+    expect(
+      screen.queryByDisplayValue("Consistent Hashing & Virtual Nodes"),
+    ).not.toBeInTheDocument();
+
+    // 3. Opening a newly compiled $APPDATA course loads its manifest dynamically in CoursePlayerPage
+    cleanup();
+    window.history.replaceState(
+      null,
+      "",
+      `/course/${appdataRequest.slug}`,
+    );
+    render(<App />);
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("heading", { name: "Leader Election Safety" }),
+      ).toBeInTheDocument(),
+    );
+    expect(desktopCoursesStub.readManifest).toHaveBeenCalledWith(
+      appdataRequest.slug,
     );
   });
 });

@@ -6,6 +6,12 @@ export type ShellMasteryStatus =
   | "mastered"
   | "pre-mastered";
 
+export interface EditorialFlowSegment {
+  key: string;
+  kind: "narrative" | "stage";
+  content: React.ReactNode;
+}
+
 export interface ShellNode {
   id: string;
   index: number;
@@ -26,6 +32,8 @@ export interface ShellNode {
   };
   narrative: React.ReactNode;
   stage?: React.ReactNode;
+  /** Optional authored-order segments so Editorial Lab renders widgets inline at their exact prose breakouts. */
+  editorialFlow?: EditorialFlowSegment[];
 }
 
 export interface ShellLayoutProps {

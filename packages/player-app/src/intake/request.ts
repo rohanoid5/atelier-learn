@@ -105,6 +105,36 @@ export function buildCourseRequest(draft: IntakeDraft): CourseRequest {
   };
 }
 
+export function draftFromCourseRequest(req: CourseRequest): IntakeDraft {
+  return {
+    topic: req.topic,
+    slug: req.slug,
+    slugEdited: true,
+    goal: req.goal,
+    priorKnowledge: req.priorKnowledge,
+    days: req.timeBudget.days,
+    minutesPerDay: req.timeBudget.minutesPerDay,
+    weights: {
+      ultralearning: req.modeWeights.ultralearning ?? 0,
+      "make-it-stick": req.modeWeights["make-it-stick"] ?? 0,
+      "deliberate-practice": req.modeWeights["deliberate-practice"] ?? 0,
+      explorable: req.modeWeights.explorable ?? 0,
+      "teach-back": req.modeWeights["teach-back"] ?? 0,
+      "bloom-2sigma": req.modeWeights["bloom-2sigma"] ?? 0,
+    },
+    useWebSearch: req.sources.useWebSearch,
+    useContext7: req.sources.useContext7,
+    confluenceSpaces: [...req.sources.confluenceSpaces],
+    jiraProjects: [...req.sources.jiraProjects],
+    slackChannels: [...req.sources.slackChannels],
+    githubRepos: [...req.sources.githubRepos],
+    localPaths: [...req.sources.localPaths],
+    preferredStudio: req.preferredStudio,
+    studioTouched: true,
+    allowDynamicStudioSwitch: req.allowDynamicStudioSwitch,
+  };
+}
+
 export interface RequestValidation {
   ok: boolean;
   request?: CourseRequest;

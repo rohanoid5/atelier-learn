@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from "react";
 import type { CourseManifest } from "@atelier/schema";
-import { isDesktopRuntime } from "../../platform";
+import { getAiProviderAdapter, isDesktopRuntime } from "../../platform";
 import { useCourseRuntime } from "../../runtime/CourseRuntimeContext";
+import type { FeynmanTurnEntry } from "../../runtime/persistence";
 
 type FeynmanBlockData = Extract<
   CourseManifest["nodes"][number]["blocks"][number],
@@ -61,15 +62,23 @@ export function FeynmanChallengerBlock({
   blockKey: string;
   block: FeynmanBlockData;
 }) {
-  const { getFeynmanState, setFeynmanState } = useCourseRuntime();
+  const { manifest, getFeynmanState, setFeynmanState } = useCourseRuntime();
   const state = getFeynmanState(blockKey);
   const desktopRuntime = isDesktopRuntime();
   const [selfCheckRun, setSelfCheckRun] = useState(false);
+  const [turnInput, setTurnInput] = useState("");
+  const [sendingTurn, setSendingTurn] = useState(false);
+  const [turnError, setTurnError] = useState<string | null>(null);
+
+  const transcript: FeynmanTurnEntry[] = state.transcript ?? [];
+  const nodeTitle =
+    manifest.nodes.find((n) => n.id === nodeId)?.title ?? nodeId;
 
   const checkedSet = new Set(state.checkedRubricIndices);
   const rubricTotal = block.rubricKeyPoints.length;
   const rubricChecked = checkedSet.size;
-  const explanationReady = state.explanation.trim().length > 0;
+  const explanationReady =
+    state.explanation.trim().length > 0 || transcript.length > 0;
   const isComplete = explanationReady && rubricChecked >= rubricTotal;
 
   const selfCheckResults = useMemo(
@@ -100,6 +109,72 @@ export function FeynmanChallengerBlock({
       ...state,
       revealedProbes: Math.min(block.edgeCaseProbes.length, state.revealedProbes + 1),
     });
+  };
+
+  const sendLiveTurn = async () => {
+    const draftMessage = (
+      transcript.length === 0 && !turnInput.trim()
+        ? state.explanation
+        : turnInput
+    ).trim();
+    if (!draftMessage || sendingTurn) return;
+
+    setSendingTurn(true);
+    setTurnError(null);
+    const nowIso = new Date().toISOString();
+    const historyForModel = transcript.map((entry) => ({
+      role: entry.role,
+      content: entry.content,
+    }));
+
+    try {
+      const res = await getAiProviderAdapter().sendFeynmanTurn({
+        slug: manifest.request.slug,
+        nodeId,
+        nodeTitle,
+        persona: block.persona,
+        openingChallenge: block.openingChallenge,
+        edgeCaseProbes: block.edgeCaseProbes,
+        rubricKeyPoints: block.rubricKeyPoints,
+        history: historyForModel,
+        userMessage: draftMessage,
+      });
+
+      const mergedRubric = new Set(state.checkedRubricIndices);
+      for (const idx of res.coveredRubricIndices) {
+        if (idx >= 0 && idx < block.rubricKeyPoints.length) {
+          mergedRubric.add(idx);
+        }
+      }
+
+      const nextTranscript: FeynmanTurnEntry[] = [
+        ...transcript,
+        {
+          role: "user",
+          content: draftMessage,
+          timestamp: nowIso,
+        },
+        {
+          role: "assistant",
+          content: res.reply,
+          timestamp: new Date().toISOString(),
+          providerLabel: res.providerLabel,
+        },
+      ];
+
+      setFeynmanState(nodeId, blockKey, {
+        ...state,
+        explanation:
+          state.explanation.trim().length > 0 ? state.explanation : draftMessage,
+        checkedRubricIndices: [...mergedRubric].sort((a, b) => a - b),
+        transcript: nextTranscript,
+      });
+      setTurnInput("");
+    } catch (err) {
+      setTurnError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSendingTurn(false);
+    }
   };
 
   const visibleProbes = block.edgeCaseProbes.slice(
@@ -165,6 +240,95 @@ export function FeynmanChallengerBlock({
           }
         />
       </div>
+
+      {desktopRuntime ? (
+        <div
+          className="al-feynman__live"
+          data-testid="feynman-live-thread"
+          aria-label="Live Socratic dialogue"
+        >
+          <div className="al-feynman__subhead">
+            <span>
+              LIVE SOCRATIC DIALOGUE ({String(Math.floor(transcript.length / 2)).padStart(2, "0")}{" "}
+              TURN{Math.floor(transcript.length / 2) === 1 ? "" : "S"})
+            </span>
+            {transcript.length > 0 ? (
+              <button
+                type="button"
+                className="al-course-btn"
+                disabled={sendingTurn}
+                onClick={() =>
+                  setFeynmanState(nodeId, blockKey, {
+                    ...state,
+                    transcript: [],
+                  })
+                }
+              >
+                Reset thread
+              </button>
+            ) : null}
+          </div>
+
+          {transcript.length > 0 ? (
+            <ol className="al-feynman__turns">
+              {transcript.map((entry, idx) => (
+                <li
+                  key={`${entry.timestamp}-${idx}`}
+                  className="al-feynman__turn"
+                  data-role={entry.role}
+                >
+                  <div className="al-feynman__turn-meta">
+                    <span>
+                      {entry.role === "assistant" ? block.persona : "You"}
+                    </span>
+                    {entry.providerLabel ? (
+                      <span className="al-feynman__turn-provider">
+                        {entry.providerLabel}
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="al-feynman__turn-body">{entry.content}</p>
+                </li>
+              ))}
+            </ol>
+          ) : null}
+
+          <div className="al-feynman__composer">
+            <textarea
+              aria-label="Live Socratic reply"
+              className="al-feynman__probe-input"
+              rows={2}
+              placeholder={
+                transcript.length === 0
+                  ? "Write a follow-up or click Send Socratic Reply to challenge your explanation above…"
+                  : `Respond to ${block.persona}…`
+              }
+              value={turnInput}
+              onChange={(e) => setTurnInput(e.target.value)}
+            />
+            <div className="al-feynman__composer-actions">
+              <button
+                type="button"
+                className="al-course-btn"
+                disabled={
+                  sendingTurn ||
+                  (!turnInput.trim() &&
+                    !(transcript.length === 0 && state.explanation.trim()))
+                }
+                onClick={() => void sendLiveTurn()}
+              >
+                {sendingTurn ? "Challenging…" : "Send Socratic Reply"}
+              </button>
+            </div>
+          </div>
+
+          {turnError ? (
+            <div className="al-feynman__error" role="alert">
+              {turnError}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="al-feynman__probes">
         <div className="al-feynman__subhead">

@@ -1,5 +1,6 @@
 import type React from "react";
 import { CourseManifestSchema, type CourseManifest } from "@atelier/schema";
+import { getDesktopCoursesAdapter } from "../platform/desktopCourses";
 import { isDesktopRuntime, isStaticSiteMode } from "../platform/runtime";
 
 export interface CourseWidgetProps {
@@ -70,10 +71,17 @@ const defaultDynamicImporter: DynamicWidgetImporter = (specifier) => {
 
 let activeSource: CourseRegistrySource = defaultRegistrySource;
 let activeDynamicImporter: DynamicWidgetImporter = defaultDynamicImporter;
+const runtimeManifests = new Map<string, unknown>();
 
 /** Allows tests to inject deterministic manifests and widget loaders without writing to courses/. */
 export function setCourseRegistrySource(source: CourseRegistrySource | null): void {
   activeSource = source ?? defaultRegistrySource;
+  runtimeManifests.clear();
+}
+
+/** Registers a dynamically loaded manifest (e.g. compiled into $APPDATA/courses/<slug>/). */
+export function registerRuntimeCourseManifest(slug: string, raw: unknown): void {
+  runtimeManifests.set(slug, raw);
 }
 
 /** Allows tests to intercept dynamic ESM widget imports (atelier:// and ./courses/...). */
@@ -164,23 +172,51 @@ export function listCompiledCourses(): CompiledCourseEntry[] {
   );
 }
 
+function parseManifestLookup(slug: string, raw: unknown): CourseLookupResult {
+  const parsed = CourseManifestSchema.safeParse(raw);
+  if (!parsed.success) {
+    return {
+      status: "invalid",
+      slug,
+      issues: parsed.error.issues.map(
+        (i) => `${i.path.join(".") || "(root)"}: ${i.message}`,
+      ),
+    };
+  }
+  return { status: "ready", slug, manifest: parsed.data };
+}
+
 export function getCompiledCourse(slug: string): CourseLookupResult {
+  if (runtimeManifests.has(slug)) {
+    return parseManifestLookup(slug, runtimeManifests.get(slug));
+  }
   for (const [key, raw] of Object.entries(activeSource.manifests)) {
     const entrySlug = slugFromManifestPath(key);
     if (entrySlug !== slug) continue;
-    const parsed = CourseManifestSchema.safeParse(raw);
-    if (!parsed.success) {
-      return {
-        status: "invalid",
-        slug,
-        issues: parsed.error.issues.map(
-          (i) => `${i.path.join(".") || "(root)"}: ${i.message}`,
-        ),
-      };
-    }
-    return { status: "ready", slug, manifest: parsed.data };
+    return parseManifestLookup(slug, raw);
   }
   return { status: "not-found", slug };
+}
+
+/**
+ * Loads a course manifest asynchronously, checking `$APPDATA/courses/<slug>/manifest.json`
+ * first in Tauri Desktop mode before falling back to bundled manifests.
+ */
+export async function loadCompiledCourse(
+  slug: string,
+): Promise<CourseLookupResult> {
+  if (isDesktopRuntime()) {
+    try {
+      const desktopManifest = await getDesktopCoursesAdapter().readManifest(slug);
+      if (desktopManifest != null) {
+        runtimeManifests.set(slug, desktopManifest);
+        return parseManifestLookup(slug, desktopManifest);
+      }
+    } catch {
+      // Fall back to bundled manifest lookup if $APPDATA read fails
+    }
+  }
+  return getCompiledCourse(slug);
 }
 
 export async function loadCourseWidget(

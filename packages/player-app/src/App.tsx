@@ -28,7 +28,9 @@ export function App() {
 
   const courseMatch = /^\/course\/([^/]+)$/.exec(pathname);
   const isMcpSettingsRoute =
-    pathname === "/settings" || pathname === "/settings/mcp";
+    pathname === "/settings" ||
+    pathname === "/settings/mcp" ||
+    pathname === "/settings/ai-provider";
 
   let page: React.ReactNode;
   if (pathname === "/") {
@@ -36,7 +38,12 @@ export function App() {
   } else if (authoringEnabled && pathname === "/new") {
     page = <NewCoursePage navigate={navigate} />;
   } else if (authoringEnabled && isMcpSettingsRoute) {
-    page = <McpSettingsPage navigate={navigate} />;
+    page = (
+      <McpSettingsPage
+        navigate={navigate}
+        initialOpenProviderDrawer={pathname === "/settings/ai-provider"}
+      />
+    );
   } else if (pathname === "/kitchen-sink") {
     page = <KitchenSinkPage />;
   } else if (courseMatch?.[1]) {

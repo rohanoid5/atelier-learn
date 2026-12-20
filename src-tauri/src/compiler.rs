@@ -1,0 +1,2296 @@
+use async_trait::async_trait;
+use copilot_sdk::handler::ApproveAllHandler;
+use copilot_sdk::session::Session as CopilotSession;
+use copilot_sdk::{
+    Client as CopilotClient, ClientMode, CreateSessionOptions, MessageOptions, SystemMessageConfig,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::process::{Child, Command};
+use tokio::sync::watch;
+
+use crate::manifest_schema::{validate_course_artifacts, CourseManifest, CourseRequest};
+use crate::vault::{
+    find_binary_on_path, load_provider_settings, AuthMode, ByokProviderKind, ProviderSettings,
+    SecretStore,
+};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderModelOption {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListModelsRequest {
+    pub auth_mode: AuthMode,
+    pub byok_provider: ByokProviderKind,
+    #[serde(default)]
+    pub endpoint_url: Option<String>,
+    #[serde(default)]
+    pub api_key: Option<String>,
+}
+
+pub const MAX_SELF_HEALING_ATTEMPTS: u8 = 3;
+
+const REQUIRED_SKILL_NAMES: &[&str] = &[
+    "compile-course",
+    "learning-modes",
+    "interactive-visuals",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CompilePhase {
+    DiscoveringSources,
+    ReconcilingStaleness,
+    PlanningDAG,
+    SynthesizingWidgets,
+    ValidatingArtifacts,
+    Completed,
+}
+
+impl CompilePhase {
+    pub fn stage_slug(self) -> &'static str {
+        match self {
+            Self::DiscoveringSources => "discovering-sources",
+            Self::ReconcilingStaleness => "reconciling-staleness",
+            Self::PlanningDAG => "planning-dag",
+            Self::SynthesizingWidgets => "synthesizing-widgets",
+            Self::ValidatingArtifacts => "validating-artifacts",
+            Self::Completed => "completed",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum CompileEvent {
+    Started {
+        slug: String,
+        message: String,
+        timestamp: String,
+    },
+    Progress {
+        slug: String,
+        phase: CompilePhase,
+        stage: String,
+        percent: u8,
+        message: String,
+        timestamp: String,
+    },
+    Log {
+        slug: String,
+        level: String,
+        message: String,
+        timestamp: String,
+    },
+    SelfHealingAttempt {
+        slug: String,
+        attempt: u8,
+        #[serde(rename = "maxAttempts")]
+        max_attempts: u8,
+        diagnostics: Vec<String>,
+        message: String,
+        timestamp: String,
+    },
+    Cancelled {
+        slug: String,
+        message: String,
+        timestamp: String,
+    },
+    Completed {
+        slug: String,
+        #[serde(rename = "manifestPath")]
+        manifest_path: String,
+        message: String,
+        timestamp: String,
+    },
+    Failed {
+        slug: String,
+        error: String,
+        timestamp: String,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FeynmanChatMessage {
+    pub role: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FeynmanTurnRequest {
+    pub slug: String,
+    pub node_id: String,
+    pub node_title: String,
+    pub persona: String,
+    pub opening_challenge: String,
+    pub edge_case_probes: Vec<String>,
+    pub rubric_key_points: Vec<String>,
+    #[serde(default)]
+    pub history: Vec<FeynmanChatMessage>,
+    pub user_message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FeynmanTurnResponse {
+    pub reply: String,
+    pub covered_rubric_indices: Vec<usize>,
+    pub provider_label: String,
+    pub mastery_ready: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct BundledSkillSet {
+    pub root_dir: Option<PathBuf>,
+    pub skills: HashMap<String, String>,
+}
+
+impl BundledSkillSet {
+    pub fn combined_prompt_context(&self) -> String {
+        let mut out = String::new();
+        for &name in REQUIRED_SKILL_NAMES {
+            if let Some(content) = self.skills.get(name) {
+                out.push_str(&format!("\n\n=== SKILL: {name} ===\n{content}"));
+            }
+        }
+        out
+    }
+}
+
+/// Loads offline bundled `.agents/skills` (`compile-course`, `learning-modes`,
+/// `interactive-visuals`) from the first existing directory in `candidate_roots`.
+pub fn load_bundled_skills(candidate_roots: &[PathBuf]) -> BundledSkillSet {
+    for root in candidate_roots {
+        if !root.is_dir() {
+            continue;
+        }
+        let mut skills = HashMap::new();
+        for &name in REQUIRED_SKILL_NAMES {
+            let skill_path = root.join(name).join("SKILL.md");
+            if let Ok(content) = fs::read_to_string(&skill_path) {
+                skills.insert(name.to_string(), content);
+            }
+        }
+        if !skills.is_empty() {
+            return BundledSkillSet {
+                root_dir: Some(root.clone()),
+                skills,
+            };
+        }
+    }
+    BundledSkillSet::default()
+}
+
+pub fn now_timestamp() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    format!("{secs}")
+}
+
+/// Thread-safe registry tracking active course compiles so `cancel_course_compile`
+/// can terminate an in-flight compilation cleanly.
+#[derive(Debug, Default, Clone)]
+pub struct CompileCancelRegistry {
+    active: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
+}
+
+pub struct CompileCancelGuard {
+    slug: String,
+    active: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
+}
+
+impl Drop for CompileCancelGuard {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.active.lock() {
+            guard.remove(&self.slug);
+        }
+    }
+}
+
+impl CompileCancelRegistry {
+    pub fn register(&self, slug: &str) -> Result<(watch::Receiver<bool>, CompileCancelGuard), String> {
+        let mut guard = self
+            .active
+            .lock()
+            .map_err(|_| "Compiler registry lock poisoned".to_string())?;
+        // Cancel any previous compile for the same slug before registering the new run.
+        if let Some(prev) = guard.remove(slug) {
+            let _ = prev.send(true);
+        }
+        let (tx, rx) = watch::channel(false);
+        guard.insert(slug.to_string(), tx);
+        Ok((
+            rx,
+            CompileCancelGuard {
+                slug: slug.to_string(),
+                active: Arc::clone(&self.active),
+            },
+        ))
+    }
+
+    pub fn cancel(&self, slug: &str) -> bool {
+        if let Ok(guard) = self.active.lock() {
+            if let Some(tx) = guard.get(slug) {
+                let _ = tx.send(true);
+                return true;
+            }
+        }
+        false
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct SessionLaunchOptions {
+    pub working_dir: PathBuf,
+    pub system_prompt: String,
+    pub model: Option<String>,
+}
+
+/// Crash-isolated multi-turn agent session interface.
+#[async_trait]
+pub trait CompilerSession: Send {
+    async fn send_turn(&mut self, prompt: &str) -> Result<String, String>;
+
+    /// Sends a turn while streaming live tool/intent activity messages when supported.
+    async fn send_turn_with_activity(
+        &mut self,
+        prompt: &str,
+        _activity_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
+    ) -> Result<String, String> {
+        self.send_turn(prompt).await
+    }
+
+    async fn abort(&mut self);
+    async fn shutdown(&mut self);
+}
+
+/// Pluggable AI compiler backend boundary supporting `copilot-sdk` (subprocess/stdio),
+/// BYOK HTTP providers (Anthropic/OpenAI/Gemini/Ollama), and CLI fallbacks (`opencode`/`copilot`).
+#[async_trait]
+pub trait CompilerAgentBackend: Send + Sync {
+    fn label(&self) -> String;
+    async fn start_session(
+        &self,
+        opts: SessionLaunchOptions,
+    ) -> Result<Box<dyn CompilerSession>, String>;
+}
+
+// ---------------------------------------------------------------------------
+// 1. Crash-Isolated GitHub Copilot SDK Backend (Subprocess + Stdio JSON-RPC)
+// ---------------------------------------------------------------------------
+
+pub struct CopilotSdkBackend {
+    cli_path: PathBuf,
+    github_token: Option<String>,
+    default_model: Option<String>,
+}
+
+impl CopilotSdkBackend {
+    pub fn new(cli_path: PathBuf, github_token: Option<String>, default_model: Option<String>) -> Self {
+        Self {
+            cli_path,
+            github_token,
+            default_model,
+        }
+    }
+}
+
+struct CopilotSdkSession {
+    child: Child,
+    client: CopilotClient,
+    session: CopilotSession,
+}
+
+fn format_copilot_activity_event(event_type: &str, data: &serde_json::Value) -> Option<String> {
+    match event_type {
+        "assistant.intent" => data
+            .get("intent")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| format!("Intent: {s}")),
+        "tool.execution_start" => {
+            let tool = data
+                .get("toolName")
+                .or_else(|| data.get("name"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("tool");
+            let target = data
+                .get("arguments")
+                .and_then(|args| {
+                    args.get("path")
+                        .or_else(|| args.get("file_path"))
+                        .or_else(|| args.get("query"))
+                        .or_else(|| args.get("command"))
+                })
+                .and_then(|v| v.as_str())
+                .map(|s| {
+                    let short = s.rsplit('/').next().unwrap_or(s);
+                    if short.len() > 64 {
+                        format!("{}…", &short[..64])
+                    } else {
+                        short.to_string()
+                    }
+                });
+            match target {
+                Some(t) if !t.is_empty() => Some(format!("Running {tool} → {t}")),
+                _ => Some(format!("Running {tool}…")),
+            }
+        }
+        "tool.execution_complete" => {
+            let tool = data
+                .get("toolName")
+                .or_else(|| data.get("name"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("tool");
+            let ok = data
+                .get("success")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            if ok {
+                Some(format!("Finished {tool}"))
+            } else {
+                Some(format!("Tool {tool} reported an issue"))
+            }
+        }
+        "session.error" => data
+            .get("message")
+            .and_then(|v| v.as_str())
+            .map(|m| format!("Session error: {m}")),
+        _ => None,
+    }
+}
+
+#[async_trait]
+impl CompilerSession for CopilotSdkSession {
+    async fn send_turn(&mut self, prompt: &str) -> Result<String, String> {
+        self.send_turn_with_activity(prompt, None).await
+    }
+
+    async fn send_turn_with_activity(
+        &mut self,
+        prompt: &str,
+        activity_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
+    ) -> Result<String, String> {
+        let mut msg = MessageOptions::from(prompt);
+        // Full course synthesis + multi-widget TSX authoring can legitimately take several minutes.
+        msg.wait_timeout = Some(Duration::from_secs(900));
+
+        let forward_task = activity_tx.map(|tx| {
+            let mut sub = self.session.subscribe();
+            tokio::spawn(async move {
+                while let Ok(ev) = sub.recv().await {
+                    if let Some(summary) = format_copilot_activity_event(&ev.event_type, &ev.data) {
+                        if tx.send(summary).is_err() {
+                            break;
+                        }
+                    }
+                    if ev.event_type == "session.idle" {
+                        break;
+                    }
+                }
+            })
+        });
+
+        let wait_res = self.session.send_and_wait(msg).await;
+        if let Some(handle) = forward_task {
+            handle.abort();
+        }
+
+        let event = wait_res.map_err(|e| format!("Copilot SDK turn failed: {e}"))?;
+
+        let content = event
+            .and_then(|ev| {
+                ev.data
+                    .get("content")
+                    .and_then(|v| v.as_str())
+                    .map(ToString::to_string)
+            })
+            .unwrap_or_default();
+        Ok(content)
+    }
+
+    async fn abort(&mut self) {
+        let _ = self.session.abort().await;
+        let _ = self.child.start_kill();
+    }
+
+    async fn shutdown(&mut self) {
+        let _ = self.session.disconnect().await;
+        let _ = self.client.stop().await;
+        let _ = self.child.start_kill();
+    }
+}
+
+/// Probes the installed `copilot` CLI via crash-isolated stdio JSON-RPC
+/// (`copilot --server --stdio --no-auto-update`) and `Client::get_auth_status`.
+pub async fn probe_copilot_sdk_auth(
+    cli_path: &Path,
+    github_token: Option<&str>,
+) -> Option<(bool, Option<String>, Option<String>)> {
+    let mut cmd = Command::new(cli_path);
+    cmd.args(["--server", "--stdio", "--no-auto-update"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+
+    if let Some(token) = github_token {
+        if !token.trim().is_empty() {
+            cmd.env("COPILOT_GITHUB_TOKEN", token.trim());
+        }
+    }
+
+    let mut child = cmd.spawn().ok()?;
+    let stdin = child.stdin.take()?;
+    let stdout = child.stdout.take()?;
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+
+    let client = CopilotClient::from_streams(ClientMode::CodingAgent, stdout, stdin, cwd).ok()?;
+
+    let probe_fut = async {
+        client.verify_protocol_version().await.ok()?;
+        let status = client.get_auth_status().await.ok()?;
+        Some((status.is_authenticated, status.login, status.status_message))
+    };
+
+    let result = tokio::time::timeout(Duration::from_secs(6), probe_fut)
+        .await
+        .ok()
+        .flatten();
+
+    let _ = client.stop().await;
+    let _ = child.start_kill();
+    result
+}
+
+/// Lists available conversation models from the crash-isolated `copilot` CLI
+/// subprocess via `copilot_sdk::Client::list_models`.
+pub async fn list_copilot_sdk_models(
+    cli_path: &Path,
+    github_token: Option<&str>,
+) -> Result<Vec<ProviderModelOption>, String> {
+    let mut cmd = Command::new(cli_path);
+    cmd.args(["--server", "--stdio", "--no-auto-update"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+
+    if let Some(token) = github_token {
+        if !token.trim().is_empty() {
+            cmd.env("COPILOT_GITHUB_TOKEN", token.trim());
+        }
+    }
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed to spawn Copilot CLI subprocess: {e}"))?;
+    let stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| "Failed to attach stdin pipe to Copilot subprocess".to_string())?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "Failed to attach stdout pipe to Copilot subprocess".to_string())?;
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+
+    let client = CopilotClient::from_streams(ClientMode::CodingAgent, stdout, stdin, cwd)
+        .map_err(|e| format!("Failed to connect Copilot SDK stdio transport: {e}"))?;
+
+    let list_fut = async {
+        client
+            .verify_protocol_version()
+            .await
+            .map_err(|e| format!("Copilot SDK handshake failed: {e}"))?;
+        let models = client
+            .list_models()
+            .await
+            .map_err(|e| format!("Failed to fetch Copilot models: {e}"))?;
+        Ok::<Vec<ProviderModelOption>, String>(
+            models
+                .into_iter()
+                .map(|m| ProviderModelOption {
+                    id: m.id,
+                    name: m.name,
+                    category: m.model_picker_category.map(|c| format!("{c:?}").to_lowercase()),
+                })
+                .collect(),
+        )
+    };
+
+    let result = tokio::time::timeout(Duration::from_secs(12), list_fut)
+        .await
+        .map_err(|_| "Timed out fetching models from GitHub Copilot CLI".to_string())
+        .and_then(|inner| inner);
+
+    let _ = client.stop().await;
+    let _ = child.start_kill();
+    result
+}
+
+pub fn parse_byok_models_response(
+    provider: ByokProviderKind,
+    body: &serde_json::Value,
+) -> Vec<ProviderModelOption> {
+    let mut out = Vec::new();
+    match provider {
+        ByokProviderKind::Anthropic => {
+            if let Some(items) = body.get("data").and_then(|v| v.as_array()) {
+                for item in items {
+                    if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
+                        let name = item
+                            .get("display_name")
+                            .and_then(|v| v.as_str())
+                            .filter(|s| !s.trim().is_empty())
+                            .unwrap_or(id);
+                        out.push(ProviderModelOption {
+                            id: id.to_string(),
+                            name: name.to_string(),
+                            category: None,
+                        });
+                    }
+                }
+            }
+        }
+        ByokProviderKind::Openai | ByokProviderKind::Gemini => {
+            if let Some(items) = body.get("data").and_then(|v| v.as_array()) {
+                for item in items {
+                    if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
+                        let clean_id = id.strip_prefix("models/").unwrap_or(id);
+                        let name = item
+                            .get("display_name")
+                            .or_else(|| item.get("name"))
+                            .and_then(|v| v.as_str())
+                            .filter(|s| !s.trim().is_empty())
+                            .unwrap_or(clean_id);
+                        out.push(ProviderModelOption {
+                            id: clean_id.to_string(),
+                            name: name.to_string(),
+                            category: None,
+                        });
+                    }
+                }
+            }
+        }
+        ByokProviderKind::Ollama => {
+            if let Some(items) = body.get("models").and_then(|v| v.as_array()) {
+                for item in items {
+                    if let Some(name) = item.get("name").and_then(|v| v.as_str()) {
+                        out.push(ProviderModelOption {
+                            id: name.to_string(),
+                            name: name.to_string(),
+                            category: Some("local".to_string()),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| a.id.cmp(&b.id));
+    out.dedup_by(|a, b| a.id == b.id);
+    out
+}
+
+/// Fetches available models for either GitHub Copilot (via crash-isolated SDK)
+/// or BYOK providers (Anthropic, OpenAI, Gemini/compatible, Local Ollama).
+pub async fn list_available_models(
+    req: &ListModelsRequest,
+    store: &dyn SecretStore,
+) -> Result<Vec<ProviderModelOption>, String> {
+    match req.auth_mode {
+        AuthMode::GithubCopilot => {
+            let copilot_bin = find_binary_on_path("copilot").ok_or_else(|| {
+                "Copilot CLI (`copilot`) not found on PATH. Install it or switch to BYOK."
+                    .to_string()
+            })?;
+            let token = req
+                .api_key
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string)
+                .or_else(|| store.get_secret("github-copilot:oauth").ok().flatten());
+            list_copilot_sdk_models(&copilot_bin, token.as_deref()).await
+        }
+        AuthMode::Byok => {
+            let provider = req.byok_provider;
+            let endpoint = req
+                .endpoint_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .or_else(|| provider.default_endpoint())
+                .ok_or_else(|| {
+                    format!("No endpoint URL configured for {}", provider.display_name())
+                })?
+                .trim_end_matches('/')
+                .to_string();
+
+            if !(endpoint.starts_with("http://") || endpoint.starts_with("https://")) {
+                return Err(format!(
+                    "Endpoint URL must start with http:// or https:// (got \"{endpoint}\")"
+                ));
+            }
+
+            let api_key = req
+                .api_key
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string)
+                .or_else(|| store.get_secret(provider.keychain_account()).ok().flatten());
+
+            if provider.requires_api_key()
+                && api_key.as_deref().map(str::trim).unwrap_or("").is_empty()
+            {
+                return Err(format!(
+                    "Enter or store an API key for {} before fetching models.",
+                    provider.display_name()
+                ));
+            }
+
+            let http = reqwest::Client::builder()
+                .timeout(Duration::from_secs(15))
+                .build()
+                .map_err(|e| format!("Failed to construct HTTP client: {e}"))?;
+
+            let res = match provider {
+                ByokProviderKind::Anthropic => {
+                    let key = api_key.as_deref().unwrap_or("");
+                    http.get(format!("{endpoint}/v1/models"))
+                        .header("x-api-key", key)
+                        .header("anthropic-version", "2023-06-01")
+                        .send()
+                        .await
+                        .map_err(|e| format!("Failed to reach Anthropic models API: {e}"))?
+                }
+                ByokProviderKind::Openai | ByokProviderKind::Gemini => {
+                    let key = api_key.as_deref().unwrap_or("");
+                    http.get(format!("{endpoint}/models"))
+                        .bearer_auth(key)
+                        .send()
+                        .await
+                        .map_err(|e| {
+                            format!(
+                                "Failed to reach {} models API: {e}",
+                                provider.display_name()
+                            )
+                        })?
+                }
+                ByokProviderKind::Ollama => {
+                    let mut builder = http.get(format!("{endpoint}/api/tags"));
+                    if let Some(ref key) = api_key {
+                        if !key.trim().is_empty() {
+                            builder = builder.bearer_auth(key.trim());
+                        }
+                    }
+                    builder
+                        .send()
+                        .await
+                        .map_err(|e| format!("Failed to reach Local Ollama ({endpoint}): {e}"))?
+                }
+            };
+
+            let status = res.status();
+            let body: serde_json::Value = res
+                .json()
+                .await
+                .map_err(|e| format!("Failed to parse models JSON response: {e}"))?;
+            if !status.is_success() {
+                return Err(format!(
+                    "{} models API returned HTTP {status}: {body}",
+                    provider.display_name()
+                ));
+            }
+
+            Ok(parse_byok_models_response(provider, &body))
+        }
+    }
+}
+
+#[async_trait]
+impl CompilerAgentBackend for CopilotSdkBackend {
+    fn label(&self) -> String {
+        match &self.default_model {
+            Some(m) if !m.trim().is_empty() => format!("GitHub Copilot SDK · {m}"),
+            _ => "GitHub Copilot SDK (stdio subprocess)".to_string(),
+        }
+    }
+
+    async fn start_session(
+        &self,
+        opts: SessionLaunchOptions,
+    ) -> Result<Box<dyn CompilerSession>, String> {
+        let mut cmd = Command::new(&self.cli_path);
+        cmd.args(["--server", "--stdio", "--no-auto-update"])
+            .current_dir(&opts.working_dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
+
+        if let Some(ref token) = self.github_token {
+            cmd.env("COPILOT_GITHUB_TOKEN", token);
+        }
+
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("Failed to spawn isolated Copilot CLI subprocess: {e}"))?;
+
+        let child_stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| "Failed to attach stdin pipe to Copilot subprocess".to_string())?;
+        let child_stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| "Failed to attach stdout pipe to Copilot subprocess".to_string())?;
+
+        let client = CopilotClient::from_streams(
+            ClientMode::CodingAgent,
+            child_stdout,
+            child_stdin,
+            opts.working_dir.clone(),
+        )
+        .map_err(|e| format!("Failed to initialize Copilot SDK stdio transport: {e}"))?;
+
+        client
+            .verify_protocol_version()
+            .await
+            .map_err(|e| format!("Copilot SDK handshake failed: {e}"))?;
+
+        let mut session_opts = CreateSessionOptions::default()
+            .with_permissions(|group| group.with_on_request(Arc::new(ApproveAllHandler)));
+        session_opts.working_directory = Some(opts.working_dir);
+        session_opts.model = opts.model.or_else(|| self.default_model.clone());
+        session_opts.system_message = Some(
+            SystemMessageConfig::new()
+                .with_mode("append")
+                .with_content(opts.system_prompt),
+        );
+
+        let session = client
+            .create_session(session_opts)
+            .await
+            .map_err(|e| format!("Failed to create Copilot SDK session: {e}"))?;
+
+        Ok(Box::new(CopilotSdkSession {
+            child,
+            client,
+            session,
+        }))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Optional CLI Subprocess Fallback Backend (`opencode` / `copilot` CLI)
+// ---------------------------------------------------------------------------
+
+pub struct CliFallbackBackend {
+    binary_name: String,
+    binary_path: PathBuf,
+}
+
+impl CliFallbackBackend {
+    pub fn discover() -> Option<Self> {
+        for bin in ["opencode", "copilot"] {
+            if let Some(path) = find_binary_on_path(bin) {
+                return Some(Self {
+                    binary_name: bin.to_string(),
+                    binary_path: path,
+                });
+            }
+        }
+        None
+    }
+}
+
+struct CliFallbackSession {
+    binary_name: String,
+    binary_path: PathBuf,
+    working_dir: PathBuf,
+    system_prompt: String,
+    history: Vec<(String, String)>,
+}
+
+#[async_trait]
+impl CompilerSession for CliFallbackSession {
+    async fn send_turn(&mut self, prompt: &str) -> Result<String, String> {
+        let mut combined_prompt = format!("{}\n\n", self.system_prompt);
+        for (user_msg, assistant_msg) in &self.history {
+            combined_prompt.push_str(&format!(
+                "Previous request:\n{user_msg}\n\nPrevious response:\n{assistant_msg}\n\n"
+            ));
+        }
+        combined_prompt.push_str(prompt);
+
+        let mut cmd = Command::new(&self.binary_path);
+        cmd.current_dir(&self.working_dir)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+
+        if self.binary_name == "opencode" {
+            cmd.args(["run", &combined_prompt]);
+        } else {
+            cmd.args(["-p", &combined_prompt]);
+        }
+
+        let output = cmd
+            .output()
+            .await
+            .map_err(|e| format!("Failed to execute {} CLI fallback: {e}", self.binary_name))?;
+
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(format!(
+                "{} CLI fallback exited with {}: {}",
+                self.binary_name,
+                output.status,
+                stderr.trim()
+            ));
+        }
+
+        let reply = String::from_utf8_lossy(&output.stdout).into_owned();
+        self.history.push((prompt.to_string(), reply.clone()));
+        Ok(reply)
+    }
+
+    async fn abort(&mut self) {}
+    async fn shutdown(&mut self) {}
+}
+
+#[async_trait]
+impl CompilerAgentBackend for CliFallbackBackend {
+    fn label(&self) -> String {
+        format!("{} CLI fallback (subprocess)", self.binary_name)
+    }
+
+    async fn start_session(
+        &self,
+        opts: SessionLaunchOptions,
+    ) -> Result<Box<dyn CompilerSession>, String> {
+        Ok(Box::new(CliFallbackSession {
+            binary_name: self.binary_name.clone(),
+            binary_path: self.binary_path.clone(),
+            working_dir: opts.working_dir,
+            system_prompt: opts.system_prompt,
+            history: Vec::new(),
+        }))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Direct BYOK HTTP Backend (Anthropic, OpenAI, Gemini/Compatible, Ollama)
+// ---------------------------------------------------------------------------
+
+pub struct ByokHttpBackend {
+    provider: ByokProviderKind,
+    model: String,
+    endpoint_url: String,
+    api_key: Option<String>,
+    http: reqwest::Client,
+}
+
+impl ByokHttpBackend {
+    pub fn from_settings(
+        settings: &ProviderSettings,
+        store: &dyn SecretStore,
+    ) -> Result<Self, String> {
+        let provider = settings.byok_provider;
+        let model = if settings.model.trim().is_empty() {
+            provider.default_model().to_string()
+        } else {
+            settings.model.trim().to_string()
+        };
+        let endpoint_url = settings
+            .endpoint_url
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| provider.default_endpoint().map(ToString::to_string))
+            .ok_or_else(|| format!("No endpoint URL configured for {}", provider.display_name()))?;
+
+        let api_key = store.get_secret(provider.keychain_account())?;
+        if provider.requires_api_key()
+            && api_key.as_deref().map(str::trim).unwrap_or("").is_empty()
+        {
+            return Err(format!(
+                "No API key stored in OS Keychain for {}. Open Settings -> AI Provider to configure one.",
+                provider.display_name()
+            ));
+        }
+
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(180))
+            .build()
+            .map_err(|e| format!("Failed to construct HTTP client: {e}"))?;
+
+        Ok(Self {
+            provider,
+            model,
+            endpoint_url: endpoint_url.trim_end_matches('/').to_string(),
+            api_key,
+            http,
+        })
+    }
+}
+
+struct ByokHttpSession {
+    provider: ByokProviderKind,
+    model: String,
+    endpoint_url: String,
+    api_key: Option<String>,
+    http: reqwest::Client,
+    system_prompt: String,
+    messages: Vec<serde_json::Value>,
+}
+
+#[async_trait]
+impl CompilerSession for ByokHttpSession {
+    async fn send_turn(&mut self, prompt: &str) -> Result<String, String> {
+        self.messages.push(serde_json::json!({
+            "role": "user",
+            "content": prompt,
+        }));
+
+        let reply = match self.provider {
+            ByokProviderKind::Anthropic => {
+                let key = self
+                    .api_key
+                    .as_deref()
+                    .ok_or_else(|| "Missing Anthropic API key in OS Keychain".to_string())?;
+                let url = format!("{}/v1/messages", self.endpoint_url);
+                let res = self
+                    .http
+                    .post(&url)
+                    .header("x-api-key", key)
+                    .header("anthropic-version", "2023-06-01")
+                    .json(&serde_json::json!({
+                        "model": self.model,
+                        "max_tokens": 8192,
+                        "system": self.system_prompt,
+                        "messages": self.messages,
+                    }))
+                    .send()
+                    .await
+                    .map_err(|e| format!("Anthropic request failed: {e}"))?;
+
+                let status = res.status();
+                let body: serde_json::Value = res
+                    .json()
+                    .await
+                    .map_err(|e| format!("Failed to parse Anthropic response JSON: {e}"))?;
+                if !status.is_success() {
+                    return Err(format!("Anthropic API returned HTTP {status}: {body}"));
+                }
+                body.get("content")
+                    .and_then(|c| c.as_array())
+                    .map(|blocks| {
+                        blocks
+                            .iter()
+                            .filter_map(|b| b.get("text").and_then(|t| t.as_str()))
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    })
+                    .unwrap_or_default()
+            }
+            ByokProviderKind::Openai | ByokProviderKind::Gemini => {
+                let key = self
+                    .api_key
+                    .as_deref()
+                    .ok_or_else(|| {
+                        format!(
+                            "Missing {} API key in OS Keychain",
+                            self.provider.display_name()
+                        )
+                    })?;
+                let url = format!("{}/chat/completions", self.endpoint_url);
+                let mut full_messages = Vec::with_capacity(self.messages.len() + 1);
+                full_messages.push(serde_json::json!({
+                    "role": "system",
+                    "content": self.system_prompt,
+                }));
+                full_messages.extend(self.messages.iter().cloned());
+
+                let res = self
+                    .http
+                    .post(&url)
+                    .bearer_auth(key)
+                    .json(&serde_json::json!({
+                        "model": self.model,
+                        "messages": full_messages,
+                    }))
+                    .send()
+                    .await
+                    .map_err(|e| format!("{} request failed: {e}", self.provider.display_name()))?;
+
+                let status = res.status();
+                let body: serde_json::Value = res
+                    .json()
+                    .await
+                    .map_err(|e| format!("Failed to parse chat completion JSON: {e}"))?;
+                if !status.is_success() {
+                    return Err(format!(
+                        "{} API returned HTTP {status}: {body}",
+                        self.provider.display_name()
+                    ));
+                }
+                body.get("choices")
+                    .and_then(|c| c.as_array())
+                    .and_then(|arr| arr.first())
+                    .and_then(|choice| choice.get("message"))
+                    .and_then(|m| m.get("content"))
+                    .and_then(|t| t.as_str())
+                    .unwrap_or("")
+                    .to_string()
+            }
+            ByokProviderKind::Ollama => {
+                let url = format!("{}/api/chat", self.endpoint_url);
+                let mut full_messages = Vec::with_capacity(self.messages.len() + 1);
+                full_messages.push(serde_json::json!({
+                    "role": "system",
+                    "content": self.system_prompt,
+                }));
+                full_messages.extend(self.messages.iter().cloned());
+
+                let mut req = self.http.post(&url).json(&serde_json::json!({
+                    "model": self.model,
+                    "stream": false,
+                    "messages": full_messages,
+                }));
+                if let Some(ref key) = self.api_key {
+                    if !key.trim().is_empty() {
+                        req = req.bearer_auth(key.trim());
+                    }
+                }
+                let res = req
+                    .send()
+                    .await
+                    .map_err(|e| format!("Local Ollama request failed ({url}): {e}"))?;
+
+                let status = res.status();
+                let body: serde_json::Value = res
+                    .json()
+                    .await
+                    .map_err(|e| format!("Failed to parse Ollama response JSON: {e}"))?;
+                if !status.is_success() {
+                    return Err(format!("Ollama API returned HTTP {status}: {body}"));
+                }
+                body.get("message")
+                    .and_then(|m| m.get("content"))
+                    .and_then(|t| t.as_str())
+                    .unwrap_or("")
+                    .to_string()
+            }
+        };
+
+        self.messages.push(serde_json::json!({
+            "role": "assistant",
+            "content": reply,
+        }));
+        Ok(reply)
+    }
+
+    async fn abort(&mut self) {}
+    async fn shutdown(&mut self) {}
+}
+
+#[async_trait]
+impl CompilerAgentBackend for ByokHttpBackend {
+    fn label(&self) -> String {
+        format!("{} · {}", self.provider.display_name(), self.model)
+    }
+
+    async fn start_session(
+        &self,
+        opts: SessionLaunchOptions,
+    ) -> Result<Box<dyn CompilerSession>, String> {
+        Ok(Box::new(ByokHttpSession {
+            provider: self.provider,
+            model: opts.model.unwrap_or_else(|| self.model.clone()),
+            endpoint_url: self.endpoint_url.clone(),
+            api_key: self.api_key.clone(),
+            http: self.http.clone(),
+            system_prompt: opts.system_prompt,
+            messages: Vec::new(),
+        }))
+    }
+}
+
+/// Resolves the active `CompilerAgentBackend` from saved provider settings and
+/// the OS Keychain secret store.
+pub fn resolve_active_backend(
+    app_data_dir: &Path,
+    store: &dyn SecretStore,
+) -> Result<(ProviderSettings, Box<dyn CompilerAgentBackend>), String> {
+    let settings = load_provider_settings(app_data_dir);
+    match settings.auth_mode {
+        AuthMode::GithubCopilot => {
+            let token = store.get_secret("github-copilot:oauth")?;
+            if let Some(copilot_path) = find_binary_on_path("copilot") {
+                let model = if settings.model.trim().is_empty() {
+                    None
+                } else {
+                    Some(settings.model.clone())
+                };
+                return Ok((
+                    settings,
+                    Box::new(CopilotSdkBackend::new(copilot_path, token, model)),
+                ));
+            }
+            if let Some(fallback) = CliFallbackBackend::discover() {
+                return Ok((settings, Box::new(fallback)));
+            }
+            Err(
+                "GitHub Copilot CLI (`copilot`) was not found on PATH. Install GitHub Copilot CLI or switch to BYOK in Settings -> AI Provider."
+                    .to_string(),
+            )
+        }
+        AuthMode::Byok => {
+            let backend = ByokHttpBackend::from_settings(&settings, store)?;
+            Ok((settings, Box::new(backend)))
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Artifact Materialization (for non-tool / HTTP JSON bundle replies)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+struct ReturnedArtifactBundle {
+    #[serde(default)]
+    manifest: Option<serde_json::Value>,
+    #[serde(default)]
+    widgets: HashMap<String, String>,
+}
+
+fn extract_json_candidate(raw: &str) -> Option<&str> {
+    let trimmed = raw.trim();
+    if trimmed.starts_with('{') && trimmed.ends_with('}') {
+        return Some(trimmed);
+    }
+    // Look for a fenced ```json ... ``` block
+    if let Some(start) = trimmed.find("```json") {
+        let after = &trimmed[start + "```json".len()..];
+        if let Some(end) = after.find("```") {
+            return Some(after[..end].trim());
+        }
+    }
+    // Fallback: outermost `{ ... }`
+    let first = trimmed.find('{')?;
+    let last = trimmed.rfind('}')?;
+    if last > first {
+        Some(&trimmed[first..=last])
+    } else {
+        None
+    }
+}
+
+fn is_safe_widget_filename(name: &str) -> bool {
+    let Some(stem) = name.strip_suffix(".tsx") else {
+        return false;
+    };
+    let mut bytes = stem.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    first.is_ascii_alphabetic()
+        && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// If the agent reply contains a JSON artifact bundle `{ "manifest": ..., "widgets": { "Sim.tsx": "..." } }`,
+/// writes `manifest.json` and confined `widgets/*.tsx` files into `course_dir`.
+pub fn materialize_artifacts_from_response(
+    course_dir: &Path,
+    response: &str,
+) -> Result<bool, String> {
+    let Some(json_slice) = extract_json_candidate(response) else {
+        return Ok(false);
+    };
+    let Ok(bundle) = serde_json::from_str::<ReturnedArtifactBundle>(json_slice) else {
+        return Ok(false);
+    };
+
+    let mut wrote_any = false;
+    if let Some(manifest_val) = bundle.manifest {
+        fs::create_dir_all(course_dir)
+            .map_err(|e| format!("Failed to create course directory: {e}"))?;
+        let pretty = serde_json::to_string_pretty(&manifest_val)
+            .map_err(|e| format!("Failed to serialize manifest JSON: {e}"))?;
+        fs::write(course_dir.join("manifest.json"), format!("{pretty}\n"))
+            .map_err(|e| format!("Failed to write manifest.json: {e}"))?;
+        wrote_any = true;
+    }
+
+    if !bundle.widgets.is_empty() {
+        let widgets_dir = course_dir.join("widgets");
+        fs::create_dir_all(&widgets_dir)
+            .map_err(|e| format!("Failed to create widgets directory: {e}"))?;
+        for (raw_name, tsx_source) in bundle.widgets {
+            let filename = if raw_name.ends_with(".tsx") {
+                raw_name
+            } else {
+                format!("{raw_name}.tsx")
+            };
+            if !is_safe_widget_filename(&filename) {
+                return Err(format!("Unsafe widget filename in model output: {filename}"));
+            }
+            fs::write(widgets_dir.join(&filename), tsx_source)
+                .map_err(|e| format!("Failed to write widgets/{filename}: {e}"))?;
+            wrote_any = true;
+        }
+    }
+
+    Ok(wrote_any)
+}
+
+// ---------------------------------------------------------------------------
+// Prompts & Deterministic Self-Healing Orchestrator
+// ---------------------------------------------------------------------------
+
+fn build_compiler_system_prompt(skills: &BundledSkillSet) -> String {
+    format!(
+        "You are the Atelier Learn Curriculum Compiler running in a crash-isolated session.\n\
+Follow the bundled Atelier Learn skills strictly. All MCP/source retrieval is strictly READ-ONLY.\n\
+Every generated widget in widgets/<WidgetName>.tsx MUST import ONLY from \"react\", \"react/jsx-runtime\", or \"@atelier/ui-primitives\".\n\
+Never use raw hex colors, decorative gradients, or unauthorized Node/remote imports.\n\
+If file-writing tools are unavailable in your runtime, respond with a single JSON object:\n\
+{{\"manifest\": <CourseManifest v1.0 JSON>, \"widgets\": {{\"<WidgetName>.tsx\": \"<TSX source>\"}}}}.{skills_ctx}",
+        skills_ctx = skills.combined_prompt_context()
+    )
+}
+
+fn list_existing_widget_files(course_dir: &Path) -> Vec<String> {
+    let widgets_dir = course_dir.join("widgets");
+    let Ok(entries) = fs::read_dir(&widgets_dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".tsx") && e.path().is_file() {
+                Some(name)
+            } else {
+                None
+            }
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+fn build_initial_compile_prompt(request: &CourseRequest, course_dir: &Path) -> String {
+    let request_json = serde_json::to_string_pretty(request).unwrap_or_default();
+    let existing_widgets = list_existing_widget_files(course_dir);
+    let resume_note = if existing_widgets.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\n\nExisting widget file(s) already present in `widgets/`: {}.\n\
+Inspect and reuse/refine these existing widgets instead of regenerating them from scratch, \
+and ensure `manifest.json` references their exact component export names.",
+            existing_widgets.join(", ")
+        )
+    };
+    format!(
+        "Compile an interactive, time-budgeted course into `{}` for the following CourseRequest:\n\n\
+```json\n{request_json}\n```{resume_note}\n\n\
+Execute all phases in order:\n\
+1. Discover authoritative read-only sources matching `request.sources`.\n\
+2. Reconcile staleness conflicts (mark older citations `superseded-by-newer` and add `tribal-override` with `conflictNote`).\n\
+3. Plan a cycle-free ConceptNode DAG fitting strictly within `days * minutesPerDay`.\n\
+4. Synthesize pedagogical blocks matching `modeWeights` and write every referenced `widgets/<WidgetComponent>.tsx` composing `@atelier/ui-primitives`.\n\
+5. Write `manifest.json` (version \"1.0\") and all widget `.tsx` files.",
+        course_dir.display()
+    )
+}
+
+fn build_self_healing_prompt(attempt: u8, diagnostics: &[String]) -> String {
+    let joined = diagnostics
+        .iter()
+        .enumerate()
+        .map(|(i, d)| format!("{}. {d}", i + 1))
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        "Deterministic Rust validation (strict serde CourseManifest schema + oxc TSX compiler) failed on repair turn {attempt}/{MAX_SELF_HEALING_ATTEMPTS}.\n\
+Fix ONLY the offending artifact(s) reported below:\n\n\
+{joined}\n\n\
+Remember:\n\
+- `manifest.json` must strictly match CourseManifestSchema v1.0 with zero unknown fields, valid DAG prerequisites, valid citation IDs, and active minutes <= timeBudget.\n\
+- Every `widgets/<WidgetComponent>.tsx` must compile cleanly under `oxc` TSX and import ONLY from `react`, `react/jsx-runtime`, or `@atelier/ui-primitives`.\n\
+Write the repaired file(s) (or return the repaired JSON bundle `{{\"manifest\": ..., \"widgets\": {{...}}}}`)."
+    )
+}
+
+fn is_cancelled(cancel_rx: &watch::Receiver<bool>) -> bool {
+    *cancel_rx.borrow()
+}
+
+/// Runs the full crash-isolated Curriculum Compiler pipeline with typed progress
+/// phases and a deterministic up-to-3-turn Rust `serde` + `oxc` self-healing loop.
+pub async fn run_course_compile_pipeline<F>(
+    request: CourseRequest,
+    course_dir: PathBuf,
+    skills: BundledSkillSet,
+    backend: &dyn CompilerAgentBackend,
+    mut cancel_rx: watch::Receiver<bool>,
+    mut emit: F,
+) -> Result<CourseManifest, String>
+where
+    F: FnMut(CompileEvent),
+{
+    let slug = request.slug.clone();
+    let topic = request.topic.clone();
+
+    emit(CompileEvent::Started {
+        slug: slug.clone(),
+        message: format!("Starting crash-isolated compile for \"{topic}\" via {}", backend.label()),
+        timestamp: now_timestamp(),
+    });
+
+    fs::create_dir_all(&course_dir)
+        .map_err(|e| format!("Failed to create course directory: {e}"))?;
+    let serialized_request = serde_json::to_string_pretty(&request)
+        .map_err(|e| format!("Failed to serialize CourseRequest: {e}"))?;
+    fs::write(course_dir.join("request.json"), format!("{serialized_request}\n"))
+        .map_err(|e| format!("Failed to write request.json: {e}"))?;
+
+    emit(CompileEvent::Progress {
+        slug: slug.clone(),
+        phase: CompilePhase::DiscoveringSources,
+        stage: CompilePhase::DiscoveringSources.stage_slug().to_string(),
+        percent: 15,
+        message: format!(
+            "Discovering read-only sources (loaded {} offline skill(s)).",
+            skills.skills.len()
+        ),
+        timestamp: now_timestamp(),
+    });
+
+    if is_cancelled(&cancel_rx) {
+        emit(CompileEvent::Cancelled {
+            slug,
+            message: "Compilation cancelled by user.".to_string(),
+            timestamp: now_timestamp(),
+        });
+        return Err("Compilation cancelled".to_string());
+    }
+
+    let mut session = backend
+        .start_session(SessionLaunchOptions {
+            working_dir: course_dir.clone(),
+            system_prompt: build_compiler_system_prompt(&skills),
+            model: None,
+        })
+        .await
+        .map_err(|err| {
+            emit(CompileEvent::Failed {
+                slug: slug.clone(),
+                error: err.clone(),
+                timestamp: now_timestamp(),
+            });
+            err
+        })?;
+
+    let initial_prompt = build_initial_compile_prompt(&request, &course_dir);
+    let (activity_tx, mut activity_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+
+    let mut reached_reconcile = false;
+    let mut reached_plan = false;
+    let mut reached_widgets = false;
+    let mut current_percent: u8 = 20;
+
+    let first_reply = {
+        let mut turn_fut = std::pin::pin!(session.send_turn_with_activity(
+            &initial_prompt,
+            Some(activity_tx),
+        ));
+        loop {
+            tokio::select! {
+                res = &mut turn_fut => break Some(res),
+                maybe_msg = activity_rx.recv() => {
+                    if let Some(activity) = maybe_msg {
+                        let lower = activity.to_ascii_lowercase();
+                        if !reached_reconcile && (lower.contains("reconcil") || lower.contains("search") || lower.contains("fetch") || lower.contains("context7")) {
+                            reached_reconcile = true;
+                            current_percent = current_percent.max(30);
+                            emit(CompileEvent::Progress {
+                                slug: slug.clone(),
+                                phase: CompilePhase::ReconcilingStaleness,
+                                stage: CompilePhase::ReconcilingStaleness.stage_slug().to_string(),
+                                percent: current_percent,
+                                message: "Reconciling source authority timestamps and staleness overrides.".to_string(),
+                                timestamp: now_timestamp(),
+                            });
+                        }
+                        if !reached_plan && (lower.contains("dag") || lower.contains("plan") || lower.contains("manifest")) {
+                            if !reached_reconcile {
+                                reached_reconcile = true;
+                                emit(CompileEvent::Progress {
+                                    slug: slug.clone(),
+                                    phase: CompilePhase::ReconcilingStaleness,
+                                    stage: CompilePhase::ReconcilingStaleness.stage_slug().to_string(),
+                                    percent: 30,
+                                    message: "Reconciling source authority timestamps and staleness overrides.".to_string(),
+                                    timestamp: now_timestamp(),
+                                });
+                            }
+                            reached_plan = true;
+                            current_percent = current_percent.max(50);
+                            emit(CompileEvent::Progress {
+                                slug: slug.clone(),
+                                phase: CompilePhase::PlanningDAG,
+                                stage: CompilePhase::PlanningDAG.stage_slug().to_string(),
+                                percent: current_percent,
+                                message: format!(
+                                    "Planning time-budgeted ConceptNode DAG ({}d x {}m).",
+                                    request.time_budget.days, request.time_budget.minutes_per_day
+                                ),
+                                timestamp: now_timestamp(),
+                            });
+                        }
+                        if lower.contains(".tsx") || lower.contains("widget") || lower.contains("manifest.json") {
+                            if !reached_reconcile {
+                                reached_reconcile = true;
+                                emit(CompileEvent::Progress {
+                                    slug: slug.clone(),
+                                    phase: CompilePhase::ReconcilingStaleness,
+                                    stage: CompilePhase::ReconcilingStaleness.stage_slug().to_string(),
+                                    percent: 30,
+                                    message: "Reconciling source authority timestamps and staleness overrides.".to_string(),
+                                    timestamp: now_timestamp(),
+                                });
+                            }
+                            if !reached_plan {
+                                reached_plan = true;
+                                emit(CompileEvent::Progress {
+                                    slug: slug.clone(),
+                                    phase: CompilePhase::PlanningDAG,
+                                    stage: CompilePhase::PlanningDAG.stage_slug().to_string(),
+                                    percent: 50,
+                                    message: format!(
+                                        "Planning time-budgeted ConceptNode DAG ({}d x {}m).",
+                                        request.time_budget.days, request.time_budget.minutes_per_day
+                                    ),
+                                    timestamp: now_timestamp(),
+                                });
+                            }
+                            reached_widgets = true;
+                            current_percent = (current_percent.max(60) + 4).min(82);
+                            emit(CompileEvent::Progress {
+                                slug: slug.clone(),
+                                phase: CompilePhase::SynthesizingWidgets,
+                                stage: CompilePhase::SynthesizingWidgets.stage_slug().to_string(),
+                                percent: current_percent,
+                                message: activity.clone(),
+                                timestamp: now_timestamp(),
+                            });
+                        }
+                        emit(CompileEvent::Log {
+                            slug: slug.clone(),
+                            level: "info".to_string(),
+                            message: activity,
+                            timestamp: now_timestamp(),
+                        });
+                    }
+                }
+                _ = cancel_rx.changed() => {
+                    break None;
+                }
+            }
+        }
+    };
+
+    let Some(first_reply) = first_reply else {
+        session.abort().await;
+        session.shutdown().await;
+        emit(CompileEvent::Cancelled {
+            slug,
+            message: "Compilation cancelled while synthesizing course artifacts.".to_string(),
+            timestamp: now_timestamp(),
+        });
+        return Err("Compilation cancelled".to_string());
+    };
+
+    // Ensure all intermediate typed phases are represented even for single-shot/BYOK backends.
+    if !reached_reconcile {
+        emit(CompileEvent::Progress {
+            slug: slug.clone(),
+            phase: CompilePhase::ReconcilingStaleness,
+            stage: CompilePhase::ReconcilingStaleness.stage_slug().to_string(),
+            percent: 30,
+            message: "Reconciling source authority timestamps and staleness overrides.".to_string(),
+            timestamp: now_timestamp(),
+        });
+    }
+    if !reached_plan {
+        emit(CompileEvent::Progress {
+            slug: slug.clone(),
+            phase: CompilePhase::PlanningDAG,
+            stage: CompilePhase::PlanningDAG.stage_slug().to_string(),
+            percent: 50,
+            message: format!(
+                "Planning time-budgeted ConceptNode DAG ({}d x {}m).",
+                request.time_budget.days, request.time_budget.minutes_per_day
+            ),
+            timestamp: now_timestamp(),
+        });
+    }
+    if !reached_widgets {
+        emit(CompileEvent::Progress {
+            slug: slug.clone(),
+            phase: CompilePhase::SynthesizingWidgets,
+            stage: CompilePhase::SynthesizingWidgets.stage_slug().to_string(),
+            percent: 70,
+            message: "Synthesizing lesson blocks and interactive @atelier/ui-primitives TSX widgets."
+                .to_string(),
+            timestamp: now_timestamp(),
+        });
+    }
+
+    match first_reply {
+        Ok(reply) => {
+            if let Err(err) = materialize_artifacts_from_response(&course_dir, &reply) {
+                emit(CompileEvent::Log {
+                    slug: slug.clone(),
+                    level: "warn".to_string(),
+                    message: format!("Artifact materialization note: {err}"),
+                    timestamp: now_timestamp(),
+                });
+            }
+        }
+        Err(err) => {
+            session.shutdown().await;
+            emit(CompileEvent::Failed {
+                slug: slug.clone(),
+                error: err.clone(),
+                timestamp: now_timestamp(),
+            });
+            return Err(err);
+        }
+    }
+
+    // Deterministic Rust self-healing loop (initial validation + up to 3 repair turns).
+    let mut attempt: u8 = 0;
+    loop {
+        if is_cancelled(&cancel_rx) {
+            session.abort().await;
+            session.shutdown().await;
+            emit(CompileEvent::Cancelled {
+                slug,
+                message: "Compilation cancelled during validation.".to_string(),
+                timestamp: now_timestamp(),
+            });
+            return Err("Compilation cancelled".to_string());
+        }
+
+        emit(CompileEvent::Progress {
+            slug: slug.clone(),
+            phase: CompilePhase::ValidatingArtifacts,
+            stage: CompilePhase::ValidatingArtifacts.stage_slug().to_string(),
+            percent: 85u8.saturating_add(attempt.saturating_mul(4)).min(97),
+            message: if attempt == 0 {
+                "Validating manifest.json schema and compiling TSX widgets via oxc.".to_string()
+            } else {
+                format!("Re-validating repaired artifacts after self-healing turn {attempt}/{MAX_SELF_HEALING_ATTEMPTS}.")
+            },
+            timestamp: now_timestamp(),
+        });
+
+        match validate_course_artifacts(&course_dir, &slug) {
+            Ok(manifest) => {
+                session.shutdown().await;
+                let manifest_path = course_dir.join("manifest.json");
+                emit(CompileEvent::Progress {
+                    slug: slug.clone(),
+                    phase: CompilePhase::Completed,
+                    stage: CompilePhase::Completed.stage_slug().to_string(),
+                    percent: 100,
+                    message: format!(
+                        "Validated {} concept node(s) and all interactive widgets.",
+                        manifest.nodes.len()
+                    ),
+                    timestamp: now_timestamp(),
+                });
+                emit(CompileEvent::Completed {
+                    slug,
+                    manifest_path: manifest_path.to_string_lossy().into_owned(),
+                    message: "Course compiled and verified with zero schema or oxc errors."
+                        .to_string(),
+                    timestamp: now_timestamp(),
+                });
+                return Ok(manifest);
+            }
+            Err(diagnostics) => {
+                if attempt >= MAX_SELF_HEALING_ATTEMPTS {
+                    session.shutdown().await;
+                    let summary = format!(
+                        "Course artifacts failed deterministic validation after {MAX_SELF_HEALING_ATTEMPTS} self-healing attempt(s):\n{}",
+                        diagnostics.join("\n")
+                    );
+                    emit(CompileEvent::Failed {
+                        slug,
+                        error: summary.clone(),
+                        timestamp: now_timestamp(),
+                    });
+                    return Err(summary);
+                }
+
+                attempt += 1;
+                emit(CompileEvent::SelfHealingAttempt {
+                    slug: slug.clone(),
+                    attempt,
+                    max_attempts: MAX_SELF_HEALING_ATTEMPTS,
+                    diagnostics: diagnostics.clone(),
+                    message: format!(
+                        "Self-healing attempt {attempt}/{MAX_SELF_HEALING_ATTEMPTS}: sending {} diagnostic(s) back to agent.",
+                        diagnostics.len()
+                    ),
+                    timestamp: now_timestamp(),
+                });
+
+                let repair_prompt = build_self_healing_prompt(attempt, &diagnostics);
+                let (heal_tx, mut heal_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+                let repair_reply = {
+                    let mut heal_fut = std::pin::pin!(session.send_turn_with_activity(
+                        &repair_prompt,
+                        Some(heal_tx),
+                    ));
+                    loop {
+                        tokio::select! {
+                            res = &mut heal_fut => break Some(res),
+                            maybe_msg = heal_rx.recv() => {
+                                if let Some(activity) = maybe_msg {
+                                    emit(CompileEvent::Log {
+                                        slug: slug.clone(),
+                                        level: "info".to_string(),
+                                        message: format!("[repair {attempt}/{MAX_SELF_HEALING_ATTEMPTS}] {activity}"),
+                                        timestamp: now_timestamp(),
+                                    });
+                                }
+                            }
+                            _ = cancel_rx.changed() => break None,
+                        }
+                    }
+                };
+                let Some(repair_reply) = repair_reply else {
+                    session.abort().await;
+                    session.shutdown().await;
+                    emit(CompileEvent::Cancelled {
+                        slug,
+                        message: "Compilation cancelled during self-healing repair.".to_string(),
+                        timestamp: now_timestamp(),
+                    });
+                    return Err("Compilation cancelled".to_string());
+                };
+
+                match repair_reply {
+                    Ok(reply) => {
+                        if let Err(err) = materialize_artifacts_from_response(&course_dir, &reply) {
+                            emit(CompileEvent::Log {
+                                slug: slug.clone(),
+                                level: "warn".to_string(),
+                                message: format!("Self-healing artifact note: {err}"),
+                                timestamp: now_timestamp(),
+                            });
+                        }
+                    }
+                    Err(err) => {
+                        session.shutdown().await;
+                        emit(CompileEvent::Failed {
+                            slug,
+                            error: format!(
+                                "Self-healing attempt {attempt}/{MAX_SELF_HEALING_ATTEMPTS} failed: {err}"
+                            ),
+                            timestamp: now_timestamp(),
+                        });
+                        return Err(err);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Live Desktop Feynman Challenger
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawFeynmanJson {
+    reply: String,
+    #[serde(default)]
+    covered_rubric_indices: Vec<usize>,
+    #[serde(default)]
+    mastery_ready: Option<bool>,
+}
+
+pub fn parse_feynman_model_response(
+    raw: &str,
+    rubric_len: usize,
+    provider_label: String,
+) -> FeynmanTurnResponse {
+    if let Some(json_slice) = extract_json_candidate(raw) {
+        if let Ok(parsed) = serde_json::from_str::<RawFeynmanJson>(json_slice) {
+            let mut indices: Vec<usize> = parsed
+                .covered_rubric_indices
+                .into_iter()
+                .filter(|&idx| idx < rubric_len)
+                .collect();
+            indices.sort_unstable();
+            indices.dedup();
+            let mastery_ready = parsed
+                .mastery_ready
+                .unwrap_or_else(|| rubric_len > 0 && indices.len() >= rubric_len);
+            return FeynmanTurnResponse {
+                reply: parsed.reply.trim().to_string(),
+                covered_rubric_indices: indices,
+                provider_label,
+                mastery_ready,
+            };
+        }
+    }
+
+    FeynmanTurnResponse {
+        reply: raw.trim().to_string(),
+        covered_rubric_indices: Vec::new(),
+        provider_label,
+        mastery_ready: false,
+    }
+}
+
+pub async fn run_feynman_turn(
+    req: &FeynmanTurnRequest,
+    working_dir: PathBuf,
+    backend: &dyn CompilerAgentBackend,
+) -> Result<FeynmanTurnResponse, String> {
+    if req.user_message.trim().is_empty() {
+        return Err("Please write an explanation before sending a Feynman turn.".to_string());
+    }
+
+    let rubric_lines = req
+        .rubric_key_points
+        .iter()
+        .enumerate()
+        .map(|(i, p)| format!("[{i}] {p}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let probe_lines = req
+        .edge_case_probes
+        .iter()
+        .enumerate()
+        .map(|(i, p)| format!("P{}: {p}", i + 1))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let system_prompt = format!(
+        "You are roleplaying as \"{persona}\" conducting a live Feynman Teach-Back Socratic drill for the concept \"{node_title}\" (course `{slug}`).\n\
+Opening challenge: \"{opening}\"\n\n\
+Edge-case probes to challenge the learner with when gaps remain:\n{probe_lines}\n\n\
+Rubric key points (0-based indices):\n{rubric_lines}\n\n\
+Rules:\n\
+- Be concise, rigorous, and Socratic (2-4 sentences). Never lecture or give away uncovered rubric points.\n\
+- Push directly on the next uncovered edge case or vague claim.\n\
+- Respond ONLY with JSON: {{\"reply\": \"<your Socratic response>\", \"coveredRubricIndices\": [<0-based indices substantively demonstrated by the learner across the conversation>], \"masteryReady\": <true|false>}}.",
+        persona = req.persona,
+        node_title = req.node_title,
+        slug = req.slug,
+        opening = req.opening_challenge
+    );
+
+    let mut transcript = String::new();
+    for msg in &req.history {
+        let label = if msg.role == "assistant" {
+            req.persona.as_str()
+        } else {
+            "Learner"
+        };
+        transcript.push_str(&format!("{label}: {}\n\n", msg.content));
+    }
+    transcript.push_str(&format!("Learner: {}", req.user_message));
+
+    let mut session = backend
+        .start_session(SessionLaunchOptions {
+            working_dir,
+            system_prompt,
+            model: None,
+        })
+        .await?;
+
+    let raw_reply = session.send_turn(&transcript).await;
+    session.shutdown().await;
+    let raw_reply = raw_reply?;
+
+    Ok(parse_feynman_model_response(
+        &raw_reply,
+        req.rubric_key_points.len(),
+        backend.label(),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+    static COMPILER_TMP_ID: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_course_dir(prefix: &str) -> PathBuf {
+        let id = COMPILER_TMP_ID.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "atelier-compiler-{prefix}-{}-{id}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp course dir");
+        dir
+    }
+
+    fn sample_request(slug: &str) -> CourseRequest {
+        serde_json::from_value(serde_json::json!({
+            "slug": slug,
+            "topic": "Consistent Hashing Ring Dynamics",
+            "goal": "on-call-readiness",
+            "timeBudget": { "days": 2, "minutesPerDay": 45 },
+            "priorKnowledge": "intermediate",
+            "modeWeights": {
+                "explorable": 40,
+                "make-it-stick": 20,
+                "deliberate-practice": 20,
+                "teach-back": 20,
+                "bloom-2sigma": 0,
+                "ultralearning": 0
+            },
+            "sources": {
+                "useWebSearch": true,
+                "useContext7": true,
+                "confluenceSpaces": [],
+                "jiraProjects": [],
+                "slackChannels": [],
+                "githubRepos": [],
+                "localPaths": []
+            },
+            "preferredStudio": "instrument",
+            "allowDynamicStudioSwitch": true
+        }))
+        .expect("valid sample request")
+    }
+
+    fn valid_manifest_json(slug: &str) -> serde_json::Value {
+        serde_json::json!({
+            "version": "1.0",
+            "compiledAt": "2026-12-18T11:00:00Z",
+            "request": sample_request(slug),
+            "citations": [
+                {
+                    "id": "cit-1",
+                    "sourceType": "paper",
+                    "title": "Consistent Hashing and Random Trees",
+                    "timestamp": "2026-12-01T00:00:00Z",
+                    "status": "authoritative"
+                }
+            ],
+            "calibrationQuestions": [
+                {
+                    "id": "cal-1",
+                    "unlocksNodeId": "ring-vnodes",
+                    "question": "Why do virtual nodes reduce load variance?",
+                    "options": ["More hash points per host", "Disables replication"],
+                    "correctIndex": 0
+                }
+            ],
+            "nodes": [
+                {
+                    "id": "ring-vnodes",
+                    "title": "Virtual Nodes & Load Variance",
+                    "dayIndex": 1,
+                    "estimatedMinutes": 25,
+                    "prerequisites": [],
+                    "prunedByTimeBudget": false,
+                    "activeModes": ["explorable"],
+                    "position": { "x": 100, "y": 100 },
+                    "blocks": [
+                        {
+                            "kind": "prose",
+                            "markdown": "Adding {{scrub:vnodes}} virtual nodes shrinks hot-shard skew.",
+                            "citationIds": ["cit-1"]
+                        },
+                        {
+                            "kind": "interactive-widget",
+                            "modeOrigin": "explorable",
+                            "widgetComponent": "HashRingSim",
+                            "caption": "Scrub virtual node count to inspect shard skew.",
+                            "initialParams": { "vnodes": 16 }
+                        }
+                    ]
+                }
+            ],
+            "capstone": {
+                "title": "Rebalance a Hot Shard",
+                "brief": "Tune vnode weights without exceeding 15% key movement.",
+                "estimatedMinutes": 20,
+                "evaluationRubric": ["Key movement stays bounded"]
+            }
+        })
+    }
+
+    const VALID_WIDGET_TSX: &str = r#"
+import React from "react";
+import { SimulationFrame, ScrubbableNumber } from "@atelier/ui-primitives";
+
+export function HashRingSim({
+  params,
+  setParam,
+  resetParams,
+  caption,
+}: {
+  params: Record<string, number>;
+  setParam: (name: string, value: number) => void;
+  resetParams: () => void;
+  caption: string;
+}) {
+  const vnodes = params.vnodes ?? 16;
+  return (
+    <SimulationFrame title="Hash Ring" caption={caption} onReset={resetParams}>
+      <ScrubbableNumber label="VNodes" value={vnodes} min={1} max={128} onChange={(v) => setParam("vnodes", v)} />
+    </SimulationFrame>
+  );
+}
+"#;
+
+    struct ScriptedBackend {
+        turns: Arc<Vec<String>>,
+        received_prompts: Arc<Mutex<Vec<String>>>,
+    }
+
+    struct ScriptedSession {
+        turns: Arc<Vec<String>>,
+        index: AtomicUsize,
+        received_prompts: Arc<Mutex<Vec<String>>>,
+    }
+
+    #[async_trait]
+    impl CompilerSession for ScriptedSession {
+        async fn send_turn(&mut self, prompt: &str) -> Result<String, String> {
+            self.received_prompts
+                .lock()
+                .unwrap()
+                .push(prompt.to_string());
+            let idx = self.index.fetch_add(1, Ordering::Relaxed);
+            Ok(self
+                .turns
+                .get(idx)
+                .cloned()
+                .unwrap_or_else(|| "{}".to_string()))
+        }
+
+        async fn abort(&mut self) {}
+        async fn shutdown(&mut self) {}
+    }
+
+    #[async_trait]
+    impl CompilerAgentBackend for ScriptedBackend {
+        fn label(&self) -> String {
+            "Mock Scripted Compiler".to_string()
+        }
+
+        async fn start_session(
+            &self,
+            _opts: SessionLaunchOptions,
+        ) -> Result<Box<dyn CompilerSession>, String> {
+            Ok(Box::new(ScriptedSession {
+                turns: Arc::clone(&self.turns),
+                index: AtomicUsize::new(0),
+                received_prompts: Arc::clone(&self.received_prompts),
+            }))
+        }
+    }
+
+    #[test]
+    fn parses_byok_model_catalog_payloads_across_providers() {
+        let anthropic = serde_json::json!({
+            "data": [
+                { "id": "claude-sonnet-4-5", "display_name": "Claude Sonnet 4.5" },
+                { "id": "claude-opus-4-5", "display_name": "Claude Opus 4.5" }
+            ]
+        });
+        let parsed_ant = parse_byok_models_response(ByokProviderKind::Anthropic, &anthropic);
+        assert_eq!(parsed_ant.len(), 2);
+        assert_eq!(parsed_ant[0].id, "claude-opus-4-5");
+        assert_eq!(parsed_ant[1].name, "Claude Sonnet 4.5");
+
+        let gemini = serde_json::json!({
+            "data": [
+                { "id": "models/gemini-2.5-pro" },
+                { "id": "gemini-2.5-flash" }
+            ]
+        });
+        let parsed_gem = parse_byok_models_response(ByokProviderKind::Gemini, &gemini);
+        assert_eq!(
+            parsed_gem.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            vec!["gemini-2.5-flash", "gemini-2.5-pro"]
+        );
+
+        let ollama = serde_json::json!({
+            "models": [
+                { "name": "qwen2.5-coder:14b" },
+                { "name": "llama3.3:latest" }
+            ]
+        });
+        let parsed_ol = parse_byok_models_response(ByokProviderKind::Ollama, &ollama);
+        assert_eq!(parsed_ol.len(), 2);
+        assert_eq!(parsed_ol[0].category.as_deref(), Some("local"));
+    }
+
+    #[test]
+    fn loads_offline_bundled_skills_from_workspace() {
+        let workspace_skills = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join(".agents")
+            .join("skills");
+        let loaded = load_bundled_skills(&[workspace_skills]);
+        assert!(loaded.skills.contains_key("compile-course"));
+        assert!(loaded.skills.contains_key("learning-modes"));
+        assert!(loaded.skills.contains_key("interactive-visuals"));
+    }
+
+    #[tokio::test]
+    async fn self_healing_loop_repairs_broken_manifest_and_oxc_widget_errors() {
+        let slug = "hash-ring-heal";
+        let course_dir = temp_course_dir("heal");
+
+        // Turn 1: invalid manifest (bad version + unknown citation) AND widget importing `fs`
+        let mut bad_manifest = valid_manifest_json(slug);
+        bad_manifest["version"] = serde_json::json!("0.9");
+        let bad_turn = serde_json::json!({
+            "manifest": bad_manifest,
+            "widgets": {
+                "HashRingSim.tsx": r#"import fs from "fs"; export const HashRingSim = () => fs;"#
+            }
+        })
+        .to_string();
+
+        // Turn 2: repairs manifest & widget cleanly
+        let fixed_turn = serde_json::json!({
+            "manifest": valid_manifest_json(slug),
+            "widgets": {
+                "HashRingSim.tsx": VALID_WIDGET_TSX
+            }
+        })
+        .to_string();
+
+        let prompts = Arc::new(Mutex::new(Vec::new()));
+        let backend = ScriptedBackend {
+            turns: Arc::new(vec![bad_turn, fixed_turn]),
+            received_prompts: Arc::clone(&prompts),
+        };
+
+        let registry = CompileCancelRegistry::default();
+        let (rx, _guard) = registry.register(slug).unwrap();
+        let mut events = Vec::new();
+
+        let manifest = run_course_compile_pipeline(
+            sample_request(slug),
+            course_dir.clone(),
+            BundledSkillSet::default(),
+            &backend,
+            rx,
+            |ev| events.push(ev),
+        )
+        .await
+        .expect("self-healing turn 1 should recover and pass validation");
+
+        assert_eq!(manifest.request.slug, slug);
+
+        // Verify all 6 typed phases streamed in order
+        let phases: Vec<CompilePhase> = events
+            .iter()
+            .filter_map(|e| match e {
+                CompileEvent::Progress { phase, .. } => Some(*phase),
+                _ => None,
+            })
+            .collect();
+        assert!(phases.contains(&CompilePhase::DiscoveringSources));
+        assert!(phases.contains(&CompilePhase::ReconcilingStaleness));
+        assert!(phases.contains(&CompilePhase::PlanningDAG));
+        assert!(phases.contains(&CompilePhase::SynthesizingWidgets));
+        assert!(phases.contains(&CompilePhase::ValidatingArtifacts));
+        assert_eq!(phases.last(), Some(&CompilePhase::Completed));
+
+        // Verify SelfHealingAttempt event streamed with exact diagnostics
+        let heal_events: Vec<&Vec<String>> = events
+            .iter()
+            .filter_map(|e| match e {
+                CompileEvent::SelfHealingAttempt {
+                    attempt,
+                    max_attempts,
+                    diagnostics,
+                    ..
+                } => {
+                    assert_eq!(*attempt, 1);
+                    assert_eq!(*max_attempts, 3);
+                    Some(diagnostics)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(heal_events.len(), 1);
+        assert!(heal_events[0].iter().any(|d| d.contains("version must be")));
+        assert!(heal_events[0].iter().any(|d| d.contains("Unauthorized import \"fs\"")));
+
+        // Verify exact diagnostics were fed back to the active agent session on turn 2
+        let recorded = prompts.lock().unwrap();
+        assert_eq!(recorded.len(), 2);
+        assert!(recorded[1].contains("Unauthorized import \"fs\""));
+        assert!(recorded[1].contains("version must be \"1.0\""));
+
+        let _ = fs::remove_dir_all(&course_dir);
+    }
+
+    #[tokio::test]
+    async fn stops_after_three_failed_self_healing_attempts() {
+        let slug = "hash-ring-fail";
+        let course_dir = temp_course_dir("max-retries");
+
+        let broken_turn = serde_json::json!({
+            "manifest": valid_manifest_json(slug),
+            "widgets": {
+                "HashRingSim.tsx": "export function HashRingSim() { const x = (1 + ; return <div/>; }"
+            }
+        })
+        .to_string();
+
+        let backend = ScriptedBackend {
+            turns: Arc::new(vec![
+                broken_turn.clone(),
+                broken_turn.clone(),
+                broken_turn.clone(),
+                broken_turn,
+            ]),
+            received_prompts: Arc::new(Mutex::new(Vec::new())),
+        };
+
+        let registry = CompileCancelRegistry::default();
+        let (rx, _guard) = registry.register(slug).unwrap();
+        let mut events = Vec::new();
+
+        let err = run_course_compile_pipeline(
+            sample_request(slug),
+            course_dir.clone(),
+            BundledSkillSet::default(),
+            &backend,
+            rx,
+            |ev| events.push(ev),
+        )
+        .await
+        .expect_err("must fail after 3 repair turns");
+
+        assert!(err.contains("after 3 self-healing attempt(s)"));
+        let heal_count = events
+            .iter()
+            .filter(|e| matches!(e, CompileEvent::SelfHealingAttempt { .. }))
+            .count();
+        assert_eq!(heal_count, 3);
+        assert!(matches!(events.last(), Some(CompileEvent::Failed { .. })));
+
+        let _ = fs::remove_dir_all(&course_dir);
+    }
+
+    #[tokio::test]
+    async fn cancels_active_compile_via_registry() {
+        let slug = "hash-ring-cancel";
+        let course_dir = temp_course_dir("cancel");
+        let backend = ScriptedBackend {
+            turns: Arc::new(vec![]),
+            received_prompts: Arc::new(Mutex::new(Vec::new())),
+        };
+        let registry = CompileCancelRegistry::default();
+        let (rx, _guard) = registry.register(slug).unwrap();
+        assert!(registry.cancel(slug));
+
+        let mut events = Vec::new();
+        let err = run_course_compile_pipeline(
+            sample_request(slug),
+            course_dir.clone(),
+            BundledSkillSet::default(),
+            &backend,
+            rx,
+            |ev| events.push(ev),
+        )
+        .await
+        .expect_err("cancelled compile must return Err");
+
+        assert!(err.contains("cancelled"));
+        assert!(matches!(events.last(), Some(CompileEvent::Cancelled { .. })));
+
+        let _ = fs::remove_dir_all(&course_dir);
+    }
+
+    #[tokio::test]
+    async fn executes_live_feynman_turn_and_parses_rubric_coverage() {
+        let dir = temp_course_dir("feynman");
+        let backend = ScriptedBackend {
+            turns: Arc::new(vec![
+                r#"```json
+{"reply": "Good point on quorum intersection — now what if a stale leader wakes up from a GC pause?", "coveredRubricIndices": [0, 99], "masteryReady": false}
+```"#
+                    .to_string(),
+            ]),
+            received_prompts: Arc::new(Mutex::new(Vec::new())),
+        };
+
+        let res = run_feynman_turn(
+            &FeynmanTurnRequest {
+                slug: "raft-safety".to_string(),
+                node_id: "election-safety".to_string(),
+                node_title: "Leader Election Safety".to_string(),
+                persona: "Skeptical Staff SRE".to_string(),
+                opening_challenge: "Why can't two leaders exist in one term?".to_string(),
+                edge_case_probes: vec![
+                    "What happens during a 2/3 partition?".to_string(),
+                    "What if a stale leader wakes up after a GC pause?".to_string(),
+                ],
+                rubric_key_points: vec![
+                    "Any two majorities share at least one voter".to_string(),
+                    "Each server votes at most once per term".to_string(),
+                ],
+                history: vec![],
+                user_message: "Because any two quorums overlap by at least one node.".to_string(),
+            },
+            dir.clone(),
+            &backend,
+        )
+        .await
+        .expect("feynman turn should succeed");
+
+        assert!(res.reply.contains("GC pause"));
+        // Out-of-bounds index 99 must be filtered out safely
+        assert_eq!(res.covered_rubric_indices, vec![0]);
+        assert!(!res.mastery_ready);
+        assert_eq!(res.provider_label, "Mock Scripted Compiler");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

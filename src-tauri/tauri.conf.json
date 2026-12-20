@@ -31,9 +31,10 @@
     "icon": [
       "icons/icon.png"
     ],
-    "resources": [
-      "resources/player-template"
-    ]
+    "resources": {
+      "resources/player-template": "player-template",
+      "../.agents/skills": "skills"
+    }
   },
   "plugins": {
     "sql": {
