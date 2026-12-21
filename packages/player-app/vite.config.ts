@@ -82,6 +82,17 @@ export default defineConfig({
   },
   resolve: {
     alias: [
+      ...(isStaticSite
+        ? [
+            {
+              find: /^\.\/bundledCourses$/,
+              replacement: path.resolve(
+                __dirname,
+                "src/runtime/bundledCourses.static.ts",
+              ),
+            },
+          ]
+        : []),
       {
         find: "@atelier/ui-primitives/styles",
         replacement: path.resolve(

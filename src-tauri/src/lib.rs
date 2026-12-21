@@ -1,8 +1,14 @@
+pub mod atelier_archive;
 pub mod compiler;
 pub mod manifest_schema;
+pub mod static_exporter;
 pub mod vault;
 pub mod widget_compiler;
 
+use atelier_archive::{
+    export_atelier_archive_with_roots, import_atelier_archive_into_root, ArchiveExportReport,
+    ArchiveImportReport,
+};
 use compiler::{
     list_available_models, load_bundled_skills, now_timestamp, probe_copilot_sdk_auth,
     resolve_active_backend, run_course_compile_pipeline, run_feynman_turn, CompileCancelRegistry,
@@ -10,6 +16,10 @@ use compiler::{
 };
 use manifest_schema::CourseRequest;
 use serde::Serialize;
+use static_exporter::{
+    export_static_site_with_roots, open_preview_in_system_browser, resolve_player_template_dir,
+    ExportReport, ExportSiteOptions, PreviewServerInfo, StaticPreviewServerState,
+};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::PathBuf;
@@ -466,6 +476,80 @@ async fn read_appdata_course_manifest(
     read_confined_course_manifest(&courses_root, &slug)
 }
 
+fn collect_player_template_roots(app: &tauri::AppHandle) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Ok(resource_dir) = app.path().resource_dir() {
+        roots.push(resource_dir.join("player-template"));
+        roots.push(resource_dir.join("resources").join("player-template"));
+    }
+    #[cfg(debug_assertions)]
+    {
+        roots.push(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("resources")
+                .join("player-template"),
+        );
+    }
+    roots
+}
+
+#[tauri::command]
+async fn export_static_site(
+    app: tauri::AppHandle,
+    options: ExportSiteOptions,
+) -> Result<ExportReport, String> {
+    let template_roots = collect_player_template_roots(&app);
+    let template_dir = resolve_player_template_dir(&template_roots)?;
+    let course_roots = collect_course_roots(&app);
+    export_static_site_with_roots(&options, &template_dir, &course_roots)
+}
+
+#[tauri::command]
+async fn start_static_preview_server(
+    preview_state: State<'_, StaticPreviewServerState>,
+    root_dir: PathBuf,
+) -> Result<PreviewServerInfo, String> {
+    preview_state.start(root_dir)
+}
+
+#[tauri::command]
+async fn stop_static_preview_server(
+    preview_state: State<'_, StaticPreviewServerState>,
+) -> Result<bool, String> {
+    preview_state.stop()
+}
+
+#[tauri::command]
+async fn open_static_preview_in_browser(
+    preview_state: State<'_, StaticPreviewServerState>,
+) -> Result<String, String> {
+    let Some(info) = preview_state.current() else {
+        return Err("No local static preview server is currently running.".to_string());
+    };
+    open_preview_in_system_browser(&info.url)?;
+    Ok(info.url)
+}
+
+#[tauri::command]
+async fn export_atelier_archive(
+    app: tauri::AppHandle,
+    slug: String,
+    output_path: PathBuf,
+) -> Result<ArchiveExportReport, String> {
+    let course_roots = collect_course_roots(&app);
+    export_atelier_archive_with_roots(&slug, &output_path, &course_roots)
+}
+
+#[tauri::command]
+async fn import_atelier_archive(
+    app: tauri::AppHandle,
+    archive_path: PathBuf,
+    overwrite: bool,
+) -> Result<ArchiveImportReport, String> {
+    let target_courses_root = resolve_app_data_dir(&app)?.join("courses");
+    import_atelier_archive_into_root(&archive_path, &target_courses_root, overwrite)
+}
+
 #[tauri::command]
 async fn send_feynman_turn(
     app: tauri::AppHandle,
@@ -765,6 +849,7 @@ fn sqlite_migrations() -> Vec<Migration> {
 pub fn run() {
     tauri::Builder::default()
         .manage(CompileCancelRegistry::default())
+        .manage(StaticPreviewServerState::default())
         .register_asynchronous_uri_scheme_protocol("atelier", |ctx, request, responder| {
             let app_handle = ctx.app_handle().clone();
             std::thread::spawn(move || {
@@ -792,7 +877,13 @@ pub fn run() {
             list_ai_provider_models,
             list_appdata_courses,
             read_appdata_course_manifest,
-            send_feynman_turn
+            send_feynman_turn,
+            export_static_site,
+            start_static_preview_server,
+            stop_static_preview_server,
+            open_static_preview_in_browser,
+            export_atelier_archive,
+            import_atelier_archive
         ])
         .run(tauri::generate_context!())
         .expect("error while running Atelier Learn desktop shell");

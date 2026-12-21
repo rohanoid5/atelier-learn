@@ -4,3 +4,4 @@ export * from "./storage";
 export * from "./compiler";
 export * from "./provider";
 export * from "./desktopCourses";
+export * from "./exporter";

@@ -17,6 +17,10 @@ import {
   setDynamicWidgetImporterForTest,
   type CourseWidgetProps,
 } from "../runtime/courseRegistry";
+import {
+  setStaticCatalogLoaderForTest,
+  type StaticCatalog,
+} from "../runtime/staticCatalog";
 import { buildSharedImportMap } from "../runtime/shared/importMap";
 import SharedReact, { useState as sharedUseState } from "../runtime/shared/vendor-react";
 import * as SharedJsxRuntime from "../runtime/shared/vendor-react-jsx-runtime";
@@ -27,6 +31,7 @@ import {
   DisabledCompilerAdapter,
   TauriAiProviderAdapter,
   TauriCompilerAdapter,
+  TauriDesktopExporterAdapter,
   TauriSqliteStorageAdapter,
   ViteDevCompilerAdapter,
   formatRouteHref,
@@ -36,11 +41,13 @@ import {
   setAiProviderAdapterForTest,
   setCompilerAdapterForTest,
   setDesktopCoursesAdapterForTest,
+  setDesktopExporterAdapterForTest,
   setPlatformOverridesForTest,
   setStorageAdapterForTest,
   type AiProviderAdapter,
   type CompileEvent,
   type DesktopCoursesAdapter,
+  type DesktopExporterAdapter,
   type ProviderStatusResponse,
   type SqlDatabaseLike,
 } from "./index";
@@ -127,6 +134,8 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
     setCompilerAdapterForTest(null);
     setAiProviderAdapterForTest(null);
     setDesktopCoursesAdapterForTest(null);
+    setDesktopExporterAdapterForTest(null);
+    setStaticCatalogLoaderForTest(null);
     setDynamicWidgetImporterForTest(null);
     setCourseRegistrySource({
       manifests: {
@@ -143,6 +152,8 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
     setCompilerAdapterForTest(null);
     setAiProviderAdapterForTest(null);
     setDesktopCoursesAdapterForTest(null);
+    setDesktopExporterAdapterForTest(null);
+    setStaticCatalogLoaderForTest(null);
     setDynamicWidgetImporterForTest(null);
     setCourseRegistrySource(null);
     window.history.replaceState(null, "", "/");
@@ -185,6 +196,7 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
   it("hides /new intake and /settings MCP routes in static-site mode without calling /api/courses", () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
+    setStaticCatalogLoaderForTest(async () => null);
     setPlatformOverridesForTest({ appTarget: "static-site", isTauri: false });
 
     window.history.replaceState(null, "", "/#/");
@@ -196,7 +208,7 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
       screen.queryByRole("button", { name: /Configure a custom course/i }),
     ).not.toBeInTheDocument();
     expect(screen.queryByText(/MCP settings/i)).not.toBeInTheDocument();
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalledWith("/api/courses");
 
     cleanup();
     window.history.replaceState(null, "", "/#/new");
@@ -843,5 +855,298 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
     expect(desktopCoursesStub.readManifest).toHaveBeenCalledWith(
       appdataRequest.slug,
     );
+  });
+
+  it("boots directly into /#/course/<slug> for 1-course static catalog.json and renders searchable Academy Catalog with progress badges for 2+ courses", async () => {
+    const singleCatalog: StaticCatalog = {
+      version: "1.0",
+      generatedAt: "2026-12-21T08:00:00Z",
+      siteTitle: "Raft Safety Tutorial",
+      defaultStudio: "instrument",
+      courses: [
+        {
+          slug: "raft-safety",
+          title: "Raft Safety & Log Matching",
+          goal: "on-call-readiness",
+          priorKnowledge: "intermediate",
+          totalMinutes: 45,
+          budgetMinutes: 90,
+          days: 2,
+          minutesPerDay: 45,
+          nodeCount: 1,
+          totalNodeCount: 1,
+          preferredStudio: "instrument",
+          allowDynamicStudioSwitch: true,
+          modeWeights: { explorable: 50, "teach-back": 50 },
+          compiledAt: "2026-12-17T10:00:00Z",
+          widgetCount: 1,
+        },
+      ],
+    };
+
+    // 1. Single-course static export auto-boots directly into /#/course/<slug> with 3-Studio switcher intact
+    setPlatformOverridesForTest({ appTarget: "static-site", isTauri: false });
+    setStaticCatalogLoaderForTest(async () => singleCatalog);
+    setCourseRegistrySource({ manifests: {}, widgets: {} });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/courses/raft-safety/manifest.json")) {
+          return new Response(JSON.stringify(buildSampleManifest()), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response("Not Found", { status: 404 });
+      }),
+    );
+
+    window.history.replaceState(null, "", "/#/");
+    render(<App />);
+
+    await waitFor(() =>
+      expect(window.location.hash).toBe("#/course/raft-safety"),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("heading", { name: "Leader Election Safety" }),
+      ).toBeInTheDocument(),
+    );
+    expect(document.title).toBe("Raft Safety Tutorial");
+    // 3-Studio switcher remains intact
+    fireEvent.keyDown(window, { key: "3" });
+    await waitFor(() =>
+      expect(document.documentElement.dataset.design).toBe("spatial"),
+    );
+
+    // 2. Multi-course static export renders Academy Catalog Home with search & IndexedDB/storage progress badges
+    cleanup();
+    const multiCatalog: StaticCatalog = {
+      version: "1.0",
+      generatedAt: "2026-12-21T08:00:00Z",
+      siteTitle: "Platform Engineering Academy",
+      defaultStudio: "editorial",
+      courses: [
+        singleCatalog.courses[0]!,
+        {
+          slug: "bayesian-ab-testing",
+          title: "Bayesian A/B Testing & Stopping Rules",
+          goal: "conceptual-fluency",
+          priorKnowledge: "intermediate",
+          totalMinutes: 90,
+          budgetMinutes: 120,
+          days: 2,
+          minutesPerDay: 60,
+          nodeCount: 2,
+          totalNodeCount: 2,
+          preferredStudio: "editorial",
+          allowDynamicStudioSwitch: true,
+          modeWeights: { explorable: 60, "make-it-stick": 40 },
+          compiledAt: "2026-12-18T10:00:00Z",
+          widgetCount: 1,
+        },
+      ],
+    };
+    const raftState = createEmptyCourseState("raft-safety");
+    raftState.mastery["election-safety"] = "mastered";
+    const bayesianState = createEmptyCourseState("bayesian-ab-testing");
+    bayesianState.mastery["beta-conjugate"] = "mastered";
+
+    setStorageAdapterForTest({
+      backend: "web",
+      loadCourseStateSync: (slug) =>
+        slug === "raft-safety" ? raftState : bayesianState,
+      loadCourseState: async (slug) =>
+        slug === "raft-safety" ? raftState : bayesianState,
+      saveCourseState: async () => undefined,
+      upsertCourseCatalog: async () => undefined,
+      listCourseCatalog: async () => [],
+    });
+    setStaticCatalogLoaderForTest(async () => multiCatalog);
+
+    window.history.replaceState(null, "", "/#/");
+    render(<App />);
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("heading", { name: "Platform Engineering Academy" }),
+      ).toBeInTheDocument(),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("academy-progress-raft-safety")).toHaveTextContent(
+        "Completed · 01/01",
+      ),
+    );
+    expect(
+      screen.getByTestId("academy-progress-bayesian-ab-testing"),
+    ).toHaveTextContent("In progress · 01/02 (50%)");
+
+    // Live search filters courses cleanly
+    fireEvent.change(screen.getByLabelText("Search academy courses"), {
+      target: { value: "Bayesian" },
+    });
+    expect(screen.getByTestId("academy-course-bayesian-ab-testing")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("academy-course-raft-safety"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("exports static websites with privacy toggle, launches local preview server, and round-trips .atelier archives in Desktop mode", async () => {
+    const exporterStub: DesktopExporterAdapter = {
+      supported: true,
+      pickExportOutputFolder: vi.fn(async () => "/tmp/acme-academy-site"),
+      pickAtelierArchiveForImport: vi.fn(async () => "/tmp/shared-course.atelier"),
+      pickAtelierArchiveSavePath: vi.fn(async () => "/tmp/raft-safety.atelier"),
+      exportStaticSite: vi.fn(async (opts) => ({
+        outputDir: opts.outputDir,
+        siteTitle: opts.siteTitle,
+        defaultStudio: opts.defaultStudio ?? undefined,
+        coursesExported: opts.courseSlugs.length,
+        widgetsTranspiled: 1,
+        sanitizedUriCount: opts.sanitizePrivateUris ? 2 : 0,
+        durationMs: 14,
+        catalogPath: `${opts.outputDir}/courses/catalog.json`,
+        indexPath: `${opts.outputDir}/index.html`,
+        nojekyllPath: `${opts.outputDir}/.nojekyll`,
+        courses: [],
+      })),
+      startStaticPreview: vi.fn(async (rootDir) => ({
+        url: "http://127.0.0.1:49201/",
+        port: 49201,
+        rootDir,
+      })),
+      stopStaticPreview: vi.fn(async () => true),
+      openStaticPreviewInBrowser: vi.fn(async () => "http://127.0.0.1:49201/"),
+      exportAtelierArchive: vi.fn(async (slug, outputPath) => ({
+        slug,
+        archivePath: outputPath,
+        hasRequest: true,
+        hasManifest: true,
+        widgetCount: 1,
+        bytesWritten: 4096,
+      })),
+      importAtelierArchive: vi.fn(async (_archivePath, overwrite) => ({
+        status: (overwrite ? "imported" : "conflict") as
+          | "imported"
+          | "conflict",
+        slug: "raft-safety",
+        topic: "Raft Safety & Log Matching",
+        hasRequest: true,
+        hasManifest: true,
+        widgetCount: 1,
+        installedPath: "/appdata/courses/raft-safety",
+      })),
+    };
+
+    setPlatformOverridesForTest({ appTarget: "desktop", isTauri: true });
+    setDesktopExporterAdapterForTest(exporterStub);
+    setDesktopCoursesAdapterForTest({
+      listCourses: vi.fn(async () => []),
+      readManifest: vi.fn(async () => null),
+    });
+
+    window.history.replaceState(null, "", "/");
+    render(<App />);
+
+    // 1. Open Export Static Website modal
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Export Static Website" }),
+    );
+    expect(screen.getByTestId("export-static-site-modal")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Choose Folder…" }));
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText("Output folder") as HTMLInputElement).value,
+      ).toBe("/tmp/acme-academy-site"),
+    );
+
+    const privacyToggle = screen.getByLabelText(/Strip internal Slack\/Jira URLs/i);
+    expect((privacyToggle as HTMLInputElement).checked).toBe(true);
+
+    // Submit export
+    const modal = screen.getByTestId("export-static-site-modal");
+    const submitBtn = Array.from(modal.querySelectorAll("button")).find(
+      (btn) => btn.getAttribute("type") === "submit",
+    )!;
+    fireEvent.click(submitBtn);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("export-static-report")).toBeInTheDocument(),
+    );
+    expect(exporterStub.exportStaticSite).toHaveBeenCalledWith(
+      expect.objectContaining({
+        courseSlugs: ["raft-safety"],
+        outputDir: "/tmp/acme-academy-site",
+        sanitizePrivateUris: true,
+      }),
+    );
+    expect(screen.getByTestId("export-static-report")).toHaveTextContent(
+      "Stripped 2 internal citation URIs",
+    );
+
+    // Start local static HTTP preview server
+    fireEvent.click(
+      screen.getByRole("button", { name: "Preview Local Static Site" }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("preview-server-url")).toHaveTextContent(
+        "http://127.0.0.1:49201/",
+      ),
+    );
+    expect(exporterStub.openStaticPreviewInBrowser).toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop Preview" }));
+    await waitFor(() =>
+      expect(exporterStub.stopStaticPreview).toHaveBeenCalled(),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+
+    // 2. Export .atelier archive from Home course row
+    fireEvent.click(screen.getByRole("button", { name: "Export .atelier" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("atelier-archive-notice")).toHaveTextContent(
+        'Exported "raft-safety"',
+      ),
+    );
+
+    // 3. Import .atelier archive with conflict -> overwrite confirmation
+    fireEvent.click(screen.getByRole("button", { name: "Import .atelier" }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /Overwrite “raft-safety”/i }),
+      ).toBeInTheDocument(),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: /Overwrite “raft-safety”/i }),
+    );
+    await waitFor(() =>
+      expect(exporterStub.importAtelierArchive).toHaveBeenCalledWith(
+        "/tmp/shared-course.atelier",
+        true,
+      ),
+    );
+
+    // 4. Verify TauriDesktopExporterAdapter IPC command wiring
+    const invokeSpy = vi.fn(async () => ({}) as never);
+    const tauriAdapter = new TauriDesktopExporterAdapter(invokeSpy);
+    await tauriAdapter.exportStaticSite({
+      courseSlugs: ["raft-safety"],
+      outputDir: "/tmp/out",
+      siteTitle: "Test",
+      defaultStudio: "instrument",
+      sanitizePrivateUris: true,
+    });
+    expect(invokeSpy).toHaveBeenCalledWith("export_static_site", {
+      options: {
+        courseSlugs: ["raft-safety"],
+        outputDir: "/tmp/out",
+        siteTitle: "Test",
+        defaultStudio: "instrument",
+        sanitizePrivateUris: true,
+      },
+    });
   });
 });

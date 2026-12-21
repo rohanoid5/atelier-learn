@@ -3,7 +3,11 @@ import { RetrievalGate } from "@atelier/ui-primitives";
 import { useDesignSystem } from "../../design-system";
 import { MODE_META } from "../../intake/modes";
 import { compileCommandFor } from "../../intake/request";
-import { isAuthoringEnabled, isDesktopRuntime } from "../../platform";
+import {
+  isAuthoringEnabled,
+  isDesktopRuntime,
+  isStaticSiteMode,
+} from "../../platform";
 import {
   EditorialLayout,
   InstrumentLayout,
@@ -329,43 +333,49 @@ export function CoursePlayerPage({
   navigate: (path: string) => void;
 }) {
   const desktopRuntime = isDesktopRuntime();
+  const staticSite = isStaticSiteMode();
+  const needsAsyncLookup = desktopRuntime || staticSite;
   const initialLookup = getCompiledCourse(slug);
   const [lookup, setLookup] = useState<CourseLookupResult>(initialLookup);
-  const [checkingDesktop, setCheckingDesktop] = useState<boolean>(
-    desktopRuntime && initialLookup.status === "not-found",
+  const [loadingRemote, setLoadingRemote] = useState<boolean>(
+    needsAsyncLookup && initialLookup.status === "not-found",
   );
 
   useEffect(() => {
     const syncLookup = getCompiledCourse(slug);
     setLookup(syncLookup);
 
-    if (!desktopRuntime) {
-      setCheckingDesktop(false);
+    if (!needsAsyncLookup || (staticSite && syncLookup.status !== "not-found")) {
+      setLoadingRemote(false);
       return;
     }
 
     let cancelled = false;
     if (syncLookup.status === "not-found") {
-      setCheckingDesktop(true);
+      setLoadingRemote(true);
     }
     void loadCompiledCourse(slug).then((resolved) => {
       if (cancelled) return;
       if (resolved.status !== "not-found" || syncLookup.status === "not-found") {
         setLookup(resolved);
       }
-      setCheckingDesktop(false);
+      setLoadingRemote(false);
     });
 
     return () => {
       cancelled = true;
     };
-  }, [desktopRuntime, slug]);
+  }, [needsAsyncLookup, slug]);
 
-  if (checkingDesktop && lookup.status === "not-found") {
+  if (loadingRemote && lookup.status === "not-found") {
     return (
       <main className="al-not-found">
         <div className="al-not-found__code">COURSE // LOADING</div>
-        <h1>Loading “{slug}” from Desktop Studio…</h1>
+        <h1>
+          {staticSite
+            ? `Loading “${slug}” course manifest…`
+            : `Loading “${slug}” from Desktop Studio…`}
+        </h1>
       </main>
     );
   }

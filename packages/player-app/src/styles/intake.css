@@ -1340,6 +1340,335 @@ a.al-intake-badge:focus-visible {
   gap: 1rem;
 }
 
+.al-home__head-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.al-home__toolbar {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.al-home__row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.al-home__archive-btn {
+  padding: 0.25rem 0.55rem;
+  font-size: 0.74rem;
+}
+
+/* --------------------------------------------------------------------------
+   Static Academy Catalog Portal (2+ exported courses)
+   -------------------------------------------------------------------------- */
+.al-academy {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 5rem 2rem 6rem;
+  display: flex;
+  flex-direction: column;
+  gap: 2rem;
+  font-family: var(--font-ui);
+  color: var(--ink-primary);
+}
+
+.al-academy__head {
+  gap: 0.65rem;
+}
+
+.al-academy__metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.4rem;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-variant-numeric: var(--tabular, tabular-nums);
+  color: var(--ink-secondary);
+}
+
+.al-academy__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.al-academy__search {
+  flex: 1 1 18rem;
+}
+
+.al-academy__filters {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.al-academy__filter-btn {
+  padding: 0.38rem 0.7rem;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--surface-canvas);
+  color: var(--ink-secondary);
+  font-family: var(--font-ui);
+  font-size: 0.78rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color var(--transition-fast), color var(--transition-fast),
+    background var(--transition-fast);
+}
+
+.al-academy__filter-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+}
+
+.al-academy__filter-btn[data-active="true"] {
+  border-color: var(--accent-interactive);
+  background: var(--accent-subtle);
+  color: var(--accent-interactive);
+}
+
+.al-academy__grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.al-academy__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 1.5rem;
+  padding: 1.25rem 0;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.al-academy__row-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.al-academy__row-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.85rem;
+}
+
+.al-academy__goal {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--accent-interactive);
+}
+
+.al-academy__course-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.35rem;
+  font-weight: 500;
+  line-height: 1.2;
+}
+
+.al-academy__row-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1rem;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-variant-numeric: var(--tabular, tabular-nums);
+  color: var(--ink-secondary);
+}
+
+.al-academy__modes {
+  font-family: var(--font-ui);
+  color: var(--ink-muted);
+}
+
+.al-academy__row-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.65rem;
+  min-width: 11.5rem;
+}
+
+.al-academy__progress {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.3rem;
+}
+
+.al-academy__progress-badge {
+  font-variant-numeric: var(--tabular, tabular-nums);
+}
+
+.al-academy__progress-badge[data-tone="active"] {
+  border-color: var(--accent-interactive);
+  color: var(--accent-interactive);
+  background: var(--accent-subtle);
+}
+
+.al-academy__due {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-variant-numeric: var(--tabular, tabular-nums);
+  color: var(--provenance-conflict);
+}
+
+.al-academy__bar {
+  width: 100%;
+  height: 0.32rem;
+  border-radius: var(--radius-sm);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-hairline);
+  overflow: hidden;
+}
+
+.al-academy__bar-fill {
+  height: 100%;
+  background: var(--status-pass);
+  transition: width 220ms ease;
+}
+
+/* --------------------------------------------------------------------------
+   Desktop Export Static Website Modal
+   -------------------------------------------------------------------------- */
+.al-export-modal {
+  width: min(560px, 100vw);
+}
+
+.al-export-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--surface-canvas);
+}
+
+.al-export-list__item {
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.al-export-list__item:last-child {
+  border-bottom: 0;
+}
+
+.al-export-list__label {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  padding: 0.55rem 0.7rem;
+  cursor: pointer;
+}
+
+.al-export-list__text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.al-export-list__topic {
+  font-size: 0.88rem;
+  font-weight: 500;
+  color: var(--ink-primary);
+}
+
+.al-export-list__meta {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+}
+
+.al-export-checkbox {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  cursor: pointer;
+  font-size: 0.86rem;
+}
+
+.al-export-checkbox span {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.al-export-folder-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.al-export-report {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.95rem 1rem;
+  border: 1px solid var(--status-pass);
+  border-left-width: 3px;
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+}
+
+.al-export-report__time {
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-weight: 600;
+  font-variant-numeric: var(--tabular, tabular-nums);
+  color: var(--status-pass);
+}
+
+.al-export-report__summary {
+  margin: 0;
+  font-size: 0.86rem;
+  line-height: 1.5;
+  font-variant-numeric: var(--tabular, tabular-nums);
+  color: var(--ink-primary);
+}
+
+.al-export-report__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.al-export-preview-url {
+  padding: 0.35rem 0.55rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-canvas);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-variant-numeric: var(--tabular, tabular-nums);
+  color: var(--ink-primary);
+}
+
 /* --------------------------------------------------------------------------
    Studio variants
    -------------------------------------------------------------------------- */
@@ -1419,15 +1748,48 @@ a.al-intake-badge:focus-visible {
 /* Spatial Studio: dot-grid drafting canvas with sections as elevated sheets */
 :root[data-design="spatial"] .al-intake,
 :root[data-design="spatial"] .al-home,
+:root[data-design="spatial"] .al-academy,
 :root[data-design="spatial"] .al-intake-frame {
   background-image: radial-gradient(var(--canvas-dot) 1px, transparent 1px);
   background-size: 20px 20px;
 }
 
 :root[data-design="spatial"] .al-intake,
-:root[data-design="spatial"] .al-home {
+:root[data-design="spatial"] .al-home,
+:root[data-design="spatial"] .al-academy {
   max-width: none;
   min-height: 100vh;
+}
+
+:root[data-design="spatial"] .al-academy > * {
+  max-width: 960px;
+  width: 100%;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+:root[data-design="spatial"] .al-academy__row {
+  padding: 1.2rem 1.35rem;
+  margin-bottom: 0.85rem;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-sheet);
+}
+
+:root[data-design="instrument"] .al-academy {
+  max-width: 1120px;
+  padding: 3.5rem 1.75rem 4rem;
+  gap: 1.25rem;
+}
+
+:root[data-design="instrument"] .al-academy__row {
+  padding: 0.85rem 0;
+}
+
+:root[data-design="instrument"] .al-academy__course-title {
+  font-size: 1.05rem;
+  font-weight: 600;
 }
 
 :root[data-design="spatial"] .al-intake__main {
@@ -1487,6 +1849,18 @@ a.al-intake-badge:focus-visible {
 }
 
 @media (max-width: 640px) {
+  .al-academy__row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .al-academy__row-side {
+    align-items: flex-start;
+  }
+
+  .al-academy__progress {
+    align-items: flex-start;
+  }
+
   .al-intake-grid2,
   .al-intake-presets,
   .al-intake-studios,

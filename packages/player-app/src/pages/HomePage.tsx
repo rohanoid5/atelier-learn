@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import type { CourseRequest } from "@atelier/schema";
 import { MODE_PRESETS } from "../intake/modes";
 import {
@@ -11,6 +11,7 @@ import { STUDIO_META } from "../intake/studios";
 import {
   formatRouteHref,
   getDesktopCoursesAdapter,
+  getDesktopExporterAdapter,
   getStorageAdapter,
   isAuthoringEnabled,
   isDesktopRuntime,
@@ -18,6 +19,8 @@ import {
 } from "../platform";
 import { listCompiledCourses } from "../runtime/courseRegistry";
 import type { CourseSummary } from "../server/courseBridge";
+import { StaticAcademyHome } from "./StaticAcademyHome";
+import { ExportStaticSiteModal } from "./export/ExportStaticSiteModal";
 
 interface HomeCourseEntry extends CourseSummary {
   widgetCount?: number;
@@ -29,63 +32,83 @@ type LoadState =
   | { status: "ready"; courses: HomeCourseEntry[] }
   | { status: "error"; message: string };
 
+type ArchiveNotice =
+  | { tone: "pass" | "fail"; message: string }
+  | {
+      tone: "conflict";
+      message: string;
+      archivePath: string;
+      slug: string;
+    };
+
 export function HomePage({ navigate }: { navigate: (path: string) => void }) {
   const staticSite = isStaticSiteMode();
+  if (staticSite) {
+    return <StaticAcademyHome navigate={navigate} />;
+  }
+
+  return <AuthoringHomePage navigate={navigate} />;
+}
+
+function AuthoringHomePage({
+  navigate,
+}: {
+  navigate: (path: string) => void;
+}) {
   const authoringEnabled = isAuthoringEnabled();
   const desktopRuntime = isDesktopRuntime();
-  const [state, setState] = useState<LoadState>(() =>
-    staticSite ? { status: "ready", courses: [] } : { status: "loading" },
+  const [state, setState] = useState<LoadState>({ status: "loading" });
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [archiveNotice, setArchiveNotice] = useState<ArchiveNotice | null>(
+    null,
   );
+  const [archiveBusySlug, setArchiveBusySlug] = useState<string | null>(null);
+  const [importingArchive, setImportingArchive] = useState(false);
+
+  const refreshDesktopCourses = useCallback(async () => {
+    const [appdataCourses, catalog] = await Promise.all([
+      getDesktopCoursesAdapter()
+        .listCourses()
+        .catch(() => []),
+      getStorageAdapter()
+        .listCourseCatalog()
+        .catch(() => []),
+    ]);
+    const merged = new Map<string, HomeCourseEntry>();
+    for (const item of catalog) {
+      merged.set(item.slug, {
+        slug: item.slug,
+        hasRequest: item.hasRequest,
+        hasManifest: item.hasManifest,
+        topic: item.topic,
+        preferredStudio: item.preferredStudio,
+        updatedAt: item.updatedAt,
+      });
+    }
+    for (const disk of appdataCourses) {
+      const prev = merged.get(disk.slug);
+      merged.set(disk.slug, {
+        slug: disk.slug,
+        hasRequest: disk.hasRequest || Boolean(prev?.hasRequest),
+        hasManifest: disk.hasManifest || Boolean(prev?.hasManifest),
+        widgetCount: disk.widgetCount,
+        topic: disk.topic ?? prev?.topic,
+        preferredStudio: disk.preferredStudio ?? prev?.preferredStudio,
+        updatedAt: disk.updatedAt || prev?.updatedAt,
+        request: disk.request,
+      });
+    }
+    setState({
+      status: "ready",
+      courses: [...merged.values()],
+    });
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
 
-    if (staticSite) {
-      setState({ status: "ready", courses: [] });
-      return () => {
-        cancelled = true;
-      };
-    }
-
     if (desktopRuntime) {
-      void Promise.all([
-        getDesktopCoursesAdapter()
-          .listCourses()
-          .catch(() => []),
-        getStorageAdapter()
-          .listCourseCatalog()
-          .catch(() => []),
-      ]).then(([appdataCourses, catalog]) => {
-        if (cancelled) return;
-        const merged = new Map<string, HomeCourseEntry>();
-        for (const item of catalog) {
-          merged.set(item.slug, {
-            slug: item.slug,
-            hasRequest: item.hasRequest,
-            hasManifest: item.hasManifest,
-            topic: item.topic,
-            preferredStudio: item.preferredStudio,
-            updatedAt: item.updatedAt,
-          });
-        }
-        for (const disk of appdataCourses) {
-          const prev = merged.get(disk.slug);
-          merged.set(disk.slug, {
-            slug: disk.slug,
-            hasRequest: disk.hasRequest || Boolean(prev?.hasRequest),
-            hasManifest: disk.hasManifest || Boolean(prev?.hasManifest),
-            widgetCount: disk.widgetCount,
-            topic: disk.topic ?? prev?.topic,
-            preferredStudio: disk.preferredStudio ?? prev?.preferredStudio,
-            updatedAt: disk.updatedAt || prev?.updatedAt,
-            request: disk.request,
-          });
-        }
-        setState({
-          status: "ready",
-          courses: [...merged.values()],
-        });
-      });
+      void refreshDesktopCourses();
       return () => {
         cancelled = true;
       };
@@ -109,7 +132,7 @@ export function HomePage({ navigate }: { navigate: (path: string) => void }) {
     return () => {
       cancelled = true;
     };
-  }, [desktopRuntime, staticSite]);
+  }, [desktopRuntime, refreshDesktopCourses]);
 
   const startWithPreset = (presetId?: string) => {
     const preset = MODE_PRESETS.find((p) => p.id === presetId);
@@ -154,6 +177,11 @@ export function HomePage({ navigate }: { navigate: (path: string) => void }) {
     );
   }, [state]);
 
+  const compiledCourses = useMemo(
+    () => courses.filter((c) => c.hasManifest),
+    [courses],
+  );
+
   const resumeDraftCompile = (course: HomeCourseEntry) => {
     if (course.request) {
       saveDraft(draftFromCourseRequest(course.request));
@@ -161,29 +189,148 @@ export function HomePage({ navigate }: { navigate: (path: string) => void }) {
     navigate(`/new?resume=${encodeURIComponent(course.slug)}`);
   };
 
+  const handleExportAtelierArchive = async (slug: string) => {
+    setArchiveNotice(null);
+    setArchiveBusySlug(slug);
+    try {
+      const exporter = getDesktopExporterAdapter();
+      const savePath = await exporter.pickAtelierArchiveSavePath(slug);
+      if (!savePath) return;
+      const report = await exporter.exportAtelierArchive(slug, savePath);
+      setArchiveNotice({
+        tone: "pass",
+        message: `Exported "${report.slug}" (${report.widgetCount} widget${report.widgetCount === 1 ? "" : "s"}, ${Math.max(1, Math.round(report.bytesWritten / 1024))} KB) to ${report.archivePath}.`,
+      });
+    } catch (err) {
+      setArchiveNotice({
+        tone: "fail",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setArchiveBusySlug(null);
+    }
+  };
+
+  const runImportArchive = async (archivePath: string, overwrite: boolean) => {
+    setImportingArchive(true);
+    setArchiveNotice(null);
+    try {
+      const report = await getDesktopExporterAdapter().importAtelierArchive(
+        archivePath,
+        overwrite,
+      );
+      if (report.status === "conflict") {
+        setArchiveNotice({
+          tone: "conflict",
+          message: `Course "${report.slug}" already exists in Desktop Studio. Overwrite with imported archive?`,
+          archivePath,
+          slug: report.slug,
+        });
+        return;
+      }
+      await refreshDesktopCourses();
+      setArchiveNotice({
+        tone: "pass",
+        message: `Imported "${report.topic ?? report.slug}" (${report.slug}, ${report.widgetCount} widget${report.widgetCount === 1 ? "" : "s"}).`,
+      });
+    } catch (err) {
+      setArchiveNotice({
+        tone: "fail",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setImportingArchive(false);
+    }
+  };
+
+  const handleImportAtelierArchive = async () => {
+    setArchiveNotice(null);
+    try {
+      const picked =
+        await getDesktopExporterAdapter().pickAtelierArchiveForImport();
+      if (!picked) return;
+      await runImportArchive(picked, false);
+    } catch (err) {
+      setArchiveNotice({
+        tone: "fail",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
+
   const isEmpty = state.status !== "loading" && courses.length === 0;
 
   return (
     <main className="al-home">
       <header className="al-intake__masthead">
-        <span className="al-intake__kicker">
-          {staticSite ? "Atelier Learn · Static Player" : "Atelier Learn"}
-        </span>
-        <h1 className="al-intake__title">
-          {isEmpty
-            ? staticSite
-              ? "No compiled courses bundled"
-              : "Start your first study studio"
-            : "Your courses"}
-        </h1>
+        <span className="al-intake__kicker">Atelier Learn</span>
+        <div className="al-home__head-row">
+          <h1 className="al-intake__title">
+            {isEmpty ? "Start your first study studio" : "Your courses"}
+          </h1>
+          {desktopRuntime ? (
+            <div className="al-home__toolbar">
+              <button
+                type="button"
+                className="al-intake-btn"
+                data-variant="primary"
+                disabled={compiledCourses.length === 0}
+                onClick={() => setExportModalOpen(true)}
+              >
+                Export Static Website
+              </button>
+              <button
+                type="button"
+                className="al-intake-btn"
+                data-variant="ghost"
+                disabled={importingArchive}
+                onClick={() => void handleImportAtelierArchive()}
+              >
+                {importingArchive ? "Importing…" : "Import .atelier"}
+              </button>
+            </div>
+          ) : null}
+        </div>
         {isEmpty ? (
           <p className="al-intake__lede">
-            {staticSite
-              ? "This read-only static export contains no compiled course manifests yet."
-              : "Pick a topic, a time budget and a learning mix. The intake writes a request the Curriculum Compiler turns into an interactive course grounded in your own sources."}
+            Pick a topic, a time budget and a learning mix. The intake writes a
+            request the Curriculum Compiler turns into an interactive course
+            grounded in your own sources.
           </p>
         ) : null}
       </header>
+
+      {archiveNotice ? (
+        <div
+          className="al-intake-status"
+          data-tone={archiveNotice.tone}
+          role="status"
+          data-testid="atelier-archive-notice"
+        >
+          <p>{archiveNotice.message}</p>
+          {archiveNotice.tone === "conflict" ? (
+            <button
+              type="button"
+              className="al-intake-btn"
+              data-variant="primary"
+              disabled={importingArchive}
+              onClick={() =>
+                void runImportArchive(archiveNotice.archivePath, true)
+              }
+            >
+              Overwrite “{archiveNotice.slug}”
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="al-intake-btn"
+            data-variant="ghost"
+            onClick={() => setArchiveNotice(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      ) : null}
 
       {state.status === "loading" && courses.length === 0 ? (
         <p className="al-intake-hint">Loading courses…</p>
@@ -215,37 +362,53 @@ export function HomePage({ navigate }: { navigate: (path: string) => void }) {
               <span className="al-home__topic">{c.topic ?? "—"}</span>
               <span className="al-home__meta">
                 {c.preferredStudio && c.preferredStudio in STUDIO_META
-                  ? STUDIO_META[c.preferredStudio as keyof typeof STUDIO_META].label
+                  ? STUDIO_META[c.preferredStudio as keyof typeof STUDIO_META]
+                      .label
                   : "Editorial Lab"}
               </span>
-              {c.hasManifest ? (
-                <a
-                  href={formatRouteHref(`/course/${c.slug}`)}
-                  className="al-intake-badge al-home__open"
-                  data-tone="pass"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigate(`/course/${c.slug}`);
-                  }}
-                >
-                  Open studio →
-                </a>
-              ) : c.request && authoringEnabled ? (
-                <button
-                  type="button"
-                  className="al-intake-badge al-home__open"
-                  data-tone="pending"
-                  onClick={() => resumeDraftCompile(c)}
-                >
-                  {c.widgetCount && c.widgetCount > 0
-                    ? `${c.widgetCount} widget${c.widgetCount === 1 ? "" : "s"} · Resume compile →`
-                    : "Resume compile →"}
-                </button>
-              ) : (
-                <span className="al-intake-badge" data-tone="pending">
-                  Awaiting compile
-                </span>
-              )}
+              <div className="al-home__row-actions">
+                {desktopRuntime ? (
+                  <button
+                    type="button"
+                    className="al-intake-btn al-home__archive-btn"
+                    data-variant="ghost"
+                    disabled={archiveBusySlug === c.slug}
+                    onClick={() => void handleExportAtelierArchive(c.slug)}
+                  >
+                    {archiveBusySlug === c.slug
+                      ? "Archiving…"
+                      : "Export .atelier"}
+                  </button>
+                ) : null}
+                {c.hasManifest ? (
+                  <a
+                    href={formatRouteHref(`/course/${c.slug}`)}
+                    className="al-intake-badge al-home__open"
+                    data-tone="pass"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigate(`/course/${c.slug}`);
+                    }}
+                  >
+                    Open studio →
+                  </a>
+                ) : c.request && authoringEnabled ? (
+                  <button
+                    type="button"
+                    className="al-intake-badge al-home__open"
+                    data-tone="pending"
+                    onClick={() => resumeDraftCompile(c)}
+                  >
+                    {c.widgetCount && c.widgetCount > 0
+                      ? `${c.widgetCount} widget${c.widgetCount === 1 ? "" : "s"} · Resume compile →`
+                      : "Resume compile →"}
+                  </button>
+                ) : (
+                  <span className="al-intake-badge" data-tone="pending">
+                    Awaiting compile
+                  </span>
+                )}
+              </div>
             </li>
           ))}
         </ul>
@@ -302,6 +465,14 @@ export function HomePage({ navigate }: { navigate: (path: string) => void }) {
             </a>
           </div>
         </section>
+      ) : null}
+
+      {desktopRuntime ? (
+        <ExportStaticSiteModal
+          open={exportModalOpen}
+          onClose={() => setExportModalOpen(false)}
+          courses={compiledCourses}
+        />
       ) : null}
     </main>
   );

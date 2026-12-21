@@ -1,12 +1,18 @@
 import React, { useMemo, useState } from "react";
 import { STUDIO_META } from "../../intake/studios";
 import { useDesignSystem } from "../../design-system";
-import { formatRouteHref } from "../../platform";
+import {
+  formatRouteHref,
+  isDesktopRuntime,
+  isStaticSiteMode,
+} from "../../platform";
 import { useCourseRuntime } from "../../runtime/CourseRuntimeContext";
 import {
   formatReviewCountdown,
   isReviewDue,
 } from "../../runtime/spacedReview";
+import { getCachedStaticCatalog } from "../../runtime/staticCatalog";
+import { ExportStaticSiteModal } from "../export/ExportStaticSiteModal";
 
 export function CourseToolbar({
   navigate,
@@ -37,6 +43,13 @@ export function CourseToolbar({
   } = useCourseRuntime();
 
   const [openDrawer, setOpenDrawer] = useState<"none" | "dag" | "review">("none");
+  const [exportOpen, setExportOpen] = useState(false);
+  const desktopRuntime = isDesktopRuntime();
+  const staticSite = isStaticSiteMode();
+  const staticCatalog = staticSite ? getCachedStaticCatalog() : null;
+  const isStandaloneStaticExport = Boolean(
+    staticSite && staticCatalog && staticCatalog.courses.length === 1,
+  );
 
   const nodeTitleById = useMemo(
     () => new Map(manifest.nodes.map((n) => [n.id, n.title])),
@@ -70,16 +83,20 @@ export function CourseToolbar({
     <div className="al-course-bar" data-testid="course-toolbar">
       <div className="al-course-bar__row">
         <div className="al-course-bar__group">
-          <a
-            href={formatRouteHref("/")}
-            className="al-course-btn"
-            onClick={(e) => {
-              e.preventDefault();
-              navigate("/");
-            }}
-          >
-            ← Courses
-          </a>
+          {!isStandaloneStaticExport ? (
+            <a
+              href={formatRouteHref("/")}
+              className="al-course-btn"
+              onClick={(e) => {
+                e.preventDefault();
+                navigate("/");
+              }}
+            >
+              {staticSite && staticCatalog && staticCatalog.courses.length > 1
+                ? "← Academy"
+                : "← Courses"}
+            </a>
+          ) : null}
 
           <span className="al-course-bar__metric">
             MASTERY {String(masteredCount).padStart(2, "0")}/
@@ -143,6 +160,16 @@ export function CourseToolbar({
           >
             Capstone Rubric
           </button>
+
+          {desktopRuntime ? (
+            <button
+              type="button"
+              className="al-course-btn"
+              onClick={() => setExportOpen(true)}
+            >
+              Export Static Site
+            </button>
+          ) : null}
         </div>
       </div>
 
@@ -356,6 +383,21 @@ export function CourseToolbar({
             </ul>
           )}
         </section>
+      ) : null}
+
+      {desktopRuntime ? (
+        <ExportStaticSiteModal
+          open={exportOpen}
+          onClose={() => setExportOpen(false)}
+          courses={[
+            {
+              slug: manifest.request.slug,
+              topic: manifest.request.topic,
+              preferredStudio: manifest.request.preferredStudio,
+            },
+          ]}
+          initialSelectedSlugs={[manifest.request.slug]}
+        />
       ) : null}
     </div>
   );

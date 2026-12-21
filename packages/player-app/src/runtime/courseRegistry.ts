@@ -2,6 +2,8 @@ import type React from "react";
 import { CourseManifestSchema, type CourseManifest } from "@atelier/schema";
 import { getDesktopCoursesAdapter } from "../platform/desktopCourses";
 import { isDesktopRuntime, isStaticSiteMode } from "../platform/runtime";
+import { bundledRegistrySource } from "./bundledCourses";
+import { resolveStaticAssetUrl } from "./staticCatalog";
 
 export interface CourseWidgetProps {
   params: Record<string, number>;
@@ -36,26 +38,7 @@ export interface CourseRegistrySource {
   widgets: Record<string, WidgetModuleLoader>;
 }
 
-const rawManifestModules = import.meta.glob<unknown>(
-  "../../../../courses/*/manifest.json",
-  { eager: true, import: "default" },
-);
-
-const rawWidgetModules = import.meta.glob<Record<string, unknown>>(
-  "../../../../courses/*/widgets/*.tsx",
-);
-
-const rawWidgetIndexModules = import.meta.glob<Record<string, unknown>>(
-  "../../../../courses/*/widgets/index.ts",
-);
-
-const defaultRegistrySource: CourseRegistrySource = {
-  manifests: rawManifestModules,
-  widgets: {
-    ...rawWidgetIndexModules,
-    ...rawWidgetModules,
-  },
-};
+const defaultRegistrySource: CourseRegistrySource = bundledRegistrySource;
 
 const defaultDynamicImporter: DynamicWidgetImporter = (specifier) => {
   // Resolve relative static-site widget paths against document.baseURI (index.html)
@@ -199,12 +182,18 @@ export function getCompiledCourse(slug: string): CourseLookupResult {
 }
 
 /**
- * Loads a course manifest asynchronously, checking `$APPDATA/courses/<slug>/manifest.json`
- * first in Tauri Desktop mode before falling back to bundled manifests.
+ * Loads a course manifest asynchronously:
+ * - Tauri Desktop runtime: checks `$APPDATA/courses/<slug>/manifest.json` first.
+ * - Static-site runtime: fetches `./courses/<slug>/manifest.json` when not already cached.
+ * - Falls back to bundled manifests (dev/tests).
  */
 export async function loadCompiledCourse(
   slug: string,
 ): Promise<CourseLookupResult> {
+  if (!SAFE_SLUG_RE.test(slug)) {
+    return { status: "not-found", slug };
+  }
+
   if (isDesktopRuntime()) {
     try {
       const desktopManifest = await getDesktopCoursesAdapter().readManifest(slug);
@@ -216,7 +205,27 @@ export async function loadCompiledCourse(
       // Fall back to bundled manifest lookup if $APPDATA read fails
     }
   }
-  return getCompiledCourse(slug);
+
+  const syncResult = getCompiledCourse(slug);
+  if (syncResult.status !== "not-found") {
+    return syncResult;
+  }
+
+  if (isStaticSiteMode() && typeof fetch === "function") {
+    try {
+      const url = resolveStaticAssetUrl(`./courses/${slug}/manifest.json`);
+      const res = await fetch(url, { cache: "no-store" });
+      if (res && res.ok) {
+        const raw: unknown = await res.json();
+        runtimeManifests.set(slug, raw);
+        return parseManifestLookup(slug, raw);
+      }
+    } catch {
+      // Network or static asset missing
+    }
+  }
+
+  return syncResult;
 }
 
 export async function loadCourseWidget(
