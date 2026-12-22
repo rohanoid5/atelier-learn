@@ -1,0 +1,49 @@
+# Changelog
+
+All notable changes to **Atelier Learn** are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+- **Real In-Browser `FaultSandbox` Execution Engine:**
+  - Extended `fault-sandbox` schema (`packages/schema` and `src-tauri/src/manifest_schema.rs`) with optional, backwards-compatible `assertions` (`json-field`, `code-pattern`, `ts-eval`) and `referenceSolution`.
+  - Built zero-dependency TypeScript type stripping + isolated async behavioral test runner (with shadowed browser globals and 2s timeout), dot-path JSON assertions, and comment-stripped structural checks.
+  - Added line-wrap toggle (`Wrap` / `Unwrap`), sticky line gutter, and a gated **Compare Reference Fix** line-by-line diff with **Apply Reference Fix**.
+  - Populated real executable assertions and reference fixes across `distributed-rate-limiting` and `bayesian-ab-testing`.
+- **Active-Recall Spaced Review & Home Inbox:**
+  - Upgraded the 3/7/21-day Spaced Review drawer to run inline active-recall challenges derived from node retrieval gates, calibration questions, and teach-back/sandbox rubrics.
+  - Added a cross-course **"3 / 7 / 21-Day Active Recall Inbox"** and telemetry readout on Home (`/`) with `?review=<nodeId>` deep-linking.
+- **Live `.mcp.json` Management & Runtime Read-Only Guardrails:**
+  - Replaced `ApproveAllHandler` in the Tauri Copilot SDK compiler with `ReadOnlyMcpPermissionHandler`, blocking mutating/unrecognized MCP tools, blocking mutating external shell commands, and confining file writes to the target course directory.
+  - Added `.mcp.json` CRUD + connectivity probe endpoints in both Vite dev server (`/api/mcp/servers`, `/api/mcp/probe`) and Tauri commands (`list_mcp_servers`, `save_mcp_server`, `remove_mcp_server`, `probe_mcp_server`), wired into a live **Settings → MCP Servers** manager.
+- **Unified Top Chrome & Spatial Studio Architectural Workspace:**
+  - Docked `DesignSystemSwitcher` into a clean 44px sticky studio bar (`--al-topbar-h`), eliminating floating collisions across Editorial, Instrument, and Spatial layouts.
+  - Upgraded `CalibrationPanel` with upfront potential savings (`skip up to Xm`) and exact minutes saved after pre-mastering nodes.
+  - Upgraded `SpatialLayout` with a 1:1-scale docked right-hand architectural sheet, mastery/prerequisite status DAG cards (replacing raw pixel coordinates), live DAG search & filter chips (`All`, `D1..DN`, `Pending`, `Mastered`, `OVR`), and persisted node dragging with `Reset layout`.
+- **Schema-Backed Simulation `paramSpecs`, Daily Session Mode & Citation-Grounded Node Tutor:**
+  - Added optional `paramSpecs` (`min`, `max`, `step`, `unit`, `label`, `precision`) to `interactive-widget` blocks and synchronized inline `{{scrub:param}}` prose tokens to exact widget bounds.
+  - Added Daily Session Focus Mode (`All | D1 | D2 | ...`), an unobtrusive tabular study timer (`00:00 / 45m`), `?day=&node=` deep-linking, and a Home **"Up Next"** study continuation card.
+  - Added an inline **Ask Tutor** drawer grounded in node prose, live simulation parameters, and authoritative/`tribal-override` citations (live AI via `ask_node_tutor` in Desktop Studio + deterministic grounded local index offline).
+  - Upgraded static Feynman self-check with stemmed concept grading (`DETECTED` / `PARTIAL` / `MISSING`), targeted probe-linked follow-up hints, and one-click **Check detected**.
+- **Source Freshness, Local Drop-In, Course Management & Team Export Presets:**
+  - Added **Source Freshness & Drift Detection** (`Freshness` drawer) auditing citation ages, `[OVR]`/`[STALE]` statuses, and local file modifications since `compiledAt`, with targeted incremental node recompile commands.
+  - Added local file drag-and-drop into `./local-sources/` and automatic GitHub URL → `owner/repo` normalization in `/new`.
+  - Added **Edit request**, **Duplicate**, and two-click confirmed **Delete** course management actions on Home cards (Vite bridge + Tauri Desktop commands).
+  - Added **GitHub Pages**, **Netlify** (`_redirects`, `_headers`), and **Internal Wiki / S3 / Nginx** deployment presets (`DEPLOY.md`) in the Rust Static Site Exporter and Export modal.
+  - Added portable **Progress Backup / Restore JSON** across both Authoring Studio and exported Static Team Academies.
+
+### Fixed
+- Fixed narrow-viewport (`<= 1024px`) Instrument command rail overflow and wrapping badges in top bar.
+- Fixed async IndexedDB/SQLite course hydration clobbering explicit `?node=<nodeId>` deep-links on initial load.
+- Fixed static Feynman summary displaying `"strong synthesis!"` when rubric items were only partially covered.
+
+## [0.1.0] - 2026-12-18
+
+### Added
+- Initial local-first **Atelier Learn** monorepo (`@atelier/schema`, `@atelier/ui-primitives`, `@atelier/player-app`, `src-tauri`).
+- Three live-switchable design systems (`editorial`, `instrument`, `spatial`) with light/dark semantic tokens and anti-slop tokenized color linting (`pnpm check`).
+- Six composable pedagogical modes (`ultralearning`, `make-it-stick`, `deliberate-practice`, `explorable`, `teach-back`, `bloom-2sigma`) and `.agents/skills/` curriculum compiler workflow.
+- Tauri v2 Desktop Studio with SQLite persistence, OS Keychain AI provider vault, Oxc TSX-to-ESM widget compilation via `atelier://`, `.atelier` archive round-trip, and zero-Node static website export.
+- Seed compiled reference courses: `distributed-rate-limiting` (`TokenBucketVsSlidingLogSim`) and `bayesian-ab-testing` (`BetaPosteriorExplorer`).
