@@ -156,6 +156,56 @@ pub enum SandboxRuntime {
     JsonPayload,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum JsonAssertionOp {
+    Eq,
+    Neq,
+    Gt,
+    Gte,
+    Lt,
+    Lte,
+    Includes,
+    Matches,
+    Exists,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum FaultAssertionSpec {
+    #[serde(rename_all = "camelCase")]
+    JsonField {
+        id: String,
+        label: String,
+        path: String,
+        op: JsonAssertionOp,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected: Option<serde_json::Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failure_message: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    CodePattern {
+        id: String,
+        label: String,
+        pattern: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        flags: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        negate: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failure_message: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    TsEval {
+        id: String,
+        label: String,
+        test_code: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failure_message: Option<String>,
+    },
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum LessonBlock {
@@ -188,6 +238,10 @@ pub enum LessonBlock {
         broken_code: String,
         hint_ladder: Vec<String>,
         assertions_description: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        assertions: Option<Vec<FaultAssertionSpec>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reference_solution: Option<String>,
     },
     #[serde(rename_all = "camelCase")]
     FeynmanChallenger {

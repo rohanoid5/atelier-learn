@@ -1391,7 +1391,7 @@ a.al-intake-badge:focus-visible {
 
 .al-studio-telemetry {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-md);
   background: var(--surface-elevated);
@@ -1459,6 +1459,224 @@ a.al-intake-badge:focus-visible {
 
 .al-studio-telemetry__value[data-tone="pass"] {
   color: var(--status-pass);
+}
+
+.al-studio-telemetry__value[data-tone="due"] {
+  color: var(--accent-interactive);
+}
+
+/* --------------------------------------------------------------------------
+   Cross-Course Spaced Review Inbox (Home)
+   -------------------------------------------------------------------------- */
+.al-home-review {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1rem 1.15rem;
+  border: 1px solid var(--border-hairline);
+  border-left: 3px solid var(--accent-interactive);
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+}
+
+.al-home-review__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+.al-home-review__title {
+  margin: 0.2rem 0 0;
+  font-family: var(--font-heading);
+  font-size: 1.1rem;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.al-home-review__meta {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  font-variant-numeric: var(--tabular, tabular-nums);
+  color: var(--ink-secondary);
+}
+
+.al-home-review__list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.al-home-review__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--surface-canvas);
+}
+
+.al-home-review__item[data-due="true"] {
+  border-color: var(--accent-interactive);
+}
+
+.al-home-review__info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.14rem;
+  min-width: 0;
+}
+
+.al-home-review__course {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink-muted);
+}
+
+.al-home-review__node {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.al-home-review__schedule {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-variant-numeric: var(--tabular, tabular-nums);
+  color: var(--ink-secondary);
+}
+
+/* --------------------------------------------------------------------------
+   Live MCP Servers Manager (Settings)
+   -------------------------------------------------------------------------- */
+.al-mcp__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.al-mcp__guardrail {
+  margin: 0.65rem 0 1rem;
+  padding: 0.65rem 0.85rem;
+  border: 1px solid var(--border-hairline);
+  border-left: 3px solid var(--status-pass);
+  border-radius: var(--radius-sm);
+  background: var(--surface-elevated);
+  font-size: 0.84rem;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+
+.al-mcp__form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+}
+
+.al-mcp__form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.75rem;
+}
+
+.al-mcp__list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.al-mcp__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.8rem 0.95rem;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+}
+
+.al-mcp__item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  flex: 1;
+  min-width: 240px;
+}
+
+.al-mcp__item-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.al-mcp__transport {
+  padding: 0.08rem 0.38rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-canvas);
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+}
+
+.al-mcp__cmd {
+  display: block;
+  padding: 0.3rem 0.5rem;
+  border-radius: var(--radius-sm);
+  background: var(--surface-canvas);
+  border: 1px solid var(--border-hairline);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  color: var(--ink-primary);
+  overflow-wrap: anywhere;
+}
+
+.al-mcp__detail {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  color: var(--ink-secondary);
+}
+
+.al-mcp__detail[data-status="ready"] {
+  color: var(--status-pass);
+}
+
+.al-mcp__detail[data-status="unreachable"],
+.al-mcp__detail[data-status="missing-binary"] {
+  color: var(--status-fail);
+}
+
+.al-mcp__item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
 }
 
 /* --------------------------------------------------------------------------

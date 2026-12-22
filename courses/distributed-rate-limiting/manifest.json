@@ -221,7 +221,33 @@
             "Invariant: Pruning expired members (ZREMRANGEBYSCORE), checking cardinality (ZCARD), inserting the new request (ZADD), and refreshing key TTL (PEXPIRE) must execute in one atomic Redis Lua script using server redis.call('TIME').",
             "Fix: Define a single Lua script string (using KEYS[1], ARGV[1]=limit, ARGV[2]=windowMs, ARGV[3]=reqId, redis.call('TIME'), ZREMRANGEBYSCORE, ZCARD, ZADD, PEXPIRE) and invoke redis.evalsha(SLIDING_LOG_SHA, 1, key, limit, windowMs, reqId)."
           ],
-          "assertionsDescription": "Replace the multi-round-trip zremrangebyscore/zcard/zadd calls with a single atomic redis.evalsha(...) call backed by a Lua script that uses Redis TIME and refreshes PEXPIRE."
+          "assertionsDescription": "Replace the multi-round-trip zremrangebyscore/zcard/zadd calls with a single atomic redis.evalsha(...) call backed by a Lua script that uses Redis TIME and refreshes PEXPIRE.",
+          "assertions": [
+            {
+              "id": "atomic-evalsha-behavior",
+              "label": "Executes a single atomic redis.evalsha(...) round-trip with hash-tagged key",
+              "kind": "ts-eval",
+              "testCode": "assert(typeof exports.checkSlidingLogLimit === 'function', 'Export checkSlidingLogLimit must remain a function.');\nconst calls = [];\nlet nextReply = [1, 9];\nconst mockRedis = {\n  async zremrangebyscore() { calls.push('zremrangebyscore'); return 0; },\n  async zcard() { calls.push('zcard'); return 0; },\n  async zadd() { calls.push('zadd'); return 1; },\n  async evalsha(sha, numKeys, ...args) { calls.push({ op: 'evalsha', sha, numKeys, args }); return nextReply; }\n};\nconst res1 = await exports.checkSlidingLogLimit(mockRedis, 'acme', 10, 60000, 'req-1');\nassert(!calls.includes('zremrangebyscore') && !calls.includes('zcard') && !calls.includes('zadd'), 'Remove non-atomic zremrangebyscore/zcard/zadd round-trips and use redis.evalsha instead.');\nconst evalCalls = calls.filter((c) => typeof c === 'object' && c.op === 'evalsha');\nassert(evalCalls.length === 1, 'Expected exactly one redis.evalsha call per check.');\nassert(evalCalls[0].numKeys === 1, 'Pass numKeys = 1 to redis.evalsha.');\nassert(String(evalCalls[0].args[0] ?? '').includes('{acme}'), 'Key argument must preserve Redis Cluster hash tag {acme}.');\nassert(res1 && res1.allowed === true && res1.remaining === 9, 'Return { allowed: true, remaining: 9 } when evalsha returns [1, 9].');\nnextReply = [0, 0];\nconst res2 = await exports.checkSlidingLogLimit(mockRedis, 'acme', 10, 60000, 'req-2');\nassert(res2 && res2.allowed === false && res2.remaining === 0, 'Return { allowed: false, remaining: 0 } when evalsha rejects with [0, 0].');",
+              "failureMessage": "checkSlidingLogLimit must delegate atomically to redis.evalsha(sha, 1, key, ...) and map [allowedFlag, remaining] to { allowed, remaining }."
+            },
+            {
+              "id": "no-pod-clock",
+              "label": "Eliminates unsynchronized pod Date.now() timestamps",
+              "kind": "code-pattern",
+              "pattern": "\\bDate\\.now\\s*\\(",
+              "negate": true,
+              "failureMessage": "Remove pod-local Date.now() calls and compute timestamps on Redis via redis.call('TIME')."
+            },
+            {
+              "id": "lua-time-and-pexpire",
+              "label": "Lua script reads Redis TIME and refreshes PEXPIRE TTL",
+              "kind": "code-pattern",
+              "pattern": "(TIME[\\s\\S]*PEXPIRE|PEXPIRE[\\s\\S]*TIME)",
+              "flags": "i",
+              "failureMessage": "Include a Lua script referencing both Redis TIME and PEXPIRE so keys never drift or leak memory."
+            }
+          ],
+          "referenceSolution": "export interface RedisClient {\n  zremrangebyscore(key: string, min: number, max: number): Promise<number>;\n  zcard(key: string): Promise<number>;\n  zadd(key: string, score: number, member: string): Promise<number>;\n  evalsha(sha: string, numKeys: number, ...args: (string | number)[]): Promise<[number, number]>;\n}\n\nexport const SLIDING_LOG_LUA = `\nlocal t = redis.call('TIME')\nlocal nowMs = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)\nlocal limit = tonumber(ARGV[1])\nlocal windowMs = tonumber(ARGV[2])\nlocal reqId = ARGV[3]\nredis.call('ZREMRANGEBYSCORE', KEYS[1], 0, nowMs - windowMs)\nlocal count = redis.call('ZCARD', KEYS[1])\nif count >= limit then\n  return {0, 0}\nend\nredis.call('ZADD', KEYS[1], nowMs, reqId)\nredis.call('PEXPIRE', KEYS[1], windowMs)\nreturn {1, limit - count - 1}\n`;\n\nconst SLIDING_LOG_SHA = \"a9f4c2e1b8d0731f5c2a8e41b6d9023e7f1c4b88\";\n\nexport async function checkSlidingLogLimit(\n  redis: RedisClient,\n  tenantId: string,\n  limit: number,\n  windowMs: number,\n  reqId: string,\n): Promise<{ allowed: boolean; remaining: number }> {\n  const key = `rl:log:{${tenantId}}`;\n  const [allowedFlag, remaining] = await redis.evalsha(\n    SLIDING_LOG_SHA,\n    1,\n    key,\n    limit,\n    windowMs,\n    reqId,\n  );\n  return { allowed: allowedFlag === 1, remaining };\n}"
         }
       ]
     },
@@ -328,7 +354,73 @@
             "Invariant: Cluster keys need `{tenant_id}` hash tags, scripts must run via EVALSHA with Redis server TIME, timeouts must stay under 25ms, and checkout gateways fail open with local fallback + Retry-After headers.",
             "Fix: Set keyTemplate to `rl:bucket:{tenant_id}:endpoint`, useEvalSha: true, clockSource: \"redis-time\", redisTimeoutMs: 15, onRedisError: \"fail-open\", localFallbackEnabled: true, emitRetryAfterHeader: true."
           ],
-          "assertionsDescription": "Fix the JSON policy to enforce Redis Cluster hash-tag co-location, EVALSHA with server time, sub-25ms timeout, fail-open local fallback, and Retry-After emission."
+          "assertionsDescription": "Fix the JSON policy to enforce Redis Cluster hash-tag co-location, EVALSHA with server time, sub-25ms timeout, fail-open local fallback, and Retry-After emission.",
+          "assertions": [
+            {
+              "id": "cluster-hash-tag",
+              "label": "keyTemplate wraps tenant_id in Redis Cluster hash tags",
+              "kind": "json-field",
+              "path": "keyTemplate",
+              "op": "includes",
+              "expected": "{tenant_id}",
+              "failureMessage": "Wrap tenant_id in curly braces (e.g. \"rl:bucket:{tenant_id}:endpoint\") to avoid CROSSSLOT errors."
+            },
+            {
+              "id": "use-evalsha",
+              "label": "Atomic Lua EVALSHA execution enabled",
+              "kind": "json-field",
+              "path": "useEvalSha",
+              "op": "eq",
+              "expected": true,
+              "failureMessage": "Set useEvalSha to true so rate-limit checks execute atomically via cached Lua bytecode."
+            },
+            {
+              "id": "redis-server-clock",
+              "label": "Clock source anchored to Redis server TIME",
+              "kind": "json-field",
+              "path": "clockSource",
+              "op": "eq",
+              "expected": "redis-time",
+              "failureMessage": "Set clockSource to \"redis-time\" instead of pod-local wall clocks."
+            },
+            {
+              "id": "tight-timeout",
+              "label": "Redis command timeout bounded to <= 25ms",
+              "kind": "json-field",
+              "path": "redisTimeoutMs",
+              "op": "lte",
+              "expected": 25,
+              "failureMessage": "Lower redisTimeoutMs to <= 25ms (e.g. 15) so shard failovers never stall gateway workers."
+            },
+            {
+              "id": "fail-open-policy",
+              "label": "Checkout gateway fails open on Redis outage",
+              "kind": "json-field",
+              "path": "onRedisError",
+              "op": "eq",
+              "expected": "fail-open",
+              "failureMessage": "Set onRedisError to \"fail-open\" so Redis blips do not drop checkout revenue."
+            },
+            {
+              "id": "local-fallback",
+              "label": "Per-pod local fallback bucket enabled",
+              "kind": "json-field",
+              "path": "localFallbackEnabled",
+              "op": "eq",
+              "expected": true,
+              "failureMessage": "Enable localFallbackEnabled so fail-open mode still caps abusive per-pod bursts."
+            },
+            {
+              "id": "retry-after-header",
+              "label": "Emits HTTP Retry-After header on 429 responses",
+              "kind": "json-field",
+              "path": "emitRetryAfterHeader",
+              "op": "eq",
+              "expected": true,
+              "failureMessage": "Set emitRetryAfterHeader to true so clients back off cleanly instead of retry-storming Redis."
+            }
+          ],
+          "referenceSolution": "{\n  \"keyTemplate\": \"rl:bucket:{tenant_id}:endpoint\",\n  \"useEvalSha\": true,\n  \"clockSource\": \"redis-time\",\n  \"redisTimeoutMs\": 15,\n  \"onRedisError\": \"fail-open\",\n  \"localFallbackEnabled\": true,\n  \"emitRetryAfterHeader\": true\n}"
         }
       ]
     },

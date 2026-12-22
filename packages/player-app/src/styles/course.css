@@ -463,6 +463,72 @@
   background: var(--surface-elevated);
 }
 
+.al-review-item {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.al-review-item__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  width: 100%;
+}
+
+.al-review-challenge {
+  margin-top: 0.45rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.al-review-challenge .al-gate {
+  margin: 0;
+}
+
+.al-review-challenge__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.al-review-challenge__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.al-review-challenge__rubric {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.al-review-challenge__prompt {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.5;
+  color: var(--ink-primary);
+}
+
+.al-review-challenge__points {
+  margin: 0;
+  padding-left: 1.2rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  font-size: 0.82rem;
+  line-height: 1.48;
+  color: var(--ink-secondary);
+}
+
 .al-dag-item[data-active="true"],
 .al-review-item[data-due="true"] {
   border-color: var(--accent-interactive);

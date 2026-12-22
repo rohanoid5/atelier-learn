@@ -1,6 +1,7 @@
 pub mod atelier_archive;
 pub mod compiler;
 pub mod manifest_schema;
+pub mod mcp_config;
 pub mod static_exporter;
 pub mod vault;
 pub mod widget_compiler;
@@ -15,6 +16,10 @@ use compiler::{
     CompileEvent, FeynmanTurnRequest, FeynmanTurnResponse, ListModelsRequest, ProviderModelOption,
 };
 use manifest_schema::CourseRequest;
+use mcp_config::{
+    list_mcp_servers_from_path, probe_mcp_server_from_path, remove_mcp_server_from_path,
+    save_mcp_server_to_path, McpProbeResult, McpServerInput, McpServerSummary,
+};
 use serde::Serialize;
 use static_exporter::{
     export_static_site_with_roots, open_preview_in_system_browser, resolve_player_template_dir,
@@ -550,6 +555,47 @@ async fn import_atelier_archive(
     import_atelier_archive_into_root(&archive_path, &target_courses_root, overwrite)
 }
 
+fn resolve_mcp_config_location(app: &tauri::AppHandle) -> Result<(PathBuf, PathBuf), String> {
+    #[cfg(debug_assertions)]
+    {
+        if let Some(workspace_root) = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent() {
+            let workspace_mcp = workspace_root.join(".mcp.json");
+            if workspace_mcp.is_file() {
+                return Ok((workspace_mcp, workspace_root.to_path_buf()));
+            }
+        }
+    }
+    let app_data_dir = resolve_app_data_dir(app)?;
+    Ok((app_data_dir.join("mcp.json"), app_data_dir))
+}
+
+#[tauri::command]
+fn list_mcp_servers(app: tauri::AppHandle) -> Result<Vec<McpServerSummary>, String> {
+    let (mcp_path, _) = resolve_mcp_config_location(&app)?;
+    list_mcp_servers_from_path(&mcp_path)
+}
+
+#[tauri::command]
+fn save_mcp_server(
+    app: tauri::AppHandle,
+    server: McpServerInput,
+) -> Result<McpServerSummary, String> {
+    let (mcp_path, _) = resolve_mcp_config_location(&app)?;
+    save_mcp_server_to_path(&mcp_path, server)
+}
+
+#[tauri::command]
+fn remove_mcp_server(app: tauri::AppHandle, id: String) -> Result<bool, String> {
+    let (mcp_path, _) = resolve_mcp_config_location(&app)?;
+    remove_mcp_server_from_path(&mcp_path, &id)
+}
+
+#[tauri::command]
+async fn probe_mcp_server(app: tauri::AppHandle, id: String) -> Result<McpProbeResult, String> {
+    let (mcp_path, workspace_dir) = resolve_mcp_config_location(&app)?;
+    probe_mcp_server_from_path(&mcp_path, &workspace_dir, &id).await
+}
+
 #[tauri::command]
 async fn send_feynman_turn(
     app: tauri::AppHandle,
@@ -883,7 +929,11 @@ pub fn run() {
             stop_static_preview_server,
             open_static_preview_in_browser,
             export_atelier_archive,
-            import_atelier_archive
+            import_atelier_archive,
+            list_mcp_servers,
+            save_mcp_server,
+            remove_mcp_server,
+            probe_mcp_server
         ])
         .run(tauri::generate_context!())
         .expect("error while running Atelier Learn desktop shell");

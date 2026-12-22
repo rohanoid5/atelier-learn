@@ -16,7 +16,7 @@ When authoring `ConceptNode.blocks`, distribute interactive block types proporti
 - **`ultralearning` (Scott Young — Directness & Drill):**
   - Replace generic `foo/bar` placeholders with real table names, API payload shapes, equations, or CLI flags extracted from MCP sources.
 - **`deliberate-practice` (Anders Ericsson — Peak):**
-  - Include a `fault-sandbox` seeded with a subtle, realistic bug (race condition, off-by-one window, misconfigured retry backoff, flawed statistical assumption) and a 3-rung `hintLadder` moving from symptom -> invariant -> fix.
+  - Include a `fault-sandbox` seeded with a subtle, realistic bug (race condition, off-by-one window, misconfigured retry backoff, flawed statistical assumption), a 3-rung `hintLadder` moving from symptom -> invariant -> fix, executable `assertions` (`json-field`, `code-pattern`, and/or `ts-eval` behavioral tests), and a `referenceSolution` for post-solve diff comparison.
 - **`teach-back` (Barbara Oakley / Feynman Technique):**
   - Attach a `feynman-challenger` block at major synthesis milestones where a skeptical teammate probes undocumented edge cases.
 - **`bloom-2sigma` (Benjamin Bloom):**

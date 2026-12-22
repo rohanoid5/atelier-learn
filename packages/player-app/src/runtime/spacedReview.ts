@@ -1,3 +1,5 @@
+import type { CourseManifest } from "@atelier/schema";
+
 export const REVIEW_INTERVALS_DAYS = [3, 7, 21] as const;
 
 export type ReviewOutcome = "pass" | "reinforce";
@@ -17,6 +19,120 @@ export interface SpacedReviewItem {
   nextReviewAt: string | null;
   lastReviewedAt: string | null;
   history: SpacedReviewHistoryEntry[];
+}
+
+export type ActiveRecallChallenge =
+  | {
+      kind: "choice";
+      sourceLabel: string;
+      prompt: string;
+      options: Array<{
+        id: string;
+        label: string;
+        diagnosticFeedback: string;
+      }>;
+      correctOptionId: string;
+    }
+  | {
+      kind: "rubric";
+      sourceLabel: string;
+      prompt: string;
+      checkpoints: string[];
+    };
+
+export interface CrossCourseReviewEntry {
+  slug: string;
+  courseTitle: string;
+  nodeId: string;
+  nodeTitle: string;
+  item: SpacedReviewItem;
+  due: boolean;
+}
+
+export function extractRecallChallenge(
+  manifest: CourseManifest,
+  nodeId: string,
+): ActiveRecallChallenge | null {
+  const node = manifest.nodes.find((n) => n.id === nodeId);
+  if (!node) return null;
+
+  const interleaved = node.blocks.find(
+    (b) => b.kind === "retrieval-gate" && b.timing === "interleaved-check",
+  );
+  if (interleaved && interleaved.kind === "retrieval-gate") {
+    return {
+      kind: "choice",
+      sourceLabel: "Interleaved Retrieval Check",
+      prompt: interleaved.prompt,
+      options: interleaved.options,
+      correctOptionId: interleaved.correctOptionId,
+    };
+  }
+
+  const preTest = node.blocks.find((b) => b.kind === "retrieval-gate");
+  if (preTest && preTest.kind === "retrieval-gate") {
+    return {
+      kind: "choice",
+      sourceLabel: "Active Recall Check",
+      prompt: preTest.prompt,
+      options: preTest.options,
+      correctOptionId: preTest.correctOptionId,
+    };
+  }
+
+  const calibration = manifest.calibrationQuestions.find(
+    (q) => q.unlocksNodeId === nodeId,
+  );
+  if (calibration) {
+    return {
+      kind: "choice",
+      sourceLabel: "Calibration Recall Check",
+      prompt: calibration.question,
+      options: calibration.options.map((label, idx) => ({
+        id: `cal-opt-${idx}`,
+        label,
+        diagnosticFeedback:
+          idx === calibration.correctIndex
+            ? "Correct — foundational invariant recalled accurately."
+            : "Review the foundational invariant in this node and reinforce in 3 days.",
+      })),
+      correctOptionId: `cal-opt-${calibration.correctIndex}`,
+    };
+  }
+
+  const feynman = node.blocks.find((b) => b.kind === "feynman-challenger");
+  if (feynman && feynman.kind === "feynman-challenger") {
+    return {
+      kind: "rubric",
+      sourceLabel: `Teach-Back Recall · ${feynman.persona}`,
+      prompt: feynman.openingChallenge,
+      checkpoints: feynman.rubricKeyPoints,
+    };
+  }
+
+  const sandbox = node.blocks.find((b) => b.kind === "fault-sandbox");
+  if (sandbox && sandbox.kind === "fault-sandbox") {
+    return {
+      kind: "rubric",
+      sourceLabel: "Fault Invariant Recall",
+      prompt: `${sandbox.scenarioTitle} — Explain the failure mode and fix from memory.`,
+      checkpoints: [sandbox.assertionsDescription, ...sandbox.hintLadder],
+    };
+  }
+
+  return null;
+}
+
+export function sortCrossCourseReviews(
+  entries: CrossCourseReviewEntry[],
+  nowMs: number = Date.now(),
+): CrossCourseReviewEntry[] {
+  return [...entries].sort((a, b) => {
+    const aDue = isReviewDue(a.item, nowMs) ? 0 : 1;
+    const bDue = isReviewDue(b.item, nowMs) ? 0 : 1;
+    if (aDue !== bDue) return aDue - bDue;
+    return (a.item.nextReviewAt ?? "").localeCompare(b.item.nextReviewAt ?? "");
+  });
 }
 
 const MS_PER_DAY = 86_400_000;

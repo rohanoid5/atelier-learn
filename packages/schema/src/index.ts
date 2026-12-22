@@ -63,6 +63,44 @@ export const ProvenanceCitationSchema = z.object({
   conflictNote: z.string().optional(), // e.g., "Slack #inc-402 (2026-11) overrides 2024 Confluence retry limit"
 });
 
+export const FaultAssertionSpecSchema = z.discriminatedUnion("kind", [
+  z.object({
+    id: z.string().min(1),
+    label: z.string().min(1),
+    kind: z.literal("json-field"),
+    path: z.string().min(1),
+    op: z.enum([
+      "eq",
+      "neq",
+      "gt",
+      "gte",
+      "lt",
+      "lte",
+      "includes",
+      "matches",
+      "exists",
+    ]),
+    expected: z.unknown().optional(),
+    failureMessage: z.string().optional(),
+  }),
+  z.object({
+    id: z.string().min(1),
+    label: z.string().min(1),
+    kind: z.literal("code-pattern"),
+    pattern: z.string().min(1),
+    flags: z.string().optional(),
+    negate: z.boolean().optional(),
+    failureMessage: z.string().optional(),
+  }),
+  z.object({
+    id: z.string().min(1),
+    label: z.string().min(1),
+    kind: z.literal("ts-eval"),
+    testCode: z.string().min(1),
+    failureMessage: z.string().optional(),
+  }),
+]);
+
 export const LessonBlockSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("prose"),
@@ -98,6 +136,8 @@ export const LessonBlockSchema = z.discriminatedUnion("kind", [
     brokenCode: z.string(),
     hintLadder: z.array(z.string()).min(1).max(3),
     assertionsDescription: z.string(),
+    assertions: z.array(FaultAssertionSpecSchema).optional(),
+    referenceSolution: z.string().optional(),
   }),
   z.object({
     kind: z.literal("feynman-challenger"),
@@ -150,3 +190,4 @@ export type LearningMode = z.infer<typeof LearningModeId>;
 export type CourseRequest = z.infer<typeof CourseRequestSchema>;
 export type CourseRequestInput = z.input<typeof CourseRequestSchema>;
 export type CourseManifest = z.infer<typeof CourseManifestSchema>;
+export type FaultAssertionSpec = z.infer<typeof FaultAssertionSpecSchema>;

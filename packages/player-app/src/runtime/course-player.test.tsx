@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CourseManifest } from "@atelier/schema";
@@ -787,5 +788,77 @@ describe("Multi-Studio Course Runtime Player (/course/:slug)", () => {
     // Fenced code block in prose renders via CodeSnippet with language badge
     expect(screen.getByText("RUST")).toBeInTheDocument();
     await screen.findByTestId("mock-widget-readout");
+  });
+
+  it("surfaces due spaced reviews on HomePage and launches inline Active Recall check via ?review=<nodeId>", async () => {
+    const pastIso = new Date(Date.now() - 86_400_000 * 2).toISOString();
+    window.localStorage.setItem(
+      "atelier.course.runtime.v1.kafka-internals",
+      JSON.stringify({
+        version: 1,
+        slug: "kafka-internals",
+        updatedAt: pastIso,
+        autoAdaptStudio: false,
+        showPrunedNodes: false,
+        calibration: { completed: true, skipped: false, answers: {} },
+        mastery: { "partitions-log": "mastered" },
+        widgetParams: {},
+        retrievalGates: {},
+        sandboxDrafts: {},
+        feynmanDrafts: {},
+        capstone: { checkedRubricIndices: [], notes: "" },
+        spacedReviews: {
+          "partitions-log": {
+            nodeId: "partitions-log",
+            stage: 0,
+            intervalDays: 3,
+            scheduledAt: pastIso,
+            nextReviewAt: pastIso,
+            lastReviewedAt: null,
+            history: [],
+          },
+        },
+      }),
+    );
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async () =>
+      new Response(JSON.stringify({ courses: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    ) as unknown as typeof fetch;
+
+    try {
+      window.history.replaceState(null, "", "/");
+      render(<App />);
+
+      const inbox = await screen.findByTestId("home-review-queue");
+      expect(inbox).toHaveTextContent("1 review due today");
+      expect(inbox).toHaveTextContent("Partitioned Commit Log");
+
+      fireEvent.click(screen.getByRole("link", { name: /Review now/i }));
+
+      const drawer = await screen.findByTestId("spaced-review-drawer");
+      expect(drawer).toBeInTheDocument();
+      const challenge = await screen.findByTestId("spaced-review-challenge");
+      expect(challenge).toHaveTextContent(
+        /When a topic has 6 partitions, how many consumers in one group can read concurrently/i,
+      );
+
+      fireEvent.click(
+        within(challenge).getByRole("button", {
+          name: /At most 6 active consumers/i,
+        }),
+      );
+      expect(challenge).toHaveTextContent(/First-try recall verified/i);
+
+      fireEvent.click(
+        within(challenge).getByRole("button", { name: "Advance Schedule" }),
+      );
+      expect(drawer).toHaveTextContent(/7d cycle/);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });

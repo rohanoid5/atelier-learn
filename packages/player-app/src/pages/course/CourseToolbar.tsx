@@ -1,13 +1,20 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  InlineFormattedText,
+  RetrievalGate,
+  type RetrievalGateState,
+} from "@atelier/ui-primitives";
 import { STUDIO_META } from "../../intake/studios";
 import { useDesignSystem } from "../../design-system";
 import {
   formatRouteHref,
+  getCurrentSearchParams,
   isDesktopRuntime,
   isStaticSiteMode,
 } from "../../platform";
 import { useCourseRuntime } from "../../runtime/CourseRuntimeContext";
 import {
+  extractRecallChallenge,
   formatReviewCountdown,
   isReviewDue,
 } from "../../runtime/spacedReview";
@@ -43,6 +50,14 @@ export function CourseToolbar({
   } = useCourseRuntime();
 
   const [openDrawer, setOpenDrawer] = useState<"none" | "dag" | "review">("none");
+  const [activeReviewNodeId, setActiveReviewNodeId] = useState<string | null>(null);
+  const [reviewGateState, setReviewGateState] = useState<RetrievalGateState>({
+    selectedId: null,
+    attempts: 0,
+    revealed: false,
+  });
+  const [reviewRubricDraft, setReviewRubricDraft] = useState("");
+  const [reviewRubricRevealed, setReviewRubricRevealed] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const desktopRuntime = isDesktopRuntime();
   const staticSite = isStaticSiteMode();
@@ -50,6 +65,46 @@ export function CourseToolbar({
   const isStandaloneStaticExport = Boolean(
     staticSite && staticCatalog && staticCatalog.courses.length === 1,
   );
+
+  // Auto-open active recall review when navigated from Home "Due Today" (?review=<nodeId>)
+  useEffect(() => {
+    const requestedNodeId = getCurrentSearchParams().get("review");
+    if (!requestedNodeId) return;
+    const exists = manifest.nodes.some((n) => n.id === requestedNodeId);
+    if (!exists) return;
+    setActiveNodeId(requestedNodeId);
+    setOpenDrawer("review");
+    setActiveReviewNodeId(requestedNodeId);
+    setReviewGateState({ selectedId: null, attempts: 0, revealed: false });
+    setReviewRubricDraft("");
+    setReviewRubricRevealed(false);
+  }, [manifest.nodes, setActiveNodeId]);
+
+  const activeRecallChallenge = useMemo(
+    () =>
+      activeReviewNodeId
+        ? extractRecallChallenge(manifest, activeReviewNodeId)
+        : null,
+    [activeReviewNodeId, manifest],
+  );
+
+  const openRecallChallenge = (nodeId: string) => {
+    if (activeReviewNodeId === nodeId) {
+      setActiveReviewNodeId(null);
+      return;
+    }
+    setActiveReviewNodeId(nodeId);
+    setReviewGateState({ selectedId: null, attempts: 0, revealed: false });
+    setReviewRubricDraft("");
+    setReviewRubricRevealed(false);
+  };
+
+  const commitReviewOutcome = (nodeId: string, outcome: "pass" | "reinforce") => {
+    recordReviewOutcome(nodeId, outcome);
+    if (activeReviewNodeId === nodeId) {
+      setActiveReviewNodeId(null);
+    }
+  };
 
   const nodeTitleById = useMemo(
     () => new Map(manifest.nodes.map((n) => [n.id, n.title])),
@@ -328,55 +383,227 @@ export function CourseToolbar({
                 const title = nodeTitleById.get(item.nodeId) ?? item.nodeId;
                 const due = isReviewDue(item);
                 const countdown = formatReviewCountdown(item);
+                const isChallenging = activeReviewNodeId === item.nodeId;
+                const hasChallenge =
+                  item.stage < 3 &&
+                  extractRecallChallenge(manifest, item.nodeId) !== null;
+                const choiceAnsweredCorrect =
+                  isChallenging &&
+                  activeRecallChallenge?.kind === "choice" &&
+                  reviewGateState.selectedId ===
+                    activeRecallChallenge.correctOptionId;
+                const choiceMissedFirstTry =
+                  isChallenging &&
+                  activeRecallChallenge?.kind === "choice" &&
+                  reviewGateState.attempts > 0 &&
+                  !choiceAnsweredCorrect;
+
                 return (
                   <li
                     key={item.nodeId}
                     className="al-review-item"
                     data-due={due ? "true" : "false"}
+                    data-expanded={isChallenging ? "true" : "false"}
                   >
-                    <div className="al-review-item__info">
-                      <button
-                        type="button"
-                        className="al-review-item__link"
-                        onClick={() => {
-                          setActiveNodeId(item.nodeId);
-                          setOpenDrawer("none");
-                        }}
-                      >
-                        {title}
-                      </button>
-                      <span className="al-review-item__schedule">
-                        {countdown} · Stage {item.stage}/3
-                        {item.nextReviewAt
-                          ? ` · Next ${item.nextReviewAt.slice(0, 10)}`
-                          : ""}
-                      </span>
+                    <div className="al-review-item__row">
+                      <div className="al-review-item__info">
+                        <button
+                          type="button"
+                          className="al-review-item__link"
+                          onClick={() => {
+                            setActiveNodeId(item.nodeId);
+                            setOpenDrawer("none");
+                          }}
+                        >
+                          {title}
+                        </button>
+                        <span className="al-review-item__schedule">
+                          {countdown} · Stage {item.stage}/3
+                          {item.nextReviewAt
+                            ? ` · Next ${item.nextReviewAt.slice(0, 10)}`
+                            : ""}
+                        </span>
+                      </div>
+
+                      {item.stage < 3 ? (
+                        <div className="al-course-bar__group">
+                          {hasChallenge ? (
+                            <button
+                              type="button"
+                              className="al-course-btn al-course-btn--primary"
+                              data-active={isChallenging ? "true" : "false"}
+                              onClick={() => openRecallChallenge(item.nodeId)}
+                            >
+                              {isChallenging ? "Hide Check" : "Recall Check"}
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            className={
+                              hasChallenge
+                                ? "al-course-btn"
+                                : "al-course-btn al-course-btn--primary"
+                            }
+                            onClick={() =>
+                              commitReviewOutcome(item.nodeId, "pass")
+                            }
+                          >
+                            Recalled (+next cycle)
+                          </button>
+                          <button
+                            type="button"
+                            className="al-course-btn"
+                            onClick={() =>
+                              commitReviewOutcome(item.nodeId, "reinforce")
+                            }
+                          >
+                            Reinforce (3d)
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="al-mastery-pill" data-status="mastered">
+                          Graduated
+                        </span>
+                      )}
                     </div>
 
-                    {item.stage < 3 ? (
-                      <div className="al-course-bar__group">
-                        <button
-                          type="button"
-                          className="al-course-btn al-course-btn--primary"
-                          onClick={() => recordReviewOutcome(item.nodeId, "pass")}
-                        >
-                          Recalled (+next cycle)
-                        </button>
-                        <button
-                          type="button"
-                          className="al-course-btn"
-                          onClick={() =>
-                            recordReviewOutcome(item.nodeId, "reinforce")
-                          }
-                        >
-                          Reinforce (3d)
-                        </button>
+                    {isChallenging && activeRecallChallenge ? (
+                      <div
+                        className="al-review-challenge"
+                        data-testid="spaced-review-challenge"
+                      >
+                        <div className="al-review-challenge__head">
+                          <span className="al-course-drawer__kicker">
+                            {activeRecallChallenge.sourceLabel}
+                          </span>
+                        </div>
+                        {activeRecallChallenge.kind === "choice" ? (
+                          <>
+                            <RetrievalGate
+                              timing="interleaved-check"
+                              prompt={activeRecallChallenge.prompt}
+                              options={activeRecallChallenge.options}
+                              correctOptionId={
+                                activeRecallChallenge.correctOptionId
+                              }
+                              state={reviewGateState}
+                              onStateChange={setReviewGateState}
+                            />
+                            {reviewGateState.attempts > 0 ? (
+                              <div className="al-review-challenge__foot">
+                                <span className="al-review-item__schedule">
+                                  {choiceAnsweredCorrect &&
+                                  reviewGateState.attempts === 1
+                                    ? "First-try recall verified — advance to the next spaced interval."
+                                    : choiceMissedFirstTry
+                                      ? "Missed recall — recommend Reinforce (3d) to re-anchor this concept."
+                                      : "Recovered after retry — log your recall outcome."}
+                                </span>
+                                <div className="al-course-bar__group">
+                                  <button
+                                    type="button"
+                                    className={
+                                      choiceAnsweredCorrect &&
+                                      reviewGateState.attempts === 1
+                                        ? "al-course-btn al-course-btn--primary"
+                                        : "al-course-btn"
+                                    }
+                                    onClick={() =>
+                                      commitReviewOutcome(item.nodeId, "pass")
+                                    }
+                                  >
+                                    Advance Schedule
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className={
+                                      choiceMissedFirstTry
+                                        ? "al-course-btn al-course-btn--primary"
+                                        : "al-course-btn"
+                                    }
+                                    onClick={() =>
+                                      commitReviewOutcome(
+                                        item.nodeId,
+                                        "reinforce",
+                                      )
+                                    }
+                                  >
+                                    Reset to 3d
+                                  </button>
+                                </div>
+                              </div>
+                            ) : null}
+                          </>
+                        ) : (
+                          <div className="al-review-challenge__rubric">
+                            <p className="al-review-challenge__prompt">
+                              <InlineFormattedText
+                                text={activeRecallChallenge.prompt}
+                              />
+                            </p>
+                            <textarea
+                              aria-label="Active recall notes"
+                              className="al-feynman__probe-input"
+                              rows={3}
+                              placeholder="Recall the core mechanism and edge cases from memory before revealing checkpoints…"
+                              value={reviewRubricDraft}
+                              onChange={(e) =>
+                                setReviewRubricDraft(e.target.value)
+                              }
+                            />
+                            <div className="al-review-challenge__foot">
+                              <button
+                                type="button"
+                                className="al-course-btn"
+                                onClick={() =>
+                                  setReviewRubricRevealed((prev) => !prev)
+                                }
+                              >
+                                {reviewRubricRevealed
+                                  ? "Hide Checkpoints"
+                                  : "Reveal Checkpoints"}
+                              </button>
+                              {reviewRubricRevealed ? (
+                                <div className="al-course-bar__group">
+                                  <button
+                                    type="button"
+                                    className="al-course-btn al-course-btn--primary"
+                                    onClick={() =>
+                                      commitReviewOutcome(item.nodeId, "pass")
+                                    }
+                                  >
+                                    Advance Schedule
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="al-course-btn"
+                                    onClick={() =>
+                                      commitReviewOutcome(
+                                        item.nodeId,
+                                        "reinforce",
+                                      )
+                                    }
+                                  >
+                                    Reset to 3d
+                                  </button>
+                                </div>
+                              ) : null}
+                            </div>
+                            {reviewRubricRevealed ? (
+                              <ul className="al-review-challenge__points">
+                                {activeRecallChallenge.checkpoints.map(
+                                  (point) => (
+                                    <li key={point}>
+                                      <InlineFormattedText text={point} />
+                                    </li>
+                                  ),
+                                )}
+                              </ul>
+                            ) : null}
+                          </div>
+                        )}
                       </div>
-                    ) : (
-                      <span className="al-mastery-pill" data-status="mastered">
-                        Graduated
-                      </span>
-                    )}
+                    ) : null}
                   </li>
                 );
               })}

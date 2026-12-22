@@ -419,7 +419,64 @@
             "Invariant: Anchor the Beta prior near the 10% historical baseline (e.g. alpha=4, beta=36), replace daily p-value peeking with expected_loss <= 25 bps, enforce >= 7 days for weekly seasonality, and enable priorSensitivityCheck.",
             "Fix: Set prior to {\"alpha\": 4, \"beta\": 36}, stoppingRule: \"expected_loss\", lossThresholdBps: 20, minRunDays: 7, priorSensitivityCheck: true."
           ],
-          "assertionsDescription": "Patch the experiment config JSON to use a weakly-informative prior centered on the 10% baseline, Expected Loss stopping <= 25 bps, a 7-day minimum seasonality window, and prior sensitivity auditing."
+          "assertionsDescription": "Patch the experiment config JSON to use a weakly-informative prior centered on the 10% baseline, Expected Loss stopping <= 25 bps, a 7-day minimum seasonality window, and prior sensitivity auditing.",
+          "assertions": [
+            {
+              "id": "prior-alpha-informative",
+              "label": "Weakly-informative prior alpha > 1 (not flat Beta(1,1))",
+              "kind": "json-field",
+              "path": "prior.alpha",
+              "op": "gt",
+              "expected": 1,
+              "failureMessage": "Increase prior.alpha above 1 (e.g. 4) to anchor the prior to historical checkout conversions."
+            },
+            {
+              "id": "prior-beta-anchored",
+              "label": "Prior beta anchored to ~10% baseline (beta >= 10)",
+              "kind": "json-field",
+              "path": "prior.beta",
+              "op": "gte",
+              "expected": 10,
+              "failureMessage": "Set prior.beta >= 10 (e.g. 36 with alpha=4 for a 10% prior mean)."
+            },
+            {
+              "id": "stopping-expected-loss",
+              "label": "Stopping rule uses Bayesian expected_loss",
+              "kind": "json-field",
+              "path": "stoppingRule",
+              "op": "eq",
+              "expected": "expected_loss",
+              "failureMessage": "Replace p_value_daily_peek with \"expected_loss\" per #exp-council policy."
+            },
+            {
+              "id": "loss-threshold-bounded",
+              "label": "Expected loss threshold capped at <= 25 bps",
+              "kind": "json-field",
+              "path": "lossThresholdBps",
+              "op": "lte",
+              "expected": 25,
+              "failureMessage": "Lower lossThresholdBps to <= 25 bps (e.g. 20) to bound shipping regret."
+            },
+            {
+              "id": "min-run-days-weekly",
+              "label": "Minimum run duration covers full 7-day seasonality cycle",
+              "kind": "json-field",
+              "path": "minRunDays",
+              "op": "gte",
+              "expected": 7,
+              "failureMessage": "Set minRunDays to at least 7 so weekday/weekend conversion patterns are captured."
+            },
+            {
+              "id": "prior-sensitivity-enabled",
+              "label": "Prior sensitivity check enabled",
+              "kind": "json-field",
+              "path": "priorSensitivityCheck",
+              "op": "eq",
+              "expected": true,
+              "failureMessage": "Set priorSensitivityCheck to true to verify decisions hold across skeptical/flat priors."
+            }
+          ],
+          "referenceSolution": "{\n  \"experimentId\": \"exp_checkout_oneclick_2026\",\n  \"metric\": \"order_conversion_rate\",\n  \"historicalBaselineRate\": 0.10,\n  \"prior\": { \"alpha\": 4, \"beta\": 36 },\n  \"stoppingRule\": \"expected_loss\",\n  \"lossThresholdBps\": 20,\n  \"minRunDays\": 7,\n  \"priorSensitivityCheck\": true\n}"
         },
         {
           "kind": "retrieval-gate",

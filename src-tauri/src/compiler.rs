@@ -1,6 +1,7 @@
 use async_trait::async_trait;
-use copilot_sdk::handler::ApproveAllHandler;
+use copilot_sdk::handler::{PermissionHandler, PermissionResult};
 use copilot_sdk::session::Session as CopilotSession;
+use copilot_sdk::types::{PermissionRequestData, PermissionRequestKind, RequestId, SessionId};
 use copilot_sdk::{
     Client as CopilotClient, ClientMode, CreateSessionOptions, MessageOptions, SystemMessageConfig,
 };
@@ -39,6 +40,250 @@ pub struct ListModelsRequest {
     pub endpoint_url: Option<String>,
     #[serde(default)]
     pub api_key: Option<String>,
+}
+
+const MUTATING_MCP_VERBS: &[&str] = &[
+    "create",
+    "update",
+    "delete",
+    "remove",
+    "edit",
+    "write",
+    "post",
+    "send",
+    "push",
+    "merge",
+    "fork",
+    "comment",
+    "reply",
+    "add",
+    "set",
+    "put",
+    "patch",
+    "assign",
+    "close",
+    "reopen",
+    "transition",
+    "publish",
+    "approve",
+    "reject",
+    "submit",
+    "upload",
+    "cancel",
+    "trigger",
+    "dispatch",
+    "archive",
+    "unarchive",
+    "label",
+    "unlabel",
+    "rename",
+    "move",
+    "copy",
+    "drop",
+    "truncate",
+    "insert",
+    "modify",
+];
+
+const READ_ONLY_MCP_PREFIXES: &[&str] = &[
+    "get",
+    "list",
+    "search",
+    "read",
+    "fetch",
+    "query",
+    "resolve",
+    "find",
+    "inspect",
+    "describe",
+    "view",
+    "show",
+    "lookup",
+    "whoami",
+    "check",
+    "stat",
+    "diff",
+    "log",
+    "browse",
+];
+
+/// Returns `true` only if an MCP tool name is strictly read-only.
+/// Fails closed: empty names, unknown verbs, or any mutating segment are denied.
+pub fn is_read_only_mcp_tool(raw_tool_name: &str) -> bool {
+    let trimmed = raw_tool_name.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+
+    // Strip server prefixes like `github:`, `mcp__github__`, `atlassian/`
+    let bare = trimmed
+        .rsplit([':', '/'])
+        .next()
+        .unwrap_or(trimmed);
+    let bare = bare
+        .rsplit("__")
+        .next()
+        .unwrap_or(bare);
+
+    // Split snake_case, kebab-case, and camelCase into lowercase segments
+    let mut normalized = String::with_capacity(bare.len() + 8);
+    let mut prev_lower = false;
+    for ch in bare.chars() {
+        if ch.is_ascii_uppercase() && prev_lower {
+            normalized.push('_');
+        }
+        normalized.push(ch.to_ascii_lowercase());
+        prev_lower = ch.is_ascii_lowercase() || ch.is_ascii_digit();
+    }
+
+    let tokens: Vec<&str> = normalized
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    if tokens.is_empty() {
+        return false;
+    }
+
+    // Deny if any token is a mutating verb (e.g. `create_issue`, `issue_update`, `post_message`)
+    if tokens
+        .iter()
+        .any(|tok| MUTATING_MCP_VERBS.contains(tok))
+    {
+        return false;
+    }
+
+    // Require a recognized read-only verb in the tool name (fail-closed on unknown verbs)
+    tokens
+        .iter()
+        .any(|tok| READ_ONLY_MCP_PREFIXES.contains(tok))
+}
+
+fn extract_string_field<'a>(value: &'a serde_json::Value, keys: &[&str]) -> Option<&'a str> {
+    for key in keys {
+        if let Some(s) = value.get(*key).and_then(|v| v.as_str()) {
+            if !s.trim().is_empty() {
+                return Some(s);
+            }
+        }
+    }
+    None
+}
+
+fn is_mutating_shell_command(command: &str) -> bool {
+    let lower = command.to_ascii_lowercase();
+    let blocked_patterns = [
+        "git push",
+        "gh pr create",
+        "gh pr merge",
+        "gh issue create",
+        "gh issue close",
+        "gh issue comment",
+        "curl -x post",
+        "curl -x put",
+        "curl -x delete",
+        "curl -x patch",
+        "curl --request post",
+        "curl --request put",
+        "curl --request delete",
+        "curl --request patch",
+    ];
+    blocked_patterns.iter().any(|pat| lower.contains(pat))
+}
+
+/// Evaluates whether a Copilot SDK permission request satisfies Atelier's
+/// strictly read-only MCP & workspace-confined compilation policy.
+pub fn evaluate_compiler_permission(
+    data: &PermissionRequestData,
+    allowed_write_root: &Path,
+) -> Result<(), String> {
+    let payload = serde_json::Value::from(data);
+
+    match data.kind {
+        Some(PermissionRequestKind::Mcp) => {
+            let tool_name = extract_string_field(
+                &payload,
+                &["toolName", "tool_name", "mcpToolName", "name", "tool"],
+            )
+            .unwrap_or("");
+            if is_read_only_mcp_tool(tool_name) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "Atelier read-only guardrail blocked mutating or unrecognized MCP tool \"{tool_name}\". All MCP retrieval is strictly read-only."
+                ))
+            }
+        }
+        Some(PermissionRequestKind::Write) => {
+            if let Some(raw_path) = extract_string_field(
+                &payload,
+                &["path", "filePath", "file_path", "targetPath"],
+            ) {
+                let candidate = Path::new(raw_path);
+                let resolved = if candidate.is_absolute() {
+                    candidate.to_path_buf()
+                } else {
+                    allowed_write_root.join(candidate)
+                };
+                if !resolved.starts_with(allowed_write_root) {
+                    return Err(format!(
+                        "Atelier guardrail blocked write outside course directory: {raw_path}"
+                    ));
+                }
+            }
+            Ok(())
+        }
+        Some(PermissionRequestKind::Shell) => {
+            if let Some(cmd) = extract_string_field(
+                &payload,
+                &["command", "fullCommandText", "cmd", "script"],
+            ) {
+                if is_mutating_shell_command(cmd) {
+                    return Err(format!(
+                        "Atelier read-only guardrail blocked mutating external shell command: {cmd}"
+                    ));
+                }
+            }
+            Ok(())
+        }
+        Some(PermissionRequestKind::Read)
+        | Some(PermissionRequestKind::Url)
+        | Some(PermissionRequestKind::CustomTool)
+        | Some(PermissionRequestKind::Memory)
+        | Some(PermissionRequestKind::Hook) => Ok(()),
+        _ => {
+            if let Some(tool_name) = extract_string_field(
+                &payload,
+                &["toolName", "tool_name", "mcpToolName"],
+            ) {
+                if !is_read_only_mcp_tool(tool_name) {
+                    return Err(format!(
+                        "Atelier read-only guardrail blocked MCP tool \"{tool_name}\"."
+                    ));
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
+struct ReadOnlyMcpPermissionHandler {
+    allowed_write_root: PathBuf,
+}
+
+#[async_trait]
+impl PermissionHandler for ReadOnlyMcpPermissionHandler {
+    async fn handle(
+        &self,
+        _session_id: SessionId,
+        _request_id: RequestId,
+        data: PermissionRequestData,
+    ) -> PermissionResult {
+        match evaluate_compiler_permission(&data, &self.allowed_write_root) {
+            Ok(()) => PermissionResult::approve_once(),
+            Err(reason) => PermissionResult::reject(Some(reason)),
+        }
+    }
 }
 
 pub const MAX_SELF_HEALING_ATTEMPTS: u8 = 3;
@@ -997,8 +1242,11 @@ impl CompilerAgentBackend for CopilotSdkBackend {
             .await
             .map_err(|e| format!("Copilot SDK handshake failed: {e}"))?;
 
+        let permission_handler = Arc::new(ReadOnlyMcpPermissionHandler {
+            allowed_write_root: opts.working_dir.clone(),
+        });
         let mut session_opts = CreateSessionOptions::default()
-            .with_permissions(|group| group.with_on_request(Arc::new(ApproveAllHandler)));
+            .with_permissions(|group| group.with_on_request(permission_handler));
         session_opts.working_directory = Some(opts.working_dir);
         session_opts.model = opts.model.or_else(|| self.default_model.clone());
         session_opts.system_message = Some(
@@ -2502,6 +2750,70 @@ export function HashRingSim({
         assert!(codex_args.contains(&"--full-auto".to_string()));
         assert!(codex_args.contains(&"--skip-git-repo-check".to_string()));
         assert_eq!(codex_args.last().map(String::as_str), Some("-"));
+    }
+
+    #[test]
+    fn enforces_read_only_mcp_and_write_confinement_guardrails() {
+        assert!(is_read_only_mcp_tool("context7:query-docs"));
+        assert!(is_read_only_mcp_tool("github:get_file_contents"));
+        assert!(is_read_only_mcp_tool("mcp__github__search_code"));
+        assert!(is_read_only_mcp_tool("atlassian/list_issues"));
+        assert!(is_read_only_mcp_tool("filesystem:readFile"));
+
+        assert!(!is_read_only_mcp_tool("github:create_pull_request"));
+        assert!(!is_read_only_mcp_tool("github:push_files"));
+        assert!(!is_read_only_mcp_tool("slack:post_message"));
+        assert!(!is_read_only_mcp_tool("atlassian:update_issue"));
+        assert!(!is_read_only_mcp_tool("github:merge_pull_request"));
+        assert!(!is_read_only_mcp_tool(""));
+        assert!(!is_read_only_mcp_tool("unknown_custom_action"));
+
+        let course_dir = Path::new("/tmp/atelier/courses/redis");
+
+        let read_req = PermissionRequestData {
+            kind: Some(PermissionRequestKind::Mcp),
+            tool_call_id: None,
+            managed_approval_required: None,
+            managed_settings_enabled: false,
+            extra: serde_json::json!({ "toolName": "github:get_pull_request" }),
+        };
+        assert!(evaluate_compiler_permission(&read_req, course_dir).is_ok());
+
+        let write_mcp_req = PermissionRequestData {
+            kind: Some(PermissionRequestKind::Mcp),
+            tool_call_id: None,
+            managed_approval_required: None,
+            managed_settings_enabled: false,
+            extra: serde_json::json!({ "toolName": "github:create_issue" }),
+        };
+        assert!(evaluate_compiler_permission(&write_mcp_req, course_dir).is_err());
+
+        let escape_write = PermissionRequestData {
+            kind: Some(PermissionRequestKind::Write),
+            tool_call_id: None,
+            managed_approval_required: None,
+            managed_settings_enabled: false,
+            extra: serde_json::json!({ "path": "/etc/hosts" }),
+        };
+        assert!(evaluate_compiler_permission(&escape_write, course_dir).is_err());
+
+        let confined_write = PermissionRequestData {
+            kind: Some(PermissionRequestKind::Write),
+            tool_call_id: None,
+            managed_approval_required: None,
+            managed_settings_enabled: false,
+            extra: serde_json::json!({ "path": "/tmp/atelier/courses/redis/manifest.json" }),
+        };
+        assert!(evaluate_compiler_permission(&confined_write, course_dir).is_ok());
+
+        let push_shell = PermissionRequestData {
+            kind: Some(PermissionRequestKind::Shell),
+            tool_call_id: None,
+            managed_approval_required: None,
+            managed_settings_enabled: false,
+            extra: serde_json::json!({ "command": "git push origin main" }),
+        };
+        assert!(evaluate_compiler_permission(&push_shell, course_dir).is_err());
     }
 
     #[test]

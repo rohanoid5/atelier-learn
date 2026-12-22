@@ -3,7 +3,14 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EMPTY_DRAFT, buildCourseRequest, withTopic } from "../intake/request";
-import { handleSaveRequest, listCourses } from "./courseBridge";
+import {
+  handleProbeMcpServer,
+  handleRemoveMcpServer,
+  handleSaveMcpServer,
+  handleSaveRequest,
+  listCourses,
+  listMcpServers,
+} from "./courseBridge";
 
 let root: string;
 
@@ -52,5 +59,51 @@ describe("courseBridge", () => {
 
   it("lists nothing when the courses folder is missing", async () => {
     expect(await listCourses(path.join(root, "missing"))).toEqual([]);
+  });
+
+  it("manages and probes .mcp.json servers safely (missing env, missing path, valid binary)", async () => {
+    const saved = await handleSaveMcpServer(
+      {
+        id: "github-ro",
+        command: "node",
+        args: ["-v"],
+        env: { GITHUB_PERSONAL_ACCESS_TOKEN: "${ATELIER_UNSET_TEST_TOKEN}" },
+      },
+      root,
+    );
+    expect(saved.status).toBe(200);
+
+    const servers = await listMcpServers(root);
+    expect(servers).toHaveLength(1);
+    expect(servers[0]).toMatchObject({
+      id: "github-ro",
+      transport: "stdio",
+      policy: "read-only",
+      missingEnvVars: ["ATELIER_UNSET_TEST_TOKEN"],
+    });
+
+    const probeMissingEnv = await handleProbeMcpServer("github-ro", root);
+    expect(probeMissingEnv.status).toBe(200);
+    expect((probeMissingEnv.body.probe as { status: string }).status).toBe(
+      "missing-env",
+    );
+
+    await handleSaveMcpServer(
+      {
+        id: "local-docs",
+        command: "node",
+        args: ["./does-not-exist"],
+      },
+      root,
+    );
+    const probeMissingPath = await handleProbeMcpServer("local-docs", root);
+    expect((probeMissingPath.body.probe as { status: string }).status).toBe(
+      "missing-path",
+    );
+
+    const removed = await handleRemoveMcpServer("github-ro", root);
+    expect(removed.status).toBe(200);
+    expect(removed.body.removed).toBe(true);
+    expect((await listMcpServers(root)).map((s) => s.id)).toEqual(["local-docs"]);
   });
 });

@@ -28,7 +28,16 @@ import {
   useCompileManager,
   type CompileJob,
 } from "../runtime/compileManager";
-import { listCompiledCourses } from "../runtime/courseRegistry";
+import {
+  getCompiledCourse,
+  listCompiledCourses,
+} from "../runtime/courseRegistry";
+import {
+  formatReviewCountdown,
+  isReviewDue,
+  sortCrossCourseReviews,
+  type CrossCourseReviewEntry,
+} from "../runtime/spacedReview";
 import type { CourseSummary } from "../server/courseBridge";
 import { StaticAcademyHome } from "./StaticAcademyHome";
 import { ExportStaticSiteModal } from "./export/ExportStaticSiteModal";
@@ -112,6 +121,9 @@ function AuthoringHomePage({
   const [progressBySlug, setProgressBySlug] = useState<
     Record<string, CourseProgressSummary>
   >({});
+  const [globalReviews, setGlobalReviews] = useState<CrossCourseReviewEntry[]>(
+    [],
+  );
   const [libraryFilter, setLibraryFilter] = useState<LibraryFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [exportModalOpen, setExportModalOpen] = useState(false);
@@ -328,10 +340,11 @@ function AuthoringHomePage({
     [courses],
   );
 
-  // Hydrate per-course mastery progress for compiled courses
+  // Hydrate per-course mastery progress and cross-course spaced review inbox
   useEffect(() => {
     if (compiledCourses.length === 0) {
       setProgressBySlug({});
+      setGlobalReviews([]);
       return;
     }
     let cancelled = false;
@@ -353,14 +366,43 @@ function AuthoringHomePage({
         ).length;
         const percent =
           nodeCount > 0 ? Math.round((masteredCount / nodeCount) * 100) : 0;
-        return [
-          course.slug,
-          { masteredCount, inProgressCount, percent },
-        ] as const;
+
+        const lookup = getCompiledCourse(course.slug);
+        const nodeTitleById = new Map(
+          (lookup.manifest?.nodes ?? []).map((n) => [n.id, n.title]),
+        );
+        const courseTitle =
+          course.topic ??
+          lookup.manifest?.request.topic ??
+          fallbackTitleFromSlug(course.slug);
+
+        const courseReviews: CrossCourseReviewEntry[] = [];
+        for (const item of Object.values(persisted?.spacedReviews ?? {})) {
+          if (item.stage >= 3) continue;
+          courseReviews.push({
+            slug: course.slug,
+            courseTitle,
+            nodeId: item.nodeId,
+            nodeTitle: nodeTitleById.get(item.nodeId) ?? item.nodeId,
+            item,
+            due: isReviewDue(item),
+          });
+        }
+
+        return {
+          pair: [
+            course.slug,
+            { masteredCount, inProgressCount, percent },
+          ] as const,
+          courseReviews,
+        };
       }),
-    ).then((pairs) => {
+    ).then((rows) => {
       if (!cancelled) {
-        setProgressBySlug(Object.fromEntries(pairs));
+        setProgressBySlug(Object.fromEntries(rows.map((r) => r.pair)));
+        setGlobalReviews(
+          sortCrossCourseReviews(rows.flatMap((r) => r.courseReviews)),
+        );
       }
     });
     return () => {
@@ -485,6 +527,10 @@ function AuthoringHomePage({
     }
   };
 
+  const dueGlobalReviews = useMemo(
+    () => globalReviews.filter((entry) => entry.due),
+    [globalReviews],
+  );
   const isEmpty = state.status !== "loading" && courses.length === 0;
   const activeProviderLabel = formatActiveProviderLabel(providerStatus);
 
@@ -585,6 +631,19 @@ function AuthoringHomePage({
           </span>
         </div>
         <div className="al-studio-telemetry__cell">
+          <span className="al-studio-telemetry__label">Spaced review</span>
+          <span
+            className="al-studio-telemetry__value"
+            data-tone={dueGlobalReviews.length > 0 ? "due" : undefined}
+          >
+            {dueGlobalReviews.length > 0
+              ? `${String(dueGlobalReviews.length).padStart(2, "0")} due`
+              : globalReviews.length > 0
+                ? `${String(globalReviews.length).padStart(2, "0")} queued`
+                : "00 due"}
+          </span>
+        </div>
+        <div className="al-studio-telemetry__cell">
           <span className="al-studio-telemetry__label">Library time</span>
           <span className="al-studio-telemetry__value">
             {studioTotals.totalMinutes > 0
@@ -609,6 +668,68 @@ function AuthoringHomePage({
           </button>
         ) : null}
       </section>
+
+      {globalReviews.length > 0 ? (
+        <section
+          className="al-home-review"
+          aria-label="Spaced review queue across courses"
+          data-testid="home-review-queue"
+        >
+          <div className="al-home-review__head">
+            <div>
+              <span className="al-intake__kicker">
+                3 / 7 / 21-DAY ACTIVE RECALL INBOX
+              </span>
+              <h2 className="al-home-review__title">
+                {dueGlobalReviews.length > 0
+                  ? `${dueGlobalReviews.length} review${dueGlobalReviews.length === 1 ? "" : "s"} due today`
+                  : `${globalReviews.length} upcoming review${globalReviews.length === 1 ? "" : "s"} scheduled`}
+              </h2>
+            </div>
+            <span className="al-home-review__meta">
+              {String(dueGlobalReviews.length).padStart(2, "0")} DUE ·{" "}
+              {String(globalReviews.length).padStart(2, "0")} ACTIVE
+            </span>
+          </div>
+
+          <ul className="al-home-review__list">
+            {globalReviews.slice(0, 6).map((entry) => {
+              const reviewHref = `/course/${encodeURIComponent(entry.slug)}?review=${encodeURIComponent(entry.nodeId)}`;
+              return (
+                <li
+                  key={`${entry.slug}::${entry.nodeId}`}
+                  className="al-home-review__item"
+                  data-due={entry.due ? "true" : "false"}
+                >
+                  <div className="al-home-review__info">
+                    <span className="al-home-review__course">
+                      {entry.courseTitle}
+                    </span>
+                    <span className="al-home-review__node">
+                      {entry.nodeTitle}
+                    </span>
+                    <span className="al-home-review__schedule">
+                      {formatReviewCountdown(entry.item)} · Stage{" "}
+                      {entry.item.stage}/3
+                    </span>
+                  </div>
+                  <a
+                    href={formatRouteHref(reviewHref)}
+                    className="al-intake-btn"
+                    data-variant={entry.due ? "primary" : "ghost"}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigate(reviewHref);
+                    }}
+                  >
+                    {entry.due ? "Review now →" : "Practice early →"}
+                  </a>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ) : null}
 
       {compileJobs.length > 0 ? (
         <section

@@ -30,7 +30,10 @@ export interface FaultSandboxProps {
   brokenCode: string;
   hintLadder: string[];
   assertionsDescription: string;
-  runAssertions?: (code: string) => FaultAssertionResult[];
+  referenceSolution?: string;
+  runAssertions?: (
+    code: string,
+  ) => FaultAssertionResult[] | Promise<FaultAssertionResult[]>;
   /** Optional controlled state (for hoisted persistence across layout switches) */
   state?: FaultSandboxState;
   onStateChange?: (state: FaultSandboxState) => void;
@@ -40,6 +43,58 @@ export interface FaultSandboxProps {
 }
 
 const RUNG_NAMES = ["01 SYMPTOM", "02 INVARIANT", "03 FIX"];
+
+interface DiffLine {
+  kind: "same" | "remove" | "add";
+  text: string;
+  leftNum: number | null;
+  rightNum: number | null;
+}
+
+function computeLineDiff(current: string, reference: string): DiffLine[] {
+  const a = current.replace(/\r\n/g, "\n").split("\n");
+  const b = reference.replace(/\r\n/g, "\n").split("\n");
+  const m = a.length;
+  const n = b.length;
+
+  const dp: number[][] = Array.from({ length: m + 1 }, () =>
+    Array<number>(n + 1).fill(0),
+  );
+  for (let i = m - 1; i >= 0; i -= 1) {
+    for (let j = n - 1; j >= 0; j -= 1) {
+      dp[i]![j] =
+        a[i] === b[j]
+          ? dp[i + 1]![j + 1]! + 1
+          : Math.max(dp[i + 1]![j]!, dp[i]![j + 1]!);
+    }
+  }
+
+  const out: DiffLine[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < m && j < n) {
+    if (a[i] === b[j]) {
+      out.push({ kind: "same", text: a[i]!, leftNum: i + 1, rightNum: j + 1 });
+      i += 1;
+      j += 1;
+    } else if (dp[i + 1]![j]! >= dp[i]![j + 1]!) {
+      out.push({ kind: "remove", text: a[i]!, leftNum: i + 1, rightNum: null });
+      i += 1;
+    } else {
+      out.push({ kind: "add", text: b[j]!, leftNum: null, rightNum: j + 1 });
+      j += 1;
+    }
+  }
+  while (i < m) {
+    out.push({ kind: "remove", text: a[i]!, leftNum: i + 1, rightNum: null });
+    i += 1;
+  }
+  while (j < n) {
+    out.push({ kind: "add", text: b[j]!, leftNum: null, rightNum: j + 1 });
+    j += 1;
+  }
+  return out;
+}
 
 function defaultRunner(
   runtime: FaultSandboxRuntime,
@@ -112,6 +167,7 @@ export function FaultSandbox({
   brokenCode,
   hintLadder,
   assertionsDescription,
+  referenceSolution,
   runAssertions,
   state,
   onStateChange,
@@ -130,6 +186,9 @@ export function FaultSandbox({
   const { code, revealedHints, results, runCount } = currentState;
   const [activeLine, setActiveLine] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
+  const [isRunning, setIsRunning] = useState(false);
+  const [wrapLines, setWrapLines] = useState(false);
+  const [showReferenceDiff, setShowReferenceDiff] = useState(false);
 
   const updateState = (next: FaultSandboxState) => {
     if (state === undefined) {
@@ -173,11 +232,19 @@ export function FaultSandbox({
   const passedCount = results ? results.filter((r) => r.passed).length : 0;
   const totalCount = results ? results.length : 0;
   const allPassed = results !== null && totalCount > 0 && passedCount === totalCount;
+  const canRevealReference = Boolean(
+    referenceSolution &&
+      (allPassed || revealedHints >= clampedHints.length),
+  );
+  const diffLines = useMemo(
+    () =>
+      showReferenceDiff && referenceSolution
+        ? computeLineDiff(code, referenceSolution)
+        : [],
+    [code, referenceSolution, showReferenceDiff],
+  );
 
-  const executeAssertions = () => {
-    const nextResults = runAssertions
-      ? runAssertions(code)
-      : defaultRunner(runtime, code, brokenCode);
+  const commitResults = (nextResults: FaultAssertionResult[]) => {
     updateState({
       code,
       revealedHints,
@@ -189,7 +256,38 @@ export function FaultSandbox({
     }
   };
 
+  const executeAssertions = () => {
+    if (isRunning) return;
+    const outcome = runAssertions
+      ? runAssertions(code)
+      : defaultRunner(runtime, code, brokenCode);
+    if (outcome instanceof Promise) {
+      setIsRunning(true);
+      void outcome
+        .then((resolved) => {
+          commitResults(resolved);
+        })
+        .catch((err) => {
+          commitResults([
+            {
+              id: "runner-error",
+              label: "Sandbox execution error",
+              passed: false,
+              message:
+                err instanceof Error ? err.message : "Failed to run assertions.",
+            },
+          ]);
+        })
+        .finally(() => {
+          setIsRunning(false);
+        });
+      return;
+    }
+    commitResults(outcome);
+  };
+
   const handleReset = () => {
+    setShowReferenceDiff(false);
     updateState({
       code: brokenCode,
       revealedHints: 0,
@@ -246,6 +344,15 @@ export function FaultSandbox({
           <button
             type="button"
             className="al-sandbox__btn"
+            aria-pressed={wrapLines}
+            data-active={wrapLines ? "true" : undefined}
+            onClick={() => setWrapLines((prev) => !prev)}
+          >
+            {wrapLines ? "Unwrap" : "Wrap"}
+          </button>
+          <button
+            type="button"
+            className="al-sandbox__btn"
             onClick={handleCopyCode}
           >
             {copied ? "Copied" : "Copy"}
@@ -260,14 +367,18 @@ export function FaultSandbox({
           <button
             type="button"
             className="al-sandbox__btn al-sandbox__btn--primary"
+            disabled={isRunning}
             onClick={executeAssertions}
           >
-            Run Assertions
+            {isRunning ? "Running…" : "Run Assertions"}
           </button>
         </div>
       </div>
 
-      <div className="al-sandbox__editor-wrap">
+      <div
+        className="al-sandbox__editor-wrap"
+        data-wrap={wrapLines ? "true" : "false"}
+      >
         <div className="al-sandbox__gutter" aria-hidden="true">
           {lineNumbers.map((num, idx) => (
             <div
@@ -325,6 +436,19 @@ export function FaultSandbox({
             Hint Ladder · {revealedHints}/{clampedHints.length} Revealed
           </span>
           <div className="al-sandbox__controls">
+            {canRevealReference ? (
+              <button
+                type="button"
+                className="al-sandbox__btn"
+                aria-expanded={showReferenceDiff}
+                data-active={showReferenceDiff ? "true" : undefined}
+                onClick={() => setShowReferenceDiff((prev) => !prev)}
+              >
+                {showReferenceDiff
+                  ? "Hide Reference Diff"
+                  : "Compare Reference Fix"}
+              </button>
+            ) : null}
             {revealedHints > 0 ? (
               <button
                 type="button"
@@ -365,6 +489,64 @@ export function FaultSandbox({
               </li>
             ))}
           </ol>
+        ) : null}
+
+        {showReferenceDiff && referenceSolution ? (
+          <div
+            className="al-sandbox__diff"
+            role="region"
+            aria-label="Reference solution diff"
+          >
+            <div className="al-sandbox__diff-head">
+              <span className="al-sandbox__hints-label">
+                Reference Fix Diff (Your Buffer vs. Reference)
+              </span>
+              <button
+                type="button"
+                className="al-sandbox__btn"
+                onClick={() =>
+                  updateState({
+                    ...currentState,
+                    code: referenceSolution,
+                  })
+                }
+              >
+                Apply Reference Fix
+              </button>
+            </div>
+            <pre className="al-sandbox__diff-body">
+              <code>
+                {diffLines.map((line, idx) => (
+                  <div
+                    key={idx}
+                    className="al-sandbox__diff-line"
+                    data-kind={line.kind}
+                  >
+                    <span className="al-sandbox__diff-num" aria-hidden="true">
+                      {line.leftNum !== null
+                        ? String(line.leftNum).padStart(2, "0")
+                        : "  "}
+                    </span>
+                    <span className="al-sandbox__diff-num" aria-hidden="true">
+                      {line.rightNum !== null
+                        ? String(line.rightNum).padStart(2, "0")
+                        : "  "}
+                    </span>
+                    <span className="al-sandbox__diff-sign" aria-hidden="true">
+                      {line.kind === "add"
+                        ? "+"
+                        : line.kind === "remove"
+                          ? "−"
+                          : " "}
+                    </span>
+                    <span className="al-sandbox__diff-text">
+                      {line.text || " "}
+                    </span>
+                  </div>
+                ))}
+              </code>
+            </pre>
+          </div>
         ) : null}
       </div>
 

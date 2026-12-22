@@ -951,6 +951,12 @@
   color: var(--accent-interactive);
 }
 
+.al-sandbox__btn[data-active="true"] {
+  border-color: var(--accent-interactive);
+  background: var(--accent-subtle);
+  color: var(--accent-interactive);
+}
+
 .al-sandbox__btn--primary {
   background: var(--accent-interactive);
   border-color: var(--accent-interactive);
@@ -975,7 +981,14 @@
   overflow-x: auto;
 }
 
+.al-sandbox__editor-wrap[data-wrap="true"] {
+  overflow-x: hidden;
+}
+
 .al-sandbox__gutter {
+  position: sticky;
+  left: 0;
+  z-index: 1;
   padding: 0.75rem 0;
   border-right: 1px solid var(--border-hairline);
   background: var(--syntax-header-bg, var(--surface-elevated));
@@ -1000,8 +1013,12 @@
 .al-sandbox__code-stage {
   position: relative;
   display: grid;
-  min-width: 0;
+  min-width: max-content;
   min-height: 160px;
+}
+
+.al-sandbox__editor-wrap[data-wrap="true"] .al-sandbox__code-stage {
+  min-width: 0;
 }
 
 .al-sandbox__highlight,
@@ -1019,6 +1036,13 @@
   word-break: normal;
   overflow-wrap: normal;
   box-sizing: border-box;
+}
+
+.al-sandbox__editor-wrap[data-wrap="true"] .al-sandbox__highlight,
+.al-sandbox__editor-wrap[data-wrap="true"] .al-sandbox__textarea {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .al-sandbox__highlight {
@@ -1127,6 +1151,77 @@
   letter-spacing: 0.04em;
   font-variant-numeric: var(--tabular, tabular-nums);
   color: var(--provenance-conflict);
+}
+
+.al-sandbox__diff {
+  margin-top: 0.65rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--syntax-surface, var(--surface-stage));
+  overflow: hidden;
+}
+
+.al-sandbox__diff-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.45rem 0.7rem;
+  border-bottom: 1px solid var(--border-hairline);
+  background: var(--surface-elevated);
+}
+
+.al-sandbox__diff-body {
+  margin: 0;
+  padding: 0.5rem 0;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  line-height: 1.55;
+  font-variant-numeric: var(--tabular, tabular-nums);
+}
+
+.al-sandbox__diff-body code {
+  display: block;
+  min-width: max-content;
+}
+
+.al-sandbox__diff-line {
+  display: grid;
+  grid-template-columns: 2.2rem 2.2rem 1.3rem minmax(0, 1fr);
+  padding: 0 0.75rem 0 0.35rem;
+  white-space: pre;
+  color: var(--ink-primary);
+}
+
+.al-sandbox__diff-line[data-kind="add"] {
+  background: color-mix(in srgb, var(--status-pass) 10%, transparent);
+}
+
+.al-sandbox__diff-line[data-kind="remove"] {
+  background: color-mix(in srgb, var(--status-fail) 10%, transparent);
+}
+
+.al-sandbox__diff-num {
+  padding-right: 0.45rem;
+  text-align: right;
+  color: var(--ink-muted);
+  user-select: none;
+}
+
+.al-sandbox__diff-sign {
+  text-align: center;
+  font-weight: 700;
+  user-select: none;
+}
+
+.al-sandbox__diff-line[data-kind="add"] .al-sandbox__diff-sign {
+  color: var(--status-pass);
+}
+
+.al-sandbox__diff-line[data-kind="remove"] .al-sandbox__diff-sign {
+  color: var(--status-fail);
 }
 
 .al-sandbox__assertions {
