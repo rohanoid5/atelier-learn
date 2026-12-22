@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
   BYOK_PROVIDER_DEFAULTS,
+  CLI_AGENT_META,
   getAiProviderAdapter,
+  isCliAgentMode,
   type AuthMode,
   type ByokProviderKind,
+  type CliAgentMode,
   type CopilotOAuthResult,
   type ProviderModelOption,
   type ProviderStatusResponse,
@@ -16,6 +19,12 @@ const BYOK_PROVIDERS: readonly ByokProviderKind[] = [
   "ollama",
 ];
 
+const CLI_AGENT_MODES: readonly CliAgentMode[] = [
+  "claude",
+  "opencode",
+  "codex",
+];
+
 const CUSTOM_MODEL_SENTINEL = "__atelier_custom_model__";
 
 function ModelPickerField({
@@ -23,6 +32,8 @@ function ModelPickerField({
   label,
   model,
   placeholder,
+  emptyLabel,
+  allowEmptyDefault = false,
   models,
   fetching,
   fetchError,
@@ -33,6 +44,8 @@ function ModelPickerField({
   label: string;
   model: string;
   placeholder: string;
+  emptyLabel?: string;
+  allowEmptyDefault?: boolean;
   models: ProviderModelOption[];
   fetching: boolean;
   fetchError: string | null;
@@ -44,7 +57,9 @@ function ModelPickerField({
   const hasCurrentInList = models.some((m) => m.id === model);
   const selectValue = customMode
     ? CUSTOM_MODEL_SENTINEL
-    : model || (models[0]?.id ?? "");
+    : allowEmptyDefault && !model.trim()
+      ? ""
+      : model || (models[0]?.id ?? "");
 
   return (
     <div className="al-intake-field">
@@ -85,14 +100,19 @@ function ModelPickerField({
           }
         }}
       >
+        {allowEmptyDefault ? (
+          <option value="">
+            {emptyLabel ?? "Use CLI default model"}
+          </option>
+        ) : null}
         {!hasCurrentInList && model.trim().length > 0 ? (
           <option value={model}>{model} (current)</option>
         ) : null}
-        {models.length === 0 && !model.trim() ? (
+        {!allowEmptyDefault && models.length === 0 && !model.trim() ? (
           <option value="">
             {fetching
               ? "Loading available models…"
-              : "Click Fetch models to load catalog"}
+              : emptyLabel ?? "Click Fetch models to load catalog"}
           </option>
         ) : null}
         {models.map((opt) => (
@@ -209,14 +229,18 @@ export function AiProviderDrawer({
       const next = await getAiProviderAdapter().getStatus();
       hydrateFromStatus(next);
       // Automatically populate the model dropdown when credentials are ready.
-      if (
-        (next.settings.authMode === "github-copilot" &&
-          next.copilot.authenticated) ||
-        (next.settings.authMode === "byok" &&
-          (next.hasStoredSecret || next.settings.byokProvider === "ollama"))
-      ) {
+      const mode = next.settings.authMode;
+      const shouldAutoFetch =
+        (mode === "github-copilot" && next.copilot.authenticated) ||
+        (mode === "opencode" && Boolean(next.opencode?.cliFound)) ||
+        mode === "claude" ||
+        mode === "codex" ||
+        (mode === "byok" &&
+          (next.hasStoredSecret || next.settings.byokProvider === "ollama"));
+
+      if (shouldAutoFetch) {
         void fetchModelsFor({
-          authMode: next.settings.authMode,
+          authMode: mode,
           byokProvider: next.settings.byokProvider,
           endpointUrl: next.settings.endpointUrl,
         });
@@ -253,24 +277,49 @@ export function AiProviderDrawer({
 
   const handleSwitchAuthMode = (nextMode: AuthMode) => {
     setAuthMode(nextMode);
+    setApiKeyInput("");
     setModels([]);
     setModelsError(null);
-    if (nextMode === "github-copilot" && status?.copilot.authenticated) {
-      void fetchModelsFor({
-        authMode: "github-copilot",
-        byokProvider,
-      });
-    } else if (
-      nextMode === "byok" &&
-      (byokProvider === "ollama" ||
+    if (isCliAgentMode(nextMode)) {
+      const cliMeta = CLI_AGENT_META[nextMode];
+      const restoredModel =
+        status?.settings.authMode === nextMode
+          ? status.settings.model
+          : cliMeta.defaultModel;
+      setModel(restoredModel);
+      if (nextMode !== "opencode" || status?.opencode?.cliFound) {
+        void fetchModelsFor({
+          authMode: nextMode,
+          byokProvider,
+        });
+      }
+      return;
+    }
+    if (nextMode === "github-copilot") {
+      if (status?.settings.authMode === "github-copilot") {
+        setModel(status.settings.model);
+      }
+      if (status?.copilot.authenticated) {
+        void fetchModelsFor({
+          authMode: "github-copilot",
+          byokProvider,
+        });
+      }
+    } else if (nextMode === "byok") {
+      if (status?.settings.authMode !== "byok") {
+        setModel(BYOK_PROVIDER_DEFAULTS[byokProvider].defaultModel);
+      }
+      if (
+        byokProvider === "ollama" ||
         (status?.hasStoredSecret &&
-          status.storedSecretAccount === `byok:${byokProvider}`))
-    ) {
-      void fetchModelsFor({
-        authMode: "byok",
-        byokProvider,
-        endpointUrl,
-      });
+          status.storedSecretAccount === `byok:${byokProvider}`)
+      ) {
+        void fetchModelsFor({
+          authMode: "byok",
+          byokProvider,
+          endpointUrl,
+        });
+      }
     }
   };
 
@@ -297,21 +346,32 @@ export function AiProviderDrawer({
     setSaving(true);
     setFeedback(null);
     try {
+      const resolvedModel =
+        authMode === "opencode"
+          ? model.trim()
+          : isCliAgentMode(authMode)
+            ? model.trim() || CLI_AGENT_META[authMode].defaultModel
+            : authMode === "byok"
+              ? model.trim() || providerMeta.defaultModel
+              : model.trim() || "gpt-5";
       const next = await getAiProviderAdapter().saveConfig({
         authMode,
         byokProvider,
-        model: model.trim() || providerMeta.defaultModel,
+        model: resolvedModel,
         endpointUrl: endpointUrl.trim() || undefined,
         apiKey: apiKeyInput.trim() || undefined,
       });
       hydrateFromStatus(next);
       setApiKeyInput("");
+      const savedMessage =
+        authMode === "byok"
+          ? "Saved provider configuration. Any API key was stored exclusively in the OS Keychain (com.atelier.learn)."
+          : isCliAgentMode(authMode)
+            ? `Saved ${CLI_AGENT_META[authMode].label} CLI as active AI provider.${apiKeyInput.trim() ? " Optional API key stored in OS Keychain." : ""}`
+            : "Saved GitHub Copilot as active AI provider.";
       setFeedback({
         tone: "pass",
-        message:
-          authMode === "byok"
-            ? "Saved provider configuration. Any API key was stored exclusively in the OS Keychain (com.atelier.learn)."
-            : "Saved GitHub Copilot as active AI provider.",
+        message: savedMessage,
       });
     } catch (err) {
       setFeedback({
@@ -411,7 +471,7 @@ export function AiProviderDrawer({
               Authentication mode
             </span>
             <div
-              className="al-intake-segmented"
+              className="al-intake-segmented al-drawer__mode-grid"
               role="radiogroup"
               aria-labelledby="ai-auth-mode-label"
             >
@@ -428,6 +488,26 @@ export function AiProviderDrawer({
                   Crash-isolated stdio SDK
                 </span>
               </button>
+              {CLI_AGENT_MODES.map((cliId) => {
+                const cliMeta = CLI_AGENT_META[cliId];
+                const cliStat = status?.[cliId];
+                return (
+                  <button
+                    key={cliId}
+                    type="button"
+                    role="radio"
+                    aria-checked={authMode === cliId}
+                    data-active={authMode === cliId ? "true" : "false"}
+                    className="al-intake-segmented__opt"
+                    onClick={() => handleSwitchAuthMode(cliId)}
+                  >
+                    <span>{cliMeta.label}</span>
+                    <span className="al-intake-segmented__hint">
+                      {cliStat?.cliFound ? "CLI installed" : cliMeta.shortHint}
+                    </span>
+                  </button>
+                );
+              })}
               <button
                 type="button"
                 role="radio"
@@ -523,6 +603,143 @@ export function AiProviderDrawer({
                 }
               />
             </section>
+          ) : isCliAgentMode(authMode) ? (
+            (() => {
+              const cliMeta = CLI_AGENT_META[authMode];
+              const cliStatus = status?.[authMode];
+              const hasKeyForCli =
+                Boolean(status?.hasStoredSecret) &&
+                status?.storedSecretAccount === cliMeta.keychainAccount;
+
+              return (
+                <section
+                  className="al-drawer__panel"
+                  aria-label={`${cliMeta.label} CLI configuration`}
+                >
+                  <div className="al-drawer__status-row">
+                    <span className="al-intake-label">
+                      {cliMeta.label} CLI status
+                    </span>
+                    <span
+                      className="al-intake-badge"
+                      data-tone={
+                        cliStatus?.cliFound
+                          ? cliStatus.authenticated
+                            ? "pass"
+                            : "pending"
+                          : "pending"
+                      }
+                    >
+                      {loading
+                        ? "Checking…"
+                        : cliStatus?.cliFound
+                          ? cliStatus.authenticated
+                            ? cliStatus.version
+                              ? `Ready · ${cliStatus.version}`
+                              : "Ready"
+                            : "Installed"
+                          : "Not found on PATH"}
+                    </span>
+                  </div>
+
+                  <p className="al-intake-hint">
+                    {cliStatus?.statusMessage ??
+                      `Checking local ${cliMeta.label} CLI (\`${cliMeta.binary}\`) installation…`}
+                  </p>
+
+                  {cliStatus?.cliPath ? (
+                    <p className="al-intake-hint">
+                      Binary: <code>{cliStatus.cliPath}</code>
+                    </p>
+                  ) : (
+                    <p className="al-intake-hint">
+                      Install: <code>{cliStatus?.installHint ?? cliMeta.installHint}</code>
+                    </p>
+                  )}
+
+                  <div className="al-intake-actions">
+                    <button
+                      type="button"
+                      className="al-intake-btn"
+                      data-variant="ghost"
+                      disabled={saving || loading}
+                      onClick={() => void refreshStatus()}
+                    >
+                      Re-check status
+                    </button>
+                  </div>
+
+                  {cliMeta.supportsOptionalApiKey ? (
+                    <div className="al-intake-field">
+                      <div className="al-drawer__status-row">
+                        <label
+                          htmlFor={`cli-apikey-${authMode}`}
+                          className="al-intake-label"
+                        >
+                          {cliMeta.apiKeyLabel}
+                        </label>
+                        {hasKeyForCli ? (
+                          <span className="al-intake-badge" data-tone="pass">
+                            Stored in OS Keychain
+                          </span>
+                        ) : null}
+                      </div>
+                      <input
+                        id={`cli-apikey-${authMode}`}
+                        type="password"
+                        autoComplete="off"
+                        className="al-intake-input al-intake-input--mono"
+                        value={apiKeyInput}
+                        placeholder={
+                          hasKeyForCli
+                            ? "•••••••••••••••• (leave blank to keep stored key)"
+                            : cliMeta.apiKeyPlaceholder
+                        }
+                        onChange={(e) => setApiKeyInput(e.target.value)}
+                      />
+                    </div>
+                  ) : null}
+
+                  <ModelPickerField
+                    id={`cli-model-${authMode}`}
+                    label={`${cliMeta.label} model`}
+                    model={model}
+                    placeholder={cliMeta.modelPlaceholder}
+                    allowEmptyDefault={authMode === "opencode"}
+                    emptyLabel={
+                      authMode === "opencode"
+                        ? "Use OpenCode default model"
+                        : undefined
+                    }
+                    models={models}
+                    fetching={fetchingModels}
+                    fetchError={modelsError}
+                    onSelectModel={setModel}
+                    onFetchModels={() =>
+                      void fetchModelsFor({
+                        authMode,
+                        byokProvider,
+                        apiKey: apiKeyInput,
+                      })
+                    }
+                  />
+
+                  {hasKeyForCli ? (
+                    <div className="al-intake-actions">
+                      <button
+                        type="button"
+                        className="al-intake-btn"
+                        data-variant="ghost"
+                        disabled={saving}
+                        onClick={() => void handleDeleteSecret()}
+                      >
+                        Remove stored key from Keychain
+                      </button>
+                    </div>
+                  ) : null}
+                </section>
+              );
+            })()
           ) : (
             <section
               className="al-drawer__panel"

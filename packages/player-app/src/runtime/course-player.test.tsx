@@ -531,7 +531,14 @@ describe("Multi-Studio Course Runtime Player (/course/:slug)", () => {
       vi.fn(async () => new Response(JSON.stringify({ courses: [] }), { status: 200 })),
     );
     fireEvent.click(screen.getByRole("link", { name: "← Courses" }));
-    expect(await screen.findByRole("link", { name: "kafka-internals" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("link", {
+        name: "Kafka Replication & Consumer Groups",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "kafka-internals" }),
+    ).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("link", { name: "Open studio →" }));
     await waitFor(() =>
       expect(window.location.pathname).toBe("/course/kafka-internals"),

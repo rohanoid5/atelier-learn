@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -21,6 +22,7 @@ import {
   setStaticCatalogLoaderForTest,
   type StaticCatalog,
 } from "../runtime/staticCatalog";
+import { resetCompileManagerForTest } from "../runtime/compileManager";
 import { buildSharedImportMap } from "../runtime/shared/importMap";
 import SharedReact, { useState as sharedUseState } from "../runtime/shared/vendor-react";
 import * as SharedJsxRuntime from "../runtime/shared/vendor-react-jsx-runtime";
@@ -137,6 +139,7 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
     setDesktopExporterAdapterForTest(null);
     setStaticCatalogLoaderForTest(null);
     setDynamicWidgetImporterForTest(null);
+    resetCompileManagerForTest();
     setCourseRegistrySource({
       manifests: {
         "../../../../courses/raft-safety/manifest.json": buildSampleManifest(),
@@ -155,6 +158,7 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
     setDesktopExporterAdapterForTest(null);
     setStaticCatalogLoaderForTest(null);
     setDynamicWidgetImporterForTest(null);
+    resetCompileManagerForTest();
     setCourseRegistrySource(null);
     window.history.replaceState(null, "", "/");
     vi.unstubAllGlobals();
@@ -205,9 +209,11 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
     expect(screen.getByText("Atelier Learn · Static Player")).toBeInTheDocument();
     expect(screen.getByText("raft-safety")).toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: /Configure a custom course/i }),
+      screen.queryByRole("button", { name: /Create new course/i }),
     ).not.toBeInTheDocument();
-    expect(screen.queryByText(/MCP settings/i)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: /^Settings$/i }),
+    ).not.toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalledWith("/api/courses");
 
     cleanup();
@@ -215,7 +221,7 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
     render(<App />);
     expect(
       screen.getByRole("heading", {
-        name: /Authoring & MCP settings are disabled in Static Player mode/i,
+        name: /Authoring & Settings are disabled in Static Player mode/i,
       }),
     ).toBeInTheDocument();
 
@@ -224,7 +230,7 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
     render(<App />);
     expect(
       screen.getByRole("heading", {
-        name: /Authoring & MCP settings are disabled in Static Player mode/i,
+        name: /Authoring & Settings are disabled in Static Player mode/i,
       }),
     ).toBeInTheDocument();
   });
@@ -481,7 +487,7 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
     expect(saveRes.status).toBe("error");
   });
 
-  it("renders MCP Settings route in desktop mode", async () => {
+  it("renders Settings route in desktop mode with CLI agent status", async () => {
     setPlatformOverridesForTest({ appTarget: "desktop", isTauri: true });
     window.history.replaceState(null, "", "/settings");
     render(<App />);
@@ -489,11 +495,14 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
     await waitFor(() =>
       expect(
         screen.getByRole("heading", {
-          name: /Read-only MCP sources & runtime adapters/i,
+          name: /^Settings$/i,
         }),
       ).toBeInTheDocument(),
     );
     expect(screen.getByText("SQLite (sqlite:atelier.db)")).toBeInTheDocument();
+    expect(screen.getByText("Claude Code")).toBeInTheDocument();
+    expect(screen.getByText("OpenCode")).toBeInTheDocument();
+    expect(screen.getByText("Codex")).toBeInTheDocument();
   });
 
   it("exposes live React 19 singleton and @atelier/ui-primitives via the shared ImportMap bridge", () => {
@@ -617,7 +626,17 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
         };
       }
       if (cmd === "save_ai_provider_config") {
-        const input = (args as { input: { authMode: "github-copilot" | "byok"; byokProvider: "anthropic" | "openai" | "gemini" | "ollama"; model: string; endpointUrl?: string; apiKey?: string } }).input;
+        const input = (
+          args as {
+            input: {
+              authMode: "github-copilot" | "claude" | "opencode" | "codex" | "byok";
+              byokProvider: "anthropic" | "openai" | "gemini" | "ollama";
+              model: string;
+              endpointUrl?: string;
+              apiKey?: string;
+            };
+          }
+        ).input;
         currentStatus = {
           ...currentStatus,
           settings: {
@@ -630,7 +649,9 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
           storedSecretAccount:
             input.authMode === "byok"
               ? `byok:${input.byokProvider}`
-              : "github-copilot:oauth",
+              : input.authMode === "github-copilot"
+                ? "github-copilot:oauth"
+                : `cli:${input.authMode}`,
         };
         return currentStatus;
       }
@@ -710,6 +731,40 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
       expect(invokeMock).toHaveBeenCalledWith("delete_ai_provider_secret", {
         account: "byok:anthropic",
       }),
+    );
+
+    // 4. Switch between Claude Code, OpenCode, and Codex CLI integrations
+    fireEvent.click(screen.getByRole("radio", { name: /Claude Code/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Save AI Provider" }));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        "save_ai_provider_config",
+        expect.objectContaining({
+          input: expect.objectContaining({ authMode: "claude" }),
+        }),
+      ),
+    );
+
+    fireEvent.click(screen.getByRole("radio", { name: /OpenCode/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Save AI Provider" }));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        "save_ai_provider_config",
+        expect.objectContaining({
+          input: expect.objectContaining({ authMode: "opencode" }),
+        }),
+      ),
+    );
+
+    fireEvent.click(screen.getByRole("radio", { name: /Codex/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Save AI Provider" }));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        "save_ai_provider_config",
+        expect.objectContaining({
+          input: expect.objectContaining({ authMode: "codex" }),
+        }),
+      ),
     );
   });
 
@@ -811,11 +866,16 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
     window.history.replaceState(null, "", "/");
     render(<App />);
 
-    // 1. In-progress $APPDATA course appears on Home with widget count & Resume compile button
+    // 1. In-progress $APPDATA course appears on Studio Home without raw slug column
     const resumeBtn = await screen.findByRole("button", {
       name: /3 widgets · Resume compile →/i,
     });
-    expect(screen.getByText("consistent-hashing-vnodes")).toBeInTheDocument();
+    expect(
+      screen.getByText("Consistent Hashing & Virtual Nodes"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("consistent-hashing-vnodes"),
+    ).not.toBeInTheDocument();
 
     fireEvent.click(resumeBtn);
     await waitFor(() =>
@@ -830,7 +890,7 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
     window.history.replaceState(null, "", "/");
     render(<App />);
     const customBtn = await screen.findByRole("button", {
-      name: "Configure a custom course",
+      name: "Create new course",
     });
     fireEvent.click(customBtn);
     await waitFor(() => expect(window.location.pathname).toBe("/new"));
@@ -1148,5 +1208,145 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
         sanitizePrivateUris: true,
       },
     });
+  });
+
+  it("keeps course compilation running in the background across navigation, shows live Home progress, and re-attaches without restarting", async () => {
+    let emitEvent: ((ev: CompileEvent) => void) | null = null;
+    let resolveDone: (() => void) | null = null;
+    const cancelSpy = vi.fn();
+    const startCompileSpy = vi.fn(
+      (_request: CourseRequest, onEvent: (ev: CompileEvent) => void) => {
+        emitEvent = onEvent;
+        const done = new Promise<void>((resolve) => {
+          resolveDone = resolve;
+        });
+        return { cancel: cancelSpy, done };
+      },
+    );
+
+    setPlatformOverridesForTest({ appTarget: "desktop", isTauri: true });
+    setCompilerAdapterForTest({
+      mode: "tauri",
+      canCompile: true,
+      saveCourseRequest: vi.fn(async (req: CourseRequest) => ({
+        status: "saved" as const,
+        path: `courses/${req.slug}/request.json`,
+      })),
+      startCourseCompile: startCompileSpy,
+    });
+    const listCoursesMock = vi.fn(async () => []);
+    setDesktopCoursesAdapterForTest({
+      listCourses: listCoursesMock,
+      readManifest: vi.fn(async () => null),
+    });
+    setCourseRegistrySource({ manifests: {}, widgets: {} });
+
+    window.history.replaceState(null, "", "/new");
+    render(<App />);
+
+    fireEvent.change(screen.getByLabelText("Topic"), {
+      target: { value: "Distributed Tracing Internals" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Start compile stream" }),
+    );
+    expect(startCompileSpy).toHaveBeenCalledTimes(1);
+
+    // Emit initial progress event while on /new
+    act(() => {
+      emitEvent!({
+        kind: "progress",
+        slug: "distributed-tracing-internals",
+        phase: "PlanningDAG",
+        stage: "planning-dag",
+        percent: 45,
+        message: "Planning ConceptNode DAG (3d x 45m).",
+        timestamp: "1",
+      });
+    });
+    await waitFor(() =>
+      expect(screen.getByText("45%")).toBeInTheDocument(),
+    );
+
+    // Navigate back to Home — compilation MUST NOT cancel
+    fireEvent.click(screen.getByRole("link", { name: "← Courses" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/"));
+    expect(cancelSpy).not.toHaveBeenCalled();
+
+    // Home page displays live background build indicator AND live card progress
+    expect(screen.getByTestId("home-background-builds")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("bg-compile-job-distributed-tracing-internals"),
+    ).toHaveTextContent("COMPILING · DAG");
+    expect(
+      screen.getByTestId("bg-compile-job-distributed-tracing-internals"),
+    ).toHaveTextContent("45%");
+
+    // Background event arrives while user is on Home
+    act(() => {
+      emitEvent!({
+        kind: "progress",
+        slug: "distributed-tracing-internals",
+        phase: "SynthesizingWidgets",
+        stage: "synthesizing-widgets",
+        percent: 72,
+        message: "Authoring TraceWaterfallSim.tsx",
+        timestamp: "2",
+      });
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("bg-compile-job-distributed-tracing-internals"),
+      ).toHaveTextContent("72%"),
+    );
+    expect(
+      screen.getByTestId("studio-course-distributed-tracing-internals"),
+    ).toHaveTextContent("Compiling · 72%");
+
+    // Navigate to Settings — floating background status pill appears
+    fireEvent.click(screen.getByRole("link", { name: "Settings" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/settings"));
+    const pill = screen.getByTestId("background-compile-pill");
+    expect(pill).toHaveTextContent("Distributed Tracing Internals");
+    expect(pill).toHaveTextContent("72%");
+
+    // Clicking the pill re-attaches to the SAME live compile stream without restarting
+    fireEvent.click(pill.querySelector("button")!);
+    await waitFor(() => expect(window.location.pathname).toBe("/new"));
+    expect(startCompileSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("compiler-stream-log")).toHaveTextContent(
+      "Authoring TraceWaterfallSim.tsx",
+    );
+    expect(
+      screen.getByRole("button", { name: "Compiling…" }),
+    ).toBeDisabled();
+
+    // Navigate back to Home and finish compilation in the background
+    fireEvent.click(screen.getByRole("link", { name: "← Courses" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/"));
+    const refreshesBeforeDone = listCoursesMock.mock.calls.length;
+
+    act(() => {
+      emitEvent!({
+        kind: "completed",
+        slug: "distributed-tracing-internals",
+        manifestPath: "courses/distributed-tracing-internals/manifest.json",
+        message: "Course compiled and verified.",
+        timestamp: "3",
+      });
+      resolveDone!();
+    });
+
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("bg-compile-job-distributed-tracing-internals"),
+      ).toHaveTextContent("READY · COMPILE COMPLETE"),
+    );
+    await waitFor(() =>
+      expect(listCoursesMock.mock.calls.length).toBeGreaterThan(
+        refreshesBeforeDone,
+      ),
+    );
+    expect(cancelSpy).not.toHaveBeenCalled();
   });
 });

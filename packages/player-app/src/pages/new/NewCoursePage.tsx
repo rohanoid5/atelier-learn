@@ -19,6 +19,7 @@ import {
   buildCourseRequest,
   clearDraft,
   compileCommandFor,
+  draftFromCourseRequest,
   formatStudyTime,
   loadDraft,
   saveDraft,
@@ -32,9 +33,17 @@ import {
   formatRouteHref,
   getCompilerAdapter,
   getCurrentSearchParams,
-  type CompileEvent,
   type CompilePhase,
 } from "../../platform";
+import {
+  COMPILE_PHASE_LABELS,
+  cancelBackgroundCompile,
+  dismissCompileJob,
+  formatCompileElapsed,
+  getCompileJob,
+  startBackgroundCompile,
+  useCompileManager,
+} from "../../runtime/compileManager";
 import {
   initialPreviewState,
   isPreviewMessage,
@@ -60,12 +69,6 @@ const COMPILE_PHASES: ReadonlyArray<{ id: CompilePhase; short: string }> = [
   { id: "ValidatingArtifacts", short: "Validate" },
   { id: "Completed", short: "Done" },
 ];
-
-function formatElapsed(seconds: number): string {
-  const mins = Math.floor(seconds / 60);
-  const secs = seconds % 60;
-  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
-}
 
 type SaveState =
   | { status: "idle" }
@@ -136,46 +139,39 @@ function Toggle({
 
 export function NewCoursePage({ navigate }: { navigate: (path: string) => void }) {
   const { design, mode, setDesign } = useDesignSystem();
-  const [draft, setDraft] = useState<IntakeDraft>(loadDraft);
+  const [draft, setDraft] = useState<IntakeDraft>(() => {
+    const resumeSlug = getCurrentSearchParams().get("resume");
+    if (resumeSlug) {
+      const existingJob = getCompileJob(resumeSlug);
+      if (existingJob) {
+        return draftFromCourseRequest(existingJob.request);
+      }
+    }
+    return loadDraft();
+  });
   const [preview, setPreview] = useState<PreviewState>(initialPreviewState);
   const [compare, setCompare] = useState<DesignStudio[]>(() => [design]);
   const [save, setSave] = useState<SaveState>({ status: "idle" });
-  const [compileEvents, setCompileEvents] = useState<CompileEvent[]>([]);
-  const [compiling, setCompiling] = useState(false);
-  const [elapsedSec, setElapsedSec] = useState(0);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [touched, setTouched] = useState(false);
   const frameRefs = useRef<Partial<Record<DesignStudio, HTMLIFrameElement | null>>>({});
-  const compileCancelRef = useRef<(() => void) | null>(null);
   const compileLogRef = useRef<HTMLUListElement | null>(null);
-
-  useEffect(() => {
-    return () => {
-      compileCancelRef.current?.();
-    };
-  }, []);
+  const { jobs, jobsBySlug } = useCompileManager();
 
   useEffect(() => {
     const resumeSlug = getCurrentSearchParams().get("resume");
     if (!resumeSlug) return;
+    const existingJob = getCompileJob(resumeSlug);
+    if (existingJob) {
+      setDraft((prev) =>
+        prev.slug === existingJob.slug
+          ? prev
+          : draftFromCourseRequest(existingJob.request),
+      );
+    }
     const saveEl = document.getElementById("intake-save");
     saveEl?.scrollIntoView?.({ behavior: "smooth", block: "start" });
   }, []);
-
-  useEffect(() => {
-    if (!compiling) return;
-    setElapsedSec(0);
-    const id = window.setInterval(() => {
-      setElapsedSec((prev) => prev + 1);
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [compiling]);
-
-  useEffect(() => {
-    const el = compileLogRef.current;
-    if (el) {
-      el.scrollTop = el.scrollHeight;
-    }
-  }, [compileEvents.length]);
 
   const update = useCallback((patch: Partial<IntakeDraft>) => {
     setDraft((prev) => ({ ...prev, ...patch }));
@@ -193,6 +189,29 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
     () => buildCourseRequest({ ...draft, preferredStudio: studio }),
     [draft, studio],
   );
+  const activeJob = request.slug ? jobsBySlug[request.slug] : undefined;
+  const compiling = activeJob?.status === "running";
+  const compileEvents = activeJob?.events ?? [];
+  const otherRunningJobs = useMemo(
+    () => jobs.filter((j) => j.status === "running" && j.slug !== request.slug),
+    [jobs, request.slug],
+  );
+
+  useEffect(() => {
+    if (!compiling && otherRunningJobs.length === 0) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [compiling, otherRunningJobs.length]);
+
+  useEffect(() => {
+    const el = compileLogRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [compileEvents.length]);
   const validation = useMemo(() => validateCourseRequest(request), [request]);
   const totalMinutes = draft.days * draft.minutesPerDay;
   const activePreset = matchPreset(draft.weights);
@@ -325,20 +344,7 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
   const triggerCompile = () => {
     setTouched(true);
     if (!validation.ok) return;
-    compileCancelRef.current?.();
-    setCompileEvents([]);
-    setCompiling(true);
-    const handle = getCompilerAdapter().startCourseCompile(request, (event) => {
-      setCompileEvents((prev) => [...prev, event]);
-      if (event.kind === "completed") {
-        clearDraft();
-      }
-    });
-    compileCancelRef.current = handle.cancel;
-    void handle.done.finally(() => {
-      setCompiling(false);
-      compileCancelRef.current = null;
-    });
+    startBackgroundCompile(request);
   };
 
   const issueFor = (path: string) =>
@@ -383,6 +389,32 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
             <dd>{activePreset?.label ?? "Custom"}</dd>
           </div>
         </dl>
+        {otherRunningJobs.length > 0 ? (
+          <div className="al-intake__bg-jobs" aria-label="Background compiles">
+            <span className="al-intake-label">Compiling in background</span>
+            {otherRunningJobs.map((job) => (
+              <button
+                key={job.slug}
+                type="button"
+                className="al-intake__bg-job-btn"
+                onClick={() => {
+                  const nextDraft = draftFromCourseRequest(job.request);
+                  saveDraft(nextDraft);
+                  setDraft(nextDraft);
+                  document
+                    .getElementById("intake-save")
+                    ?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+                }}
+              >
+                <span className="al-intake__bg-job-title">{job.request.topic}</span>
+                <span className="al-intake__bg-job-meta">
+                  {COMPILE_PHASE_LABELS[job.phase]} · {String(job.percent).padStart(2, "0")}% ·{" "}
+                  {formatCompileElapsed(job.startedAt, nowMs)}
+                </span>
+              </button>
+            ))}
+          </div>
+        ) : null}
         {design === "instrument" ? (
           <p className="al-intake-hint">
             <kbd className="al-instrument__kbd">J</kbd> / <kbd className="al-instrument__kbd">K</kbd> step
@@ -825,10 +857,7 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
                 type="button"
                 className="al-intake-btn"
                 data-variant="ghost"
-                onClick={() => {
-                  compileCancelRef.current?.();
-                  setCompiling(false);
-                }}
+                onClick={() => cancelBackgroundCompile(request.slug)}
               >
                 Cancel compile
               </button>
@@ -838,29 +867,26 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
               className="al-intake-btn"
               data-variant="ghost"
               onClick={() => {
+                if (activeJob && activeJob.status !== "running") {
+                  dismissCompileJob(activeJob.slug);
+                }
                 clearDraft();
                 setDraft(loadDraft());
                 setTouched(false);
                 setSave({ status: "idle" });
-                setCompileEvents([]);
               }}
             >
               Reset form
             </button>
           </div>
 
-          {compileEvents.length > 0 ? (() => {
+          {activeJob ? (() => {
             const lastEvent = compileEvents[compileEvents.length - 1];
-            const hasFailed = compileEvents.some((e) => e.kind === "failed");
-            const hasCancelled = compileEvents.some((e) => e.kind === "cancelled");
-            const hasCompleted = compileEvents.some((e) => e.kind === "completed");
-            const latestProgress = [...compileEvents]
-              .reverse()
-              .find((e): e is Extract<CompileEvent, { kind: "progress" }> => e.kind === "progress");
-            const pct = hasCompleted ? 100 : (latestProgress?.percent ?? 8);
-            const activePhase = hasCompleted
-              ? "Completed"
-              : (latestProgress?.phase ?? "DiscoveringSources");
+            const hasFailed = activeJob.status === "failed";
+            const hasCancelled = activeJob.status === "cancelled";
+            const hasCompleted = activeJob.status === "completed";
+            const pct = hasCompleted ? 100 : activeJob.percent;
+            const activePhase = hasCompleted ? "Completed" : activeJob.phase;
             const activePhaseIdx = COMPILE_PHASES.findIndex((p) => p.id === activePhase);
             const panelState = hasFailed
               ? "error"
@@ -886,7 +912,7 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
                     />
                     <span className="al-compile-panel__label">
                       {panelState === "running"
-                        ? "LIVE · COMPILING COURSE"
+                        ? "LIVE · COMPILING IN BACKGROUND"
                         : panelState === "done"
                           ? "VERIFIED · COMPILE COMPLETE"
                           : panelState === "cancelled"
@@ -895,10 +921,21 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
                     </span>
                   </div>
                   <div className="al-compile-panel__metrics">
-                    <span>{formatElapsed(elapsedSec)}</span>
+                    <span>
+                      {formatCompileElapsed(
+                        activeJob.startedAt,
+                        activeJob.finishedAt ?? nowMs,
+                      )}
+                    </span>
                     <span>{String(pct).padStart(2, "0")}%</span>
                   </div>
                 </div>
+
+                {panelState === "running" ? (
+                  <p className="al-intake-hint">
+                    Continues running in the background if you navigate back to Studio or open another course.
+                  </p>
+                ) : null}
 
                 <div
                   className="al-compile-progress"
@@ -943,9 +980,13 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
                   })}
                 </ol>
 
-                {panelState === "running" && lastEvent ? (
+                {panelState === "running" ? (
                   <div className="al-compile-panel__current">
-                    {"message" in lastEvent ? lastEvent.message : lastEvent.error}
+                    {lastEvent
+                      ? "message" in lastEvent
+                        ? lastEvent.message
+                        : lastEvent.error
+                      : activeJob.latestMessage}
                   </div>
                 ) : null}
 

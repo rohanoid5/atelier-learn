@@ -1,4 +1,5 @@
 import React from "react";
+import { BackgroundCompilePill } from "./components/BackgroundCompilePill";
 import { DesignSystemSwitcher } from "./components/DesignSystemSwitcher";
 import { DesignSystemProvider } from "./design-system";
 import { HomePage } from "./pages/HomePage";
@@ -66,7 +67,7 @@ export function App() {
         </div>
         <h1>
           {blockedAuthoringRoute
-            ? "Authoring & MCP settings are disabled in Static Player mode"
+            ? "Authoring & Settings are disabled in Static Player mode"
             : `Route not found: ${pathname}`}
         </h1>
         <p>
@@ -105,6 +106,9 @@ export function App() {
     <DesignSystemProvider>
       <DesignSystemSwitcher />
       {page}
+      {authoringEnabled ? (
+        <BackgroundCompilePill pathname={pathname} navigate={navigate} />
+      ) : null}
     </DesignSystemProvider>
   );
 }

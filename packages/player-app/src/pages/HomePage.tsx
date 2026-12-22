@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import type { CourseRequest } from "@atelier/schema";
-import { MODE_PRESETS } from "../intake/modes";
+import type { CourseRequest, LearningMode } from "@atelier/schema";
+import { MODE_IDS, MODE_PRESETS } from "../intake/modes";
 import {
   EMPTY_DRAFT,
   clearDraft,
@@ -9,14 +9,25 @@ import {
 } from "../intake/request";
 import { STUDIO_META } from "../intake/studios";
 import {
+  formatActiveProviderLabel,
   formatRouteHref,
+  getAiProviderAdapter,
   getDesktopCoursesAdapter,
   getDesktopExporterAdapter,
   getStorageAdapter,
   isAuthoringEnabled,
   isDesktopRuntime,
   isStaticSiteMode,
+  type ProviderStatusResponse,
 } from "../platform";
+import {
+  COMPILE_PHASE_LABELS,
+  cancelBackgroundCompile,
+  dismissCompileJob,
+  formatCompileElapsed,
+  useCompileManager,
+  type CompileJob,
+} from "../runtime/compileManager";
 import { listCompiledCourses } from "../runtime/courseRegistry";
 import type { CourseSummary } from "../server/courseBridge";
 import { StaticAcademyHome } from "./StaticAcademyHome";
@@ -24,8 +35,20 @@ import { ExportStaticSiteModal } from "./export/ExportStaticSiteModal";
 
 interface HomeCourseEntry extends CourseSummary {
   widgetCount?: number;
+  nodeCount?: number;
+  totalMinutes?: number;
+  goal?: CourseRequest["goal"];
+  modeWeights?: Partial<Record<LearningMode, number>>;
   request?: CourseRequest;
 }
+
+interface CourseProgressSummary {
+  masteredCount: number;
+  inProgressCount: number;
+  percent: number;
+}
+
+type LibraryFilter = "all" | "ready" | "drafts";
 
 type LoadState =
   | { status: "loading" }
@@ -40,6 +63,32 @@ type ArchiveNotice =
       archivePath: string;
       slug: string;
     };
+
+const GOAL_LABELS: Record<CourseRequest["goal"], string> = {
+  "conceptual-fluency": "Conceptual Fluency",
+  "on-call-readiness": "On-Call Readiness",
+  "build-from-scratch": "Build From Scratch",
+  "exam-mastery": "Exam Mastery",
+};
+
+function fallbackTitleFromSlug(slug: string): string {
+  return slug
+    .split("-")
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
+function formatUpdatedDate(iso?: string): string | null {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
 
 export function HomePage({ navigate }: { navigate: (path: string) => void }) {
   const staticSite = isStaticSiteMode();
@@ -58,12 +107,33 @@ function AuthoringHomePage({
   const authoringEnabled = isAuthoringEnabled();
   const desktopRuntime = isDesktopRuntime();
   const [state, setState] = useState<LoadState>({ status: "loading" });
+  const [providerStatus, setProviderStatus] =
+    useState<ProviderStatusResponse | null>(null);
+  const [progressBySlug, setProgressBySlug] = useState<
+    Record<string, CourseProgressSummary>
+  >({});
+  const [libraryFilter, setLibraryFilter] = useState<LibraryFilter>("all");
+  const [searchQuery, setSearchQuery] = useState("");
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [archiveNotice, setArchiveNotice] = useState<ArchiveNotice | null>(
     null,
   );
   const [archiveBusySlug, setArchiveBusySlug] = useState<string | null>(null);
   const [importingArchive, setImportingArchive] = useState(false);
+  const { jobs: compileJobs, jobsBySlug: compileJobsBySlug, completedVersion } =
+    useCompileManager();
+  const runningCompileJobs = useMemo(
+    () => compileJobs.filter((job) => job.status === "running"),
+    [compileJobs],
+  );
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (runningCompileJobs.length === 0) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [runningCompileJobs.length]);
 
   const refreshDesktopCourses = useCallback(async () => {
     const [appdataCourses, catalog] = await Promise.all([
@@ -87,6 +157,10 @@ function AuthoringHomePage({
     }
     for (const disk of appdataCourses) {
       const prev = merged.get(disk.slug);
+      const req = disk.request;
+      const budgetMinutes = req?.timeBudget
+        ? req.timeBudget.days * req.timeBudget.minutesPerDay
+        : undefined;
       merged.set(disk.slug, {
         slug: disk.slug,
         hasRequest: disk.hasRequest || Boolean(prev?.hasRequest),
@@ -95,13 +169,29 @@ function AuthoringHomePage({
         topic: disk.topic ?? prev?.topic,
         preferredStudio: disk.preferredStudio ?? prev?.preferredStudio,
         updatedAt: disk.updatedAt || prev?.updatedAt,
-        request: disk.request,
+        totalMinutes: prev?.totalMinutes ?? budgetMinutes,
+        goal: req?.goal ?? prev?.goal,
+        modeWeights: req?.modeWeights ?? prev?.modeWeights,
+        request: req,
       });
     }
     setState({
       status: "ready",
       courses: [...merged.values()],
     });
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getAiProviderAdapter()
+      .getStatus()
+      .then((res) => {
+        if (!cancelled) setProviderStatus(res);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -132,7 +222,7 @@ function AuthoringHomePage({
     return () => {
       cancelled = true;
     };
-  }, [desktopRuntime, refreshDesktopCourses]);
+  }, [desktopRuntime, refreshDesktopCourses, completedVersion]);
 
   const startWithPreset = (presetId?: string) => {
     const preset = MODE_PRESETS.find((p) => p.id === presetId);
@@ -152,6 +242,20 @@ function AuthoringHomePage({
   const courses = useMemo(() => {
     const bySlug = new Map<string, HomeCourseEntry>();
     for (const entry of listCompiledCourses()) {
+      const activeNodes = entry.manifest.nodes.filter(
+        (n) => !n.prunedByTimeBudget,
+      );
+      const totalMinutes =
+        activeNodes.reduce((sum, n) => sum + n.estimatedMinutes, 0) +
+        entry.manifest.capstone.estimatedMinutes;
+      const widgetNames = new Set<string>();
+      for (const node of entry.manifest.nodes) {
+        for (const block of node.blocks) {
+          if (block.kind === "interactive-widget") {
+            widgetNames.add(block.widgetComponent);
+          }
+        }
+      }
       bySlug.set(entry.slug, {
         slug: entry.slug,
         hasRequest: true,
@@ -159,34 +263,157 @@ function AuthoringHomePage({
         topic: entry.manifest.request.topic,
         preferredStudio: entry.manifest.request.preferredStudio,
         updatedAt: entry.manifest.compiledAt,
+        nodeCount: activeNodes.length,
+        totalMinutes,
+        widgetCount: widgetNames.size,
+        goal: entry.manifest.request.goal,
+        modeWeights: entry.manifest.request.modeWeights,
+        request: entry.manifest.request,
       });
     }
     if (state.status === "ready") {
       for (const summary of state.courses) {
         const existing = bySlug.get(summary.slug);
         bySlug.set(summary.slug, {
+          ...existing,
           ...summary,
           hasManifest: summary.hasManifest || Boolean(existing?.hasManifest),
           topic: summary.topic ?? existing?.topic,
           preferredStudio: summary.preferredStudio ?? existing?.preferredStudio,
+          nodeCount: summary.nodeCount ?? existing?.nodeCount,
+          totalMinutes: summary.totalMinutes ?? existing?.totalMinutes,
+          widgetCount: summary.widgetCount ?? existing?.widgetCount,
+          goal: summary.goal ?? existing?.goal,
+          modeWeights: summary.modeWeights ?? existing?.modeWeights,
+          request: summary.request ?? existing?.request,
         });
       }
     }
-    return [...bySlug.values()].sort((a, b) =>
-      (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""),
-    );
-  }, [state]);
+    for (const job of compileJobs) {
+      const existing = bySlug.get(job.slug);
+      const budgetMinutes =
+        job.request.timeBudget.days * job.request.timeBudget.minutesPerDay;
+      bySlug.set(job.slug, {
+        ...existing,
+        slug: job.slug,
+        hasRequest: true,
+        hasManifest:
+          Boolean(existing?.hasManifest) || job.status === "completed",
+        topic: job.request.topic || existing?.topic,
+        preferredStudio:
+          job.request.preferredStudio ?? existing?.preferredStudio,
+        updatedAt:
+          existing?.updatedAt ?? new Date(job.startedAt).toISOString(),
+        totalMinutes: existing?.totalMinutes ?? budgetMinutes,
+        goal: job.request.goal ?? existing?.goal,
+        modeWeights: job.request.modeWeights ?? existing?.modeWeights,
+        request: job.request,
+      });
+    }
+    return [...bySlug.values()].sort((a, b) => {
+      const aRunning = compileJobsBySlug[a.slug]?.status === "running";
+      const bRunning = compileJobsBySlug[b.slug]?.status === "running";
+      if (aRunning && !bRunning) return -1;
+      if (!aRunning && bRunning) return 1;
+      return (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "");
+    });
+  }, [state, compileJobs, compileJobsBySlug]);
 
   const compiledCourses = useMemo(
     () => courses.filter((c) => c.hasManifest),
     [courses],
   );
+  const draftCourses = useMemo(
+    () => courses.filter((c) => !c.hasManifest),
+    [courses],
+  );
+
+  // Hydrate per-course mastery progress for compiled courses
+  useEffect(() => {
+    if (compiledCourses.length === 0) {
+      setProgressBySlug({});
+      return;
+    }
+    let cancelled = false;
+    const storage = getStorageAdapter();
+    void Promise.all(
+      compiledCourses.map(async (course) => {
+        const persisted = await storage
+          .loadCourseState(course.slug)
+          .catch(() => null);
+        const statuses = Object.values(persisted?.mastery ?? {});
+        const rawMastered = statuses.filter(
+          (s) => s === "mastered" || s === "pre-mastered",
+        ).length;
+        const nodeCount = course.nodeCount ?? 0;
+        const masteredCount =
+          nodeCount > 0 ? Math.min(nodeCount, rawMastered) : rawMastered;
+        const inProgressCount = statuses.filter(
+          (s) => s === "in-progress",
+        ).length;
+        const percent =
+          nodeCount > 0 ? Math.round((masteredCount / nodeCount) * 100) : 0;
+        return [
+          course.slug,
+          { masteredCount, inProgressCount, percent },
+        ] as const;
+      }),
+    ).then((pairs) => {
+      if (!cancelled) {
+        setProgressBySlug(Object.fromEntries(pairs));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [compiledCourses]);
+
+  const filteredCourses = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return courses.filter((c) => {
+      if (libraryFilter === "ready" && !c.hasManifest) return false;
+      if (libraryFilter === "drafts" && c.hasManifest) return false;
+      if (!q) return true;
+      const studioLabel =
+        c.preferredStudio && c.preferredStudio in STUDIO_META
+          ? STUDIO_META[c.preferredStudio as keyof typeof STUDIO_META].label
+          : "Editorial Lab";
+      const goalLabel = c.goal ? GOAL_LABELS[c.goal] : "";
+      const haystack = [
+        c.topic ?? fallbackTitleFromSlug(c.slug),
+        studioLabel,
+        goalLabel,
+      ]
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [courses, libraryFilter, searchQuery]);
+
+  const studioTotals = useMemo(() => {
+    let totalMinutes = 0;
+    let totalNodes = 0;
+    let masteredNodes = 0;
+    for (const c of compiledCourses) {
+      totalMinutes += c.totalMinutes ?? 0;
+      totalNodes += c.nodeCount ?? 0;
+      masteredNodes += progressBySlug[c.slug]?.masteredCount ?? 0;
+    }
+    return { totalMinutes, totalNodes, masteredNodes };
+  }, [compiledCourses, progressBySlug]);
 
   const resumeDraftCompile = (course: HomeCourseEntry) => {
-    if (course.request) {
-      saveDraft(draftFromCourseRequest(course.request));
+    const job = compileJobsBySlug[course.slug];
+    const req = job?.request ?? course.request;
+    if (req) {
+      saveDraft(draftFromCourseRequest(req));
     }
     navigate(`/new?resume=${encodeURIComponent(course.slug)}`);
+  };
+
+  const inspectCompileJob = (job: CompileJob) => {
+    saveDraft(draftFromCourseRequest(job.request));
+    navigate(`/new?resume=${encodeURIComponent(job.slug)}`);
   };
 
   const handleExportAtelierArchive = async (slug: string) => {
@@ -231,7 +458,7 @@ function AuthoringHomePage({
       await refreshDesktopCourses();
       setArchiveNotice({
         tone: "pass",
-        message: `Imported "${report.topic ?? report.slug}" (${report.slug}, ${report.widgetCount} widget${report.widgetCount === 1 ? "" : "s"}).`,
+        message: `Imported "${report.topic ?? report.slug}" (${report.widgetCount} widget${report.widgetCount === 1 ? "" : "s"}).`,
       });
     } catch (err) {
       setArchiveNotice({
@@ -259,46 +486,276 @@ function AuthoringHomePage({
   };
 
   const isEmpty = state.status !== "loading" && courses.length === 0;
+  const activeProviderLabel = formatActiveProviderLabel(providerStatus);
 
   return (
-    <main className="al-home">
-      <header className="al-intake__masthead">
-        <span className="al-intake__kicker">Atelier Learn</span>
-        <div className="al-home__head-row">
+    <main className="al-studio-home" data-testid="studio-home">
+      <header className="al-studio-home__header">
+        <div className="al-studio-home__title-block">
+          <span className="al-intake__kicker">
+            {desktopRuntime
+              ? "Atelier Learn · Desktop Studio"
+              : "Atelier Learn · Authoring Studio"}
+          </span>
           <h1 className="al-intake__title">
-            {isEmpty ? "Start your first study studio" : "Your courses"}
+            {isEmpty ? "Start your first study studio" : "Study Studio"}
           </h1>
-          {desktopRuntime ? (
-            <div className="al-home__toolbar">
-              <button
-                type="button"
-                className="al-intake-btn"
-                data-variant="primary"
-                disabled={compiledCourses.length === 0}
-                onClick={() => setExportModalOpen(true)}
-              >
-                Export Static Website
-              </button>
-              <button
-                type="button"
-                className="al-intake-btn"
-                data-variant="ghost"
-                disabled={importingArchive}
-                onClick={() => void handleImportAtelierArchive()}
-              >
-                {importingArchive ? "Importing…" : "Import .atelier"}
-              </button>
-            </div>
-          ) : null}
-        </div>
-        {isEmpty ? (
           <p className="al-intake__lede">
-            Pick a topic, a time budget and a learning mix. The intake writes a
-            request the Curriculum Compiler turns into an interactive course
-            grounded in your own sources.
+            {isEmpty
+              ? "Pick a topic, a time budget, and a learning mix. The Curriculum Compiler synthesizes interactive simulations grounded in your own sources."
+              : "Your local-first library of compiled interactive studios, active simulations, and in-progress drafts."}
           </p>
+        </div>
+
+        {authoringEnabled ? (
+          <div className="al-studio-home__actions">
+            <button
+              type="button"
+              className="al-intake-btn"
+              data-variant="primary"
+              onClick={startCustomCourse}
+            >
+              Create new course
+            </button>
+            <a
+              href={formatRouteHref("/settings")}
+              className="al-intake-btn"
+              onClick={(e) => {
+                e.preventDefault();
+                navigate("/settings");
+              }}
+            >
+              Settings
+            </a>
+            {desktopRuntime ? (
+              <>
+                <button
+                  type="button"
+                  className="al-intake-btn"
+                  data-variant="ghost"
+                  disabled={importingArchive}
+                  onClick={() => void handleImportAtelierArchive()}
+                >
+                  {importingArchive ? "Importing…" : "Import .atelier"}
+                </button>
+                <button
+                  type="button"
+                  className="al-intake-btn"
+                  data-variant="ghost"
+                  disabled={compiledCourses.length === 0}
+                  onClick={() => setExportModalOpen(true)}
+                >
+                  Export Static Website
+                </button>
+              </>
+            ) : null}
+          </div>
         ) : null}
       </header>
+
+      <section
+        className="al-studio-telemetry"
+        aria-label="Studio workspace telemetry"
+      >
+        <div className="al-studio-telemetry__cell">
+          <span className="al-studio-telemetry__label">Compiled studios</span>
+          <span className="al-studio-telemetry__value">
+            {String(compiledCourses.length).padStart(2, "0")}
+          </span>
+        </div>
+        <div className="al-studio-telemetry__cell">
+          <span className="al-studio-telemetry__label">
+            {runningCompileJobs.length > 0 ? "Compiling" : "Drafts"}
+          </span>
+          <span
+            className="al-studio-telemetry__value"
+            data-tone={runningCompileJobs.length > 0 ? "pass" : undefined}
+          >
+            {runningCompileJobs.length > 0
+              ? `${String(runningCompileJobs.length).padStart(2, "0")} active`
+              : String(draftCourses.length).padStart(2, "0")}
+          </span>
+        </div>
+        <div className="al-studio-telemetry__cell">
+          <span className="al-studio-telemetry__label">Mastery</span>
+          <span className="al-studio-telemetry__value">
+            {studioTotals.totalNodes > 0
+              ? `${String(studioTotals.masteredNodes).padStart(2, "0")}/${String(studioTotals.totalNodes).padStart(2, "0")} nodes`
+              : "—"}
+          </span>
+        </div>
+        <div className="al-studio-telemetry__cell">
+          <span className="al-studio-telemetry__label">Library time</span>
+          <span className="al-studio-telemetry__value">
+            {studioTotals.totalMinutes > 0
+              ? `${studioTotals.totalMinutes} min`
+              : "—"}
+          </span>
+        </div>
+        {authoringEnabled ? (
+          <button
+            type="button"
+            className="al-studio-telemetry__cell al-studio-telemetry__cell--interactive"
+            onClick={() => navigate("/settings/ai-provider")}
+            title="Configure AI compiler provider"
+          >
+            <span className="al-studio-telemetry__label">AI Compiler</span>
+            <span
+              className="al-studio-telemetry__value al-studio-telemetry__value--provider"
+              data-testid="home-active-provider"
+            >
+              {activeProviderLabel}
+            </span>
+          </button>
+        ) : null}
+      </section>
+
+      {compileJobs.length > 0 ? (
+        <section
+          className="al-bg-builds"
+          aria-label="Background course compilation"
+          aria-live="polite"
+          data-testid="home-background-builds"
+        >
+          {compileJobs.map((job) => {
+            const stateAttr =
+              job.status === "failed"
+                ? "error"
+                : job.status === "cancelled"
+                  ? "cancelled"
+                  : job.status === "completed"
+                    ? "done"
+                    : "running";
+            const statusText =
+              job.status === "running"
+                ? `COMPILING · ${COMPILE_PHASE_LABELS[job.phase]}`
+                : job.status === "completed"
+                  ? "READY · COMPILE COMPLETE"
+                  : job.status === "cancelled"
+                    ? "CANCELLED"
+                    : "COMPILE FAILED";
+            return (
+              <div
+                key={job.slug}
+                className="al-bg-build"
+                data-state={stateAttr}
+                data-testid={`bg-compile-job-${job.slug}`}
+              >
+                <div className="al-bg-build__head">
+                  <div className="al-bg-build__title-row">
+                    <span
+                      className="al-compile-panel__beacon"
+                      data-state={stateAttr}
+                      aria-hidden="true"
+                    />
+                    <span className="al-bg-build__status">{statusText}</span>
+                    <strong className="al-bg-build__topic">
+                      {job.request.topic}
+                    </strong>
+                  </div>
+                  <div className="al-bg-build__metrics">
+                    <span>
+                      {formatCompileElapsed(
+                        job.startedAt,
+                        job.finishedAt ?? nowMs,
+                      )}
+                    </span>
+                    <span>{String(job.percent).padStart(2, "0")}%</span>
+                  </div>
+                </div>
+
+                <div
+                  className="al-compile-progress"
+                  role="progressbar"
+                  aria-label={`${job.request.topic} compilation progress`}
+                  aria-valuenow={job.percent}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                >
+                  <div
+                    className="al-compile-progress__fill"
+                    data-state={stateAttr}
+                    style={{ width: `${job.percent}%` }}
+                  />
+                  {job.status === "running" ? (
+                    <span
+                      className="al-compile-progress__shuttle"
+                      aria-hidden="true"
+                    />
+                  ) : null}
+                </div>
+
+                <div className="al-bg-build__foot">
+                  <span className="al-bg-build__msg">{job.latestMessage}</span>
+                  <div className="al-bg-build__actions">
+                    {job.status === "running" ? (
+                      <>
+                        <button
+                          type="button"
+                          className="al-intake-btn"
+                          data-variant="secondary"
+                          onClick={() => inspectCompileJob(job)}
+                        >
+                          View progress →
+                        </button>
+                        <button
+                          type="button"
+                          className="al-intake-btn"
+                          data-variant="ghost"
+                          onClick={() => cancelBackgroundCompile(job.slug)}
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    ) : job.status === "completed" ? (
+                      <>
+                        <a
+                          href={formatRouteHref(`/course/${job.slug}`)}
+                          className="al-intake-btn"
+                          data-variant="primary"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            navigate(`/course/${job.slug}`);
+                          }}
+                        >
+                          Open studio →
+                        </a>
+                        <button
+                          type="button"
+                          className="al-intake-btn"
+                          data-variant="ghost"
+                          onClick={() => dismissCompileJob(job.slug)}
+                        >
+                          Dismiss
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className="al-intake-btn"
+                          data-variant="secondary"
+                          onClick={() => inspectCompileJob(job)}
+                        >
+                          Inspect logs →
+                        </button>
+                        <button
+                          type="button"
+                          className="al-intake-btn"
+                          data-variant="ghost"
+                          onClick={() => dismissCompileJob(job.slug)}
+                        >
+                          Dismiss
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </section>
+      ) : null}
 
       {archiveNotice ? (
         <div
@@ -333,7 +790,7 @@ function AuthoringHomePage({
       ) : null}
 
       {state.status === "loading" && courses.length === 0 ? (
-        <p className="al-intake-hint">Loading courses…</p>
+        <p className="al-intake-hint">Loading studio library…</p>
       ) : null}
       {state.status === "error" && courses.length === 0 ? (
         <p className="al-intake-hint" data-tone="fail">
@@ -342,116 +799,352 @@ function AuthoringHomePage({
       ) : null}
 
       {courses.length > 0 ? (
-        <ul className="al-home__list">
-          {courses.map((c) => (
-            <li key={c.slug} className="al-home__item">
-              {c.hasManifest ? (
-                <a
-                  href={formatRouteHref(`/course/${c.slug}`)}
-                  className="al-home__slug al-home__link"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigate(`/course/${c.slug}`);
-                  }}
+        <section
+          className="al-studio-shelf"
+          aria-labelledby="studio-library-heading"
+        >
+          <div className="al-studio-shelf__head">
+            <h2 id="studio-library-heading" className="al-intake__h2">
+              <span className="al-intake__h2-idx">01</span> Library
+            </h2>
+            {courses.length > 1 ? (
+              <div className="al-studio-shelf__controls">
+                <input
+                  type="search"
+                  className="al-intake-input al-studio-shelf__search"
+                  aria-label="Filter courses"
+                  placeholder="Filter by title, studio, or goal…"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                />
+                <div
+                  className="al-academy__filters"
+                  role="group"
+                  aria-label="Filter library status"
                 >
-                  {c.slug}
-                </a>
-              ) : (
-                <span className="al-home__slug">{c.slug}</span>
-              )}
-              <span className="al-home__topic">{c.topic ?? "—"}</span>
-              <span className="al-home__meta">
-                {c.preferredStudio && c.preferredStudio in STUDIO_META
-                  ? STUDIO_META[c.preferredStudio as keyof typeof STUDIO_META]
-                      .label
-                  : "Editorial Lab"}
-              </span>
-              <div className="al-home__row-actions">
-                {desktopRuntime ? (
-                  <button
-                    type="button"
-                    className="al-intake-btn al-home__archive-btn"
-                    data-variant="ghost"
-                    disabled={archiveBusySlug === c.slug}
-                    onClick={() => void handleExportAtelierArchive(c.slug)}
-                  >
-                    {archiveBusySlug === c.slug
-                      ? "Archiving…"
-                      : "Export .atelier"}
-                  </button>
-                ) : null}
-                {c.hasManifest ? (
-                  <a
-                    href={formatRouteHref(`/course/${c.slug}`)}
-                    className="al-intake-badge al-home__open"
-                    data-tone="pass"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      navigate(`/course/${c.slug}`);
-                    }}
-                  >
-                    Open studio →
-                  </a>
-                ) : c.request && authoringEnabled ? (
-                  <button
-                    type="button"
-                    className="al-intake-badge al-home__open"
-                    data-tone="pending"
-                    onClick={() => resumeDraftCompile(c)}
-                  >
-                    {c.widgetCount && c.widgetCount > 0
-                      ? `${c.widgetCount} widget${c.widgetCount === 1 ? "" : "s"} · Resume compile →`
-                      : "Resume compile →"}
-                  </button>
-                ) : (
-                  <span className="al-intake-badge" data-tone="pending">
-                    Awaiting compile
-                  </span>
-                )}
+                  {(
+                    [
+                      ["all", "All"],
+                      ["ready", "Ready"],
+                      ["drafts", "Drafts"],
+                    ] as const
+                  ).map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      className="al-academy__filter-btn"
+                      data-active={libraryFilter === value ? "true" : "false"}
+                      onClick={() => setLibraryFilter(value)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </li>
-          ))}
-        </ul>
+            ) : null}
+          </div>
+
+          {filteredCourses.length === 0 ? (
+            <p className="al-intake-hint">
+              No courses match “{searchQuery.trim() || libraryFilter}”.
+            </p>
+          ) : (
+            <ul
+              className="al-studio-grid"
+              data-testid="studio-course-grid"
+            >
+              {filteredCourses.map((c) => {
+                const title = c.topic?.trim() || fallbackTitleFromSlug(c.slug);
+                const studioLabel =
+                  c.preferredStudio && c.preferredStudio in STUDIO_META
+                    ? STUDIO_META[c.preferredStudio as keyof typeof STUDIO_META]
+                        .label
+                    : "Editorial Lab";
+                const updatedLabel = formatUpdatedDate(c.updatedAt);
+                const progress = progressBySlug[c.slug];
+                const job = compileJobsBySlug[c.slug];
+                const isCompilingCard = job?.status === "running";
+
+                return (
+                  <li
+                    key={c.slug}
+                    className="al-studio-card"
+                    data-status={
+                      isCompilingCard
+                        ? "compiling"
+                        : c.hasManifest
+                          ? "ready"
+                          : "draft"
+                    }
+                    data-testid={`studio-course-${c.slug}`}
+                  >
+                    <div className="al-studio-card__top">
+                      {isCompilingCard && job ? (
+                        <span
+                          className="al-intake-badge al-studio-card__compiling-badge"
+                          data-tone="pass"
+                        >
+                          <span
+                            className="al-compile-panel__beacon"
+                            data-state="running"
+                            aria-hidden="true"
+                          />
+                          Compiling · {String(job.percent).padStart(2, "0")}%
+                        </span>
+                      ) : (
+                        <span
+                          className="al-intake-badge"
+                          data-tone={c.hasManifest ? "pass" : "pending"}
+                        >
+                          {c.hasManifest ? "Ready" : "Draft"}
+                        </span>
+                      )}
+                      <span className="al-studio-card__studio">
+                        {studioLabel}
+                      </span>
+                      {isCompilingCard && job ? (
+                        <span className="al-studio-card__date">
+                          {formatCompileElapsed(job.startedAt, nowMs)}
+                        </span>
+                      ) : updatedLabel ? (
+                        <span className="al-studio-card__date">
+                          {updatedLabel}
+                        </span>
+                      ) : null}
+                    </div>
+
+                    <h3 className="al-studio-card__title">
+                      {isCompilingCard ? (
+                        <button
+                          type="button"
+                          className="al-studio-card__title-link al-studio-card__title-btn"
+                          onClick={() => resumeDraftCompile(c)}
+                        >
+                          {title}
+                        </button>
+                      ) : c.hasManifest ? (
+                        <a
+                          href={formatRouteHref(`/course/${c.slug}`)}
+                          className="al-studio-card__title-link"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            navigate(`/course/${c.slug}`);
+                          }}
+                        >
+                          {title}
+                        </a>
+                      ) : c.request && authoringEnabled ? (
+                        <button
+                          type="button"
+                          className="al-studio-card__title-link al-studio-card__title-btn"
+                          onClick={() => resumeDraftCompile(c)}
+                        >
+                          {title}
+                        </button>
+                      ) : (
+                        <span>{title}</span>
+                      )}
+                    </h3>
+
+                    <div className="al-studio-card__meta">
+                      {c.goal ? (
+                        <span className="al-studio-card__goal">
+                          {GOAL_LABELS[c.goal]}
+                        </span>
+                      ) : null}
+                      {c.totalMinutes ? (
+                        <span>{c.totalMinutes} min</span>
+                      ) : null}
+                      {typeof c.nodeCount === "number" && c.nodeCount > 0 ? (
+                        <span>
+                          {String(c.nodeCount).padStart(2, "0")}{" "}
+                          {c.nodeCount === 1 ? "node" : "nodes"}
+                        </span>
+                      ) : null}
+                      {typeof c.widgetCount === "number" &&
+                      c.widgetCount > 0 ? (
+                        <span>
+                          {String(c.widgetCount).padStart(2, "0")}{" "}
+                          {c.widgetCount === 1 ? "simulation" : "simulations"}
+                        </span>
+                      ) : null}
+                    </div>
+
+                    {isCompilingCard && job ? (
+                      <div className="al-studio-card__compile">
+                        <div className="al-studio-card__progress-row">
+                          <span>{COMPILE_PHASE_LABELS[job.phase]}</span>
+                          <span>{String(job.percent).padStart(2, "0")}%</span>
+                        </div>
+                        <div
+                          className="al-compile-progress"
+                          role="progressbar"
+                          aria-label={`${title} live compile progress`}
+                          aria-valuenow={job.percent}
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                        >
+                          <div
+                            className="al-compile-progress__fill"
+                            data-state="running"
+                            style={{ width: `${job.percent}%` }}
+                          />
+                          <span
+                            className="al-compile-progress__shuttle"
+                            aria-hidden="true"
+                          />
+                        </div>
+                        <span className="al-studio-card__compile-msg">
+                          {job.latestMessage}
+                        </span>
+                      </div>
+                    ) : c.hasManifest &&
+                      typeof c.nodeCount === "number" &&
+                      c.nodeCount > 0 &&
+                      progress ? (
+                      <div className="al-studio-card__progress">
+                        <div className="al-studio-card__progress-row">
+                          <span>Mastery</span>
+                          <span>
+                            {String(progress.masteredCount).padStart(2, "0")}/
+                            {String(c.nodeCount).padStart(2, "0")} (
+                            {progress.percent}%)
+                          </span>
+                        </div>
+                        <div
+                          className="al-studio-card__bar"
+                          role="progressbar"
+                          aria-label={`${title} mastery progress`}
+                          aria-valuenow={progress.percent}
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                        >
+                          <div
+                            className="al-studio-card__bar-fill"
+                            style={{ width: `${progress.percent}%` }}
+                          />
+                        </div>
+                      </div>
+                    ) : null}
+
+                    <div className="al-studio-card__footer">
+                      {isCompilingCard ? (
+                        <button
+                          type="button"
+                          className="al-intake-btn"
+                          data-variant="secondary"
+                          onClick={() => resumeDraftCompile(c)}
+                        >
+                          View progress →
+                        </button>
+                      ) : c.hasManifest ? (
+                        <a
+                          href={formatRouteHref(`/course/${c.slug}`)}
+                          className="al-intake-btn"
+                          data-variant="primary"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            navigate(`/course/${c.slug}`);
+                          }}
+                        >
+                          Open studio →
+                        </a>
+                      ) : c.request && authoringEnabled ? (
+                        <button
+                          type="button"
+                          className="al-intake-badge al-home__open"
+                          data-tone="pending"
+                          onClick={() => resumeDraftCompile(c)}
+                        >
+                          {c.widgetCount && c.widgetCount > 0
+                            ? `${c.widgetCount} widget${c.widgetCount === 1 ? "" : "s"} · Resume compile →`
+                            : "Resume compile →"}
+                        </button>
+                      ) : (
+                        <span className="al-intake-badge" data-tone="pending">
+                          Awaiting compile
+                        </span>
+                      )}
+
+                      {isCompilingCard ? (
+                        <button
+                          type="button"
+                          className="al-intake-btn al-home__archive-btn"
+                          data-variant="ghost"
+                          onClick={() => cancelBackgroundCompile(c.slug)}
+                        >
+                          Cancel
+                        </button>
+                      ) : desktopRuntime ? (
+                        <button
+                          type="button"
+                          className="al-intake-btn al-home__archive-btn"
+                          data-variant="ghost"
+                          disabled={archiveBusySlug === c.slug}
+                          onClick={() => void handleExportAtelierArchive(c.slug)}
+                        >
+                          {archiveBusySlug === c.slug
+                            ? "Archiving…"
+                            : "Export .atelier"}
+                        </button>
+                      ) : null}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
       ) : null}
 
       {authoringEnabled ? (
-        <section className="al-home__cta" aria-labelledby="home-cta-h">
-          <h2 id="home-cta-h" className="al-intake__h2">
-            {isEmpty ? "Quick start from a learning mix" : "New study studio"}
-          </h2>
-          <div className="al-intake-presets">
+        <section
+          className="al-studio-shelf"
+          aria-labelledby="home-cta-h"
+        >
+          <div className="al-studio-shelf__head">
+            <h2 id="home-cta-h" className="al-intake__h2">
+              <span className="al-intake__h2-idx">
+                {courses.length > 0 ? "02" : "01"}
+              </span>{" "}
+              {isEmpty
+                ? "Quick start from a learning mix"
+                : "Quick-start studio presets"}
+            </h2>
+          </div>
+
+          <div className="al-studio-presets">
             {MODE_PRESETS.map((p) => (
               <button
                 key={p.id}
                 type="button"
-                className="al-intake-preset"
+                className="al-studio-preset"
                 onClick={() => startWithPreset(p.id)}
               >
                 <span className="al-intake-preset__label">{p.label}</span>
                 <span className="al-intake-preset__blurb">{p.blurb}</span>
+                <span
+                  className="al-studio-preset__mix"
+                  aria-hidden="true"
+                >
+                  {MODE_IDS.map((modeId) => {
+                    const weight = p.weights[modeId] ?? 0;
+                    if (weight <= 0) return null;
+                    return (
+                      <span
+                        key={modeId}
+                        className="al-intake-stack__seg"
+                        data-mode-id={modeId}
+                        style={{ flexGrow: weight }}
+                      />
+                    );
+                  })}
+                </span>
               </button>
             ))}
           </div>
-          <div className="al-intake-actions">
-            <button
-              type="button"
-              className="al-intake-btn"
-              data-variant="primary"
-              onClick={startCustomCourse}
-            >
-              Configure a custom course
-            </button>
-            <a
-              href={formatRouteHref("/settings")}
-              className="al-intake-btn"
-              data-variant="ghost"
-              onClick={(e) => {
-                e.preventDefault();
-                navigate("/settings");
-              }}
-            >
-              MCP settings
-            </a>
+
+          <footer className="al-studio-home__footer">
             <a
               href={formatRouteHref("/kitchen-sink")}
               className="al-intake-btn"
@@ -463,7 +1156,7 @@ function AuthoringHomePage({
             >
               Primitives kitchen sink
             </a>
-          </div>
+          </footer>
         </section>
       ) : null}
 

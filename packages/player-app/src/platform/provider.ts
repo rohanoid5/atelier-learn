@@ -2,8 +2,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { isDesktopRuntime } from "./runtime";
 import type { TauriInvokeFn } from "./compiler";
 
-export type AuthMode = "github-copilot" | "byok";
+export type CliAgentMode = "claude" | "opencode" | "codex";
+export type AuthMode = "github-copilot" | CliAgentMode | "byok";
 export type ByokProviderKind = "anthropic" | "openai" | "gemini" | "ollama";
+
+export function isCliAgentMode(mode: AuthMode): mode is CliAgentMode {
+  return mode === "claude" || mode === "opencode" || mode === "codex";
+}
 
 export interface ProviderSettings {
   authMode: AuthMode;
@@ -28,11 +33,101 @@ export interface CopilotAuthStatus {
   statusMessage: string;
 }
 
+export interface CliAgentStatus {
+  cliFound: boolean;
+  cliPath?: string | null;
+  version?: string | null;
+  authenticated: boolean;
+  statusMessage: string;
+  installHint: string;
+}
+
 export interface ProviderStatusResponse {
   settings: ProviderSettings;
   hasStoredSecret: boolean;
   storedSecretAccount: string;
   copilot: CopilotAuthStatus;
+  claude?: CliAgentStatus;
+  opencode?: CliAgentStatus;
+  codex?: CliAgentStatus;
+}
+
+export const CLI_AGENT_META: Record<
+  CliAgentMode,
+  {
+    label: string;
+    shortHint: string;
+    binary: string;
+    keychainAccount: string;
+    defaultModel: string;
+    modelPlaceholder: string;
+    installHint: string;
+    supportsOptionalApiKey: boolean;
+    apiKeyLabel: string;
+    apiKeyPlaceholder: string;
+  }
+> = {
+  claude: {
+    label: "Claude Code",
+    shortHint: "Local claude CLI agent",
+    binary: "claude",
+    keychainAccount: "cli:claude",
+    defaultModel: "claude-sonnet-4-5",
+    modelPlaceholder: "claude-sonnet-4-5 or sonnet",
+    installHint: "npm i -g @anthropic-ai/claude-code",
+    supportsOptionalApiKey: true,
+    apiKeyLabel: "Optional ANTHROPIC_API_KEY (leave blank for local Claude login)",
+    apiKeyPlaceholder: "sk-ant-... (optional)",
+  },
+  opencode: {
+    label: "OpenCode",
+    shortHint: "Local opencode CLI agent",
+    binary: "opencode",
+    keychainAccount: "cli:opencode",
+    defaultModel: "",
+    modelPlaceholder: "provider/model (or blank for OpenCode default)",
+    installHint: "npm i -g opencode-ai",
+    supportsOptionalApiKey: false,
+    apiKeyLabel: "Managed via opencode auth login",
+    apiKeyPlaceholder: "",
+  },
+  codex: {
+    label: "Codex",
+    shortHint: "Local codex CLI agent",
+    binary: "codex",
+    keychainAccount: "cli:codex",
+    defaultModel: "gpt-5.3-codex",
+    modelPlaceholder: "gpt-5.3-codex",
+    installHint: "npm i -g @openai/codex",
+    supportsOptionalApiKey: true,
+    apiKeyLabel: "Optional OPENAI_API_KEY (leave blank for local Codex login)",
+    apiKeyPlaceholder: "sk-... (optional)",
+  },
+};
+
+export function formatActiveProviderLabel(
+  status: ProviderStatusResponse | null,
+): string {
+  if (!status) return "Loading…";
+  const { authMode, byokProvider, model } = status.settings;
+  const trimmedModel = model.trim();
+  if (authMode === "github-copilot") {
+    if (status.copilot.authenticated) {
+      const user = status.copilot.login ? ` (@${status.copilot.login})` : "";
+      return `GitHub Copilot${user}${trimmedModel ? ` · ${trimmedModel}` : ""}`;
+    }
+    return "GitHub Copilot (sign-in required)";
+  }
+  if (isCliAgentMode(authMode)) {
+    const meta = CLI_AGENT_META[authMode];
+    const cliStatus = status[authMode];
+    const modelSuffix = trimmedModel ? ` · ${trimmedModel}` : "";
+    if (cliStatus && !cliStatus.cliFound) {
+      return `${meta.label} (CLI not installed)`;
+    }
+    return `${meta.label}${modelSuffix}`;
+  }
+  return `${BYOK_PROVIDER_DEFAULTS[byokProvider].label} · ${trimmedModel || BYOK_PROVIDER_DEFAULTS[byokProvider].defaultModel}`;
 }
 
 export interface CopilotOAuthResult {
@@ -180,19 +275,35 @@ export class BrowserDevAiProviderAdapter implements AiProviderAdapter {
   };
 
   async getStatus(): Promise<ProviderStatusResponse> {
+    const account =
+      this.settings.authMode === "github-copilot"
+        ? "github-copilot:oauth"
+        : isCliAgentMode(this.settings.authMode)
+          ? CLI_AGENT_META[this.settings.authMode].keychainAccount
+          : `byok:${this.settings.byokProvider}`;
+
+    const devCliStatus = (kind: CliAgentMode): CliAgentStatus => ({
+      cliFound: false,
+      cliPath: null,
+      version: null,
+      authenticated: false,
+      statusMessage: `${CLI_AGENT_META[kind].label} CLI subprocess execution requires the Tauri v2 Desktop shell (\`pnpm tauri:dev\`).`,
+      installHint: CLI_AGENT_META[kind].installHint,
+    });
+
     return {
       settings: this.settings,
       hasStoredSecret: false,
-      storedSecretAccount:
-        this.settings.authMode === "github-copilot"
-          ? "github-copilot:oauth"
-          : `byok:${this.settings.byokProvider}`,
+      storedSecretAccount: account,
       copilot: {
         cliFound: false,
         authenticated: false,
         statusMessage:
           "OS Keychain vault and Copilot subprocess SDK require the Tauri v2 Desktop shell (`pnpm tauri:dev`).",
       },
+      claude: devCliStatus("claude"),
+      opencode: devCliStatus("opencode"),
+      codex: devCliStatus("codex"),
     };
   }
 
@@ -225,6 +336,26 @@ export class BrowserDevAiProviderAdapter implements AiProviderAdapter {
       return [
         { id: "claude-sonnet-4.5", name: "Claude Sonnet 4.5" },
         { id: "gpt-5.4", name: "GPT-5.4" },
+      ];
+    }
+    if (request.authMode === "claude") {
+      return [
+        { id: "claude-sonnet-4-5", name: "Claude Sonnet 4.5" },
+        { id: "claude-opus-4-6", name: "Claude Opus 4.6" },
+        { id: "sonnet", name: "sonnet (Claude Code alias)" },
+      ];
+    }
+    if (request.authMode === "opencode") {
+      return [
+        { id: "opencode/big-pickle", name: "opencode/big-pickle" },
+        { id: "anthropic/claude-sonnet-4-5", name: "anthropic/claude-sonnet-4-5" },
+      ];
+    }
+    if (request.authMode === "codex") {
+      return [
+        { id: "gpt-5.3-codex", name: "GPT-5.3 Codex" },
+        { id: "gpt-5.4", name: "GPT-5.4" },
+        { id: "o4-mini", name: "o4-mini" },
       ];
     }
     const def = BYOK_PROVIDER_DEFAULTS[request.byokProvider];

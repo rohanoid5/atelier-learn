@@ -11,13 +11,14 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::watch;
 
 use crate::manifest_schema::{validate_course_artifacts, CourseManifest, CourseRequest};
 use crate::vault::{
-    find_binary_on_path, load_provider_settings, AuthMode, ByokProviderKind, ProviderSettings,
-    SecretStore,
+    find_binary_on_path, load_provider_settings, AuthMode, ByokProviderKind, CliAgentKind,
+    ProviderSettings, SecretStore,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -608,8 +609,130 @@ pub fn parse_byok_models_response(
     out
 }
 
-/// Fetches available models for either GitHub Copilot (via crash-isolated SDK)
-/// or BYOK providers (Anthropic, OpenAI, Gemini/compatible, Local Ollama).
+/// Parses line-oriented `provider/model` output from `opencode models`.
+pub fn parse_opencode_models_output(raw: &str) -> Vec<ProviderModelOption> {
+    let mut out = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.contains(' ') {
+            continue;
+        }
+        let category = trimmed
+            .split_once('/')
+            .map(|(provider, _)| provider.to_string());
+        out.push(ProviderModelOption {
+            id: trimmed.to_string(),
+            name: trimmed.to_string(),
+            category,
+        });
+    }
+    out.sort_by(|a, b| a.id.cmp(&b.id));
+    out.dedup_by(|a, b| a.id == b.id);
+    out
+}
+
+pub fn curated_cli_models(kind: CliAgentKind) -> Vec<ProviderModelOption> {
+    match kind {
+        CliAgentKind::Claude => vec![
+            ProviderModelOption {
+                id: "claude-sonnet-4-5".to_string(),
+                name: "Claude Sonnet 4.5".to_string(),
+                category: Some("claude".to_string()),
+            },
+            ProviderModelOption {
+                id: "claude-opus-4-6".to_string(),
+                name: "Claude Opus 4.6".to_string(),
+                category: Some("claude".to_string()),
+            },
+            ProviderModelOption {
+                id: "claude-haiku-4-5".to_string(),
+                name: "Claude Haiku 4.5".to_string(),
+                category: Some("claude".to_string()),
+            },
+            ProviderModelOption {
+                id: "sonnet".to_string(),
+                name: "sonnet (Claude Code alias)".to_string(),
+                category: Some("alias".to_string()),
+            },
+            ProviderModelOption {
+                id: "opus".to_string(),
+                name: "opus (Claude Code alias)".to_string(),
+                category: Some("alias".to_string()),
+            },
+            ProviderModelOption {
+                id: "haiku".to_string(),
+                name: "haiku (Claude Code alias)".to_string(),
+                category: Some("alias".to_string()),
+            },
+        ],
+        CliAgentKind::Opencode => Vec::new(),
+        CliAgentKind::Codex => vec![
+            ProviderModelOption {
+                id: "gpt-5.3-codex".to_string(),
+                name: "GPT-5.3 Codex".to_string(),
+                category: Some("codex".to_string()),
+            },
+            ProviderModelOption {
+                id: "gpt-5.4".to_string(),
+                name: "GPT-5.4".to_string(),
+                category: Some("codex".to_string()),
+            },
+            ProviderModelOption {
+                id: "gpt-5.2-codex".to_string(),
+                name: "GPT-5.2 Codex".to_string(),
+                category: Some("codex".to_string()),
+            },
+            ProviderModelOption {
+                id: "o4-mini".to_string(),
+                name: "o4-mini".to_string(),
+                category: Some("reasoning".to_string()),
+            },
+            ProviderModelOption {
+                id: "o3".to_string(),
+                name: "o3".to_string(),
+                category: Some("reasoning".to_string()),
+            },
+            ProviderModelOption {
+                id: "gpt-4.1".to_string(),
+                name: "GPT-4.1".to_string(),
+                category: Some("general".to_string()),
+            },
+        ],
+    }
+}
+
+async fn list_opencode_cli_models(cli_path: &Path) -> Result<Vec<ProviderModelOption>, String> {
+    let fut = async {
+        let output = Command::new(cli_path)
+            .arg("models")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .output()
+            .await
+            .map_err(|e| format!("Failed to invoke `opencode models`: {e}"))?;
+
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(format!(
+                "`opencode models` exited with {}: {}",
+                output.status,
+                stderr.trim()
+            ));
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        Ok(parse_opencode_models_output(&stdout))
+    };
+
+    tokio::time::timeout(Duration::from_secs(12), fut)
+        .await
+        .map_err(|_| "Timed out fetching models from OpenCode CLI (`opencode models`).".to_string())
+        .and_then(|inner| inner)
+}
+
+/// Fetches available models for GitHub Copilot, local agent CLIs (Claude Code,
+/// OpenCode, Codex), or BYOK HTTP providers.
 pub async fn list_available_models(
     req: &ListModelsRequest,
     store: &dyn SecretStore,
@@ -617,7 +740,7 @@ pub async fn list_available_models(
     match req.auth_mode {
         AuthMode::GithubCopilot => {
             let copilot_bin = find_binary_on_path("copilot").ok_or_else(|| {
-                "Copilot CLI (`copilot`) not found on PATH. Install it or switch to BYOK."
+                "Copilot CLI (`copilot`) not found on PATH. Install it or choose another provider."
                     .to_string()
             })?;
             let token = req
@@ -628,6 +751,104 @@ pub async fn list_available_models(
                 .map(ToString::to_string)
                 .or_else(|| store.get_secret("github-copilot:oauth").ok().flatten());
             list_copilot_sdk_models(&copilot_bin, token.as_deref()).await
+        }
+        AuthMode::Claude => {
+            let api_key = req
+                .api_key
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string)
+                .or_else(|| {
+                    store
+                        .get_secret(CliAgentKind::Claude.keychain_account())
+                        .ok()
+                        .flatten()
+                })
+                .or_else(|| std::env::var("ANTHROPIC_API_KEY").ok())
+                .filter(|s| !s.trim().is_empty());
+
+            let mut out = curated_cli_models(CliAgentKind::Claude);
+            if let Some(key) = api_key {
+                if let Ok(http) = reqwest::Client::builder()
+                    .timeout(Duration::from_secs(10))
+                    .build()
+                {
+                    if let Ok(res) = http
+                        .get("https://api.anthropic.com/v1/models")
+                        .header("x-api-key", key.trim())
+                        .header("anthropic-version", "2023-06-01")
+                        .send()
+                        .await
+                    {
+                        if res.status().is_success() {
+                            if let Ok(body) = res.json::<serde_json::Value>().await {
+                                for m in parse_byok_models_response(ByokProviderKind::Anthropic, &body) {
+                                    if !out.iter().any(|existing| existing.id == m.id) {
+                                        out.push(m);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(out)
+        }
+        AuthMode::Opencode => {
+            let opencode_bin = find_binary_on_path("opencode").ok_or_else(|| {
+                "OpenCode CLI (`opencode`) not found on PATH. Install it with `npm i -g opencode-ai`."
+                    .to_string()
+            })?;
+            list_opencode_cli_models(&opencode_bin).await
+        }
+        AuthMode::Codex => {
+            let api_key = req
+                .api_key
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string)
+                .or_else(|| {
+                    store
+                        .get_secret(CliAgentKind::Codex.keychain_account())
+                        .ok()
+                        .flatten()
+                })
+                .or_else(|| std::env::var("OPENAI_API_KEY").ok())
+                .filter(|s| !s.trim().is_empty());
+
+            let mut out = curated_cli_models(CliAgentKind::Codex);
+            if let Some(key) = api_key {
+                if let Ok(http) = reqwest::Client::builder()
+                    .timeout(Duration::from_secs(10))
+                    .build()
+                {
+                    if let Ok(res) = http
+                        .get("https://api.openai.com/v1/models")
+                        .bearer_auth(key.trim())
+                        .send()
+                        .await
+                    {
+                        if res.status().is_success() {
+                            if let Ok(body) = res.json::<serde_json::Value>().await {
+                                for m in parse_byok_models_response(ByokProviderKind::Openai, &body) {
+                                    let id_lower = m.id.to_ascii_lowercase();
+                                    let relevant = id_lower.contains("codex")
+                                        || id_lower.starts_with("gpt-5")
+                                        || id_lower.starts_with("gpt-4.1")
+                                        || id_lower.starts_with("o3")
+                                        || id_lower.starts_with("o4");
+                                    if relevant && !out.iter().any(|existing| existing.id == m.id) {
+                                        out.push(m);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(out)
         }
         AuthMode::Byok => {
             let provider = req.byok_provider;
@@ -800,39 +1021,107 @@ impl CompilerAgentBackend for CopilotSdkBackend {
 }
 
 // ---------------------------------------------------------------------------
-// 2. Optional CLI Subprocess Fallback Backend (`opencode` / `copilot` CLI)
+// 2. Crash-Isolated Local Agent CLI Backend (`claude`, `opencode`, `codex`)
 // ---------------------------------------------------------------------------
 
-pub struct CliFallbackBackend {
-    binary_name: String,
-    binary_path: PathBuf,
-}
-
-impl CliFallbackBackend {
-    pub fn discover() -> Option<Self> {
-        for bin in ["opencode", "copilot"] {
-            if let Some(path) = find_binary_on_path(bin) {
-                return Some(Self {
-                    binary_name: bin.to_string(),
-                    binary_path: path,
-                });
+/// Builds the non-interactive subprocess CLI arguments and whether the prompt
+/// should be piped over `stdin` instead of passed as a positional argument.
+pub fn build_cli_agent_command_args(
+    kind: CliAgentKind,
+    model: Option<&str>,
+    prompt: &str,
+) -> (Vec<String>, bool) {
+    let model = model.map(str::trim).filter(|m| !m.is_empty());
+    match kind {
+        CliAgentKind::Claude => {
+            let mut args = vec![
+                "-p".to_string(),
+                "--output-format".to_string(),
+                "text".to_string(),
+                "--permission-mode".to_string(),
+                "bypassPermissions".to_string(),
+            ];
+            if let Some(m) = model {
+                args.push("--model".to_string());
+                args.push(m.to_string());
             }
+            (args, true)
         }
-        None
+        CliAgentKind::Opencode => {
+            let mut args = vec![
+                "run".to_string(),
+                "--auto".to_string(),
+                "--archived".to_string(),
+            ];
+            if let Some(m) = model {
+                args.push("--model".to_string());
+                args.push(m.to_string());
+            }
+            args.push(prompt.to_string());
+            (args, false)
+        }
+        CliAgentKind::Codex => {
+            let mut args = vec![
+                "exec".to_string(),
+                "--full-auto".to_string(),
+                "--color".to_string(),
+                "never".to_string(),
+                "--skip-git-repo-check".to_string(),
+            ];
+            if let Some(m) = model {
+                args.push("--model".to_string());
+                args.push(m.to_string());
+            }
+            args.push("-".to_string());
+            (args, true)
+        }
     }
 }
 
-struct CliFallbackSession {
-    binary_name: String,
+pub struct AgentCliBackend {
+    kind: CliAgentKind,
+    binary_path: PathBuf,
+    default_model: Option<String>,
+    api_key: Option<String>,
+}
+
+impl AgentCliBackend {
+    pub fn new(
+        kind: CliAgentKind,
+        binary_path: PathBuf,
+        default_model: Option<String>,
+        api_key: Option<String>,
+    ) -> Self {
+        Self {
+            kind,
+            binary_path,
+            default_model,
+            api_key,
+        }
+    }
+}
+
+struct AgentCliSession {
+    kind: CliAgentKind,
     binary_path: PathBuf,
     working_dir: PathBuf,
     system_prompt: String,
+    model: Option<String>,
+    api_key: Option<String>,
     history: Vec<(String, String)>,
 }
 
 #[async_trait]
-impl CompilerSession for CliFallbackSession {
+impl CompilerSession for AgentCliSession {
     async fn send_turn(&mut self, prompt: &str) -> Result<String, String> {
+        self.send_turn_with_activity(prompt, None).await
+    }
+
+    async fn send_turn_with_activity(
+        &mut self,
+        prompt: &str,
+        activity_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
+    ) -> Result<String, String> {
         let mut combined_prompt = format!("{}\n\n", self.system_prompt);
         for (user_msg, assistant_msg) in &self.history {
             combined_prompt.push_str(&format!(
@@ -841,36 +1130,125 @@ impl CompilerSession for CliFallbackSession {
         }
         combined_prompt.push_str(prompt);
 
+        let (args, use_stdin) =
+            build_cli_agent_command_args(self.kind, self.model.as_deref(), &combined_prompt);
+
         let mut cmd = Command::new(&self.binary_path);
-        cmd.current_dir(&self.working_dir)
+        cmd.args(&args)
+            .current_dir(&self.working_dir)
+            .stdin(if use_stdin {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
 
-        if self.binary_name == "opencode" {
-            cmd.args(["run", &combined_prompt]);
-        } else {
-            cmd.args(["-p", &combined_prompt]);
+        if let (Some(env_name), Some(key)) = (self.kind.env_api_key_name(), self.api_key.as_deref())
+        {
+            if !key.trim().is_empty() {
+                cmd.env(env_name, key.trim());
+            }
         }
 
-        let output = cmd
-            .output()
-            .await
-            .map_err(|e| format!("Failed to execute {} CLI fallback: {e}", self.binary_name))?;
-
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(format!(
-                "{} CLI fallback exited with {}: {}",
-                self.binary_name,
-                output.status,
-                stderr.trim()
+        if let Some(ref tx) = activity_tx {
+            let _ = tx.send(format!(
+                "Running {} CLI (`{}`)…",
+                self.kind.display_name(),
+                self.kind.binary_name()
             ));
         }
 
-        let reply = String::from_utf8_lossy(&output.stdout).into_owned();
-        self.history.push((prompt.to_string(), reply.clone()));
-        Ok(reply)
+        let mut child = cmd.spawn().map_err(|e| {
+            format!(
+                "Failed to spawn {} CLI subprocess (`{}`): {e}",
+                self.kind.display_name(),
+                self.kind.binary_name()
+            )
+        })?;
+
+        if use_stdin {
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(combined_prompt.as_bytes()).await;
+                let _ = stdin.shutdown().await;
+            }
+        }
+
+        let stderr_task = child.stderr.take().map(|stderr| {
+            let tx = activity_tx.clone();
+            tokio::spawn(async move {
+                let mut reader = BufReader::new(stderr).lines();
+                let mut collected = String::new();
+                while let Ok(Some(line)) = reader.next_line().await {
+                    let trimmed = line.trim();
+                    if !trimmed.is_empty() {
+                        if collected.len() < 4096 {
+                            if !collected.is_empty() {
+                                collected.push('\n');
+                            }
+                            collected.push_str(trimmed);
+                        }
+                        if let Some(ref sender) = tx {
+                            let short: String = trimmed.chars().take(120).collect();
+                            let _ = sender.send(short);
+                        }
+                    }
+                }
+                collected
+            })
+        });
+
+        let stdout_task = child.stdout.take().map(|stdout| {
+            tokio::spawn(async move {
+                let mut reader = BufReader::new(stdout).lines();
+                let mut collected = String::new();
+                while let Ok(Some(line)) = reader.next_line().await {
+                    if !collected.is_empty() {
+                        collected.push('\n');
+                    }
+                    collected.push_str(&line);
+                }
+                collected
+            })
+        });
+
+        let status = tokio::time::timeout(Duration::from_secs(900), child.wait())
+            .await
+            .map_err(|_| {
+                format!(
+                    "{} CLI subprocess timed out after 900s",
+                    self.kind.display_name()
+                )
+            })?
+            .map_err(|e| format!("{} CLI wait error: {e}", self.kind.display_name()))?;
+
+        let stderr_text = match stderr_task {
+            Some(handle) => handle.await.unwrap_or_default(),
+            None => String::new(),
+        };
+        let stdout_text = match stdout_task {
+            Some(handle) => handle.await.unwrap_or_default(),
+            None => String::new(),
+        };
+
+        if !status.success() {
+            let detail = if !stderr_text.trim().is_empty() {
+                stderr_text.trim().to_string()
+            } else {
+                stdout_text.trim().chars().take(400).collect()
+            };
+            return Err(format!(
+                "{} CLI (`{}`) exited with {}: {}",
+                self.kind.display_name(),
+                self.kind.binary_name(),
+                status,
+                detail
+            ));
+        }
+
+        self.history.push((prompt.to_string(), stdout_text.clone()));
+        Ok(stdout_text)
     }
 
     async fn abort(&mut self) {}
@@ -878,20 +1256,25 @@ impl CompilerSession for CliFallbackSession {
 }
 
 #[async_trait]
-impl CompilerAgentBackend for CliFallbackBackend {
+impl CompilerAgentBackend for AgentCliBackend {
     fn label(&self) -> String {
-        format!("{} CLI fallback (subprocess)", self.binary_name)
+        match &self.default_model {
+            Some(m) if !m.trim().is_empty() => format!("{} CLI · {m}", self.kind.display_name()),
+            _ => format!("{} CLI (subprocess)", self.kind.display_name()),
+        }
     }
 
     async fn start_session(
         &self,
         opts: SessionLaunchOptions,
     ) -> Result<Box<dyn CompilerSession>, String> {
-        Ok(Box::new(CliFallbackSession {
-            binary_name: self.binary_name.clone(),
+        Ok(Box::new(AgentCliSession {
+            kind: self.kind,
             binary_path: self.binary_path.clone(),
             working_dir: opts.working_dir,
             system_prompt: opts.system_prompt,
+            model: opts.model.or_else(|| self.default_model.clone()),
+            api_key: self.api_key.clone(),
             history: Vec::new(),
         }))
     }
@@ -1141,27 +1524,49 @@ pub fn resolve_active_backend(
     store: &dyn SecretStore,
 ) -> Result<(ProviderSettings, Box<dyn CompilerAgentBackend>), String> {
     let settings = load_provider_settings(app_data_dir);
+    let optional_model = {
+        let trimmed = settings.model.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    };
+
     match settings.auth_mode {
         AuthMode::GithubCopilot => {
             let token = store.get_secret("github-copilot:oauth")?;
             if let Some(copilot_path) = find_binary_on_path("copilot") {
-                let model = if settings.model.trim().is_empty() {
-                    None
-                } else {
-                    Some(settings.model.clone())
-                };
                 return Ok((
                     settings,
-                    Box::new(CopilotSdkBackend::new(copilot_path, token, model)),
+                    Box::new(CopilotSdkBackend::new(copilot_path, token, optional_model)),
                 ));
             }
-            if let Some(fallback) = CliFallbackBackend::discover() {
-                return Ok((settings, Box::new(fallback)));
-            }
             Err(
-                "GitHub Copilot CLI (`copilot`) was not found on PATH. Install GitHub Copilot CLI or switch to BYOK in Settings -> AI Provider."
+                "GitHub Copilot CLI (`copilot`) was not found on PATH. Install GitHub Copilot CLI or switch provider in Settings -> AI Provider."
                     .to_string(),
             )
+        }
+        AuthMode::Claude | AuthMode::Opencode | AuthMode::Codex => {
+            let kind = match settings.auth_mode {
+                AuthMode::Claude => CliAgentKind::Claude,
+                AuthMode::Opencode => CliAgentKind::Opencode,
+                AuthMode::Codex => CliAgentKind::Codex,
+                _ => unreachable!(),
+            };
+            let bin = kind.binary_name();
+            let cli_path = find_binary_on_path(bin).ok_or_else(|| {
+                format!(
+                    "{} CLI (`{bin}`) was not found on PATH. Install it (`{}`) or choose another provider in Settings -> AI Provider.",
+                    kind.display_name(),
+                    kind.install_hint()
+                )
+            })?;
+            let api_key = store.get_secret(kind.keychain_account())?;
+            Ok((
+                settings,
+                Box::new(AgentCliBackend::new(kind, cli_path, optional_model, api_key)),
+            ))
         }
         AuthMode::Byok => {
             let backend = ByokHttpBackend::from_settings(&settings, store)?;
@@ -2061,6 +2466,42 @@ export function HashRingSim({
         let parsed_ol = parse_byok_models_response(ByokProviderKind::Ollama, &ollama);
         assert_eq!(parsed_ol.len(), 2);
         assert_eq!(parsed_ol[0].category.as_deref(), Some("local"));
+    }
+
+    #[test]
+    fn parses_opencode_models_and_builds_cli_agent_command_args() {
+        let parsed = parse_opencode_models_output(
+            "opencode/big-pickle\nanthropic/claude-sonnet-4-5\n\nwarning: ignored line with spaces\nopencode/big-pickle\n",
+        );
+        assert_eq!(
+            parsed.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            vec!["anthropic/claude-sonnet-4-5", "opencode/big-pickle"]
+        );
+        assert_eq!(parsed[0].category.as_deref(), Some("anthropic"));
+
+        let (claude_args, claude_stdin) =
+            build_cli_agent_command_args(CliAgentKind::Claude, Some("claude-sonnet-4-5"), "hello");
+        assert!(claude_stdin);
+        assert!(claude_args.contains(&"--permission-mode".to_string()));
+        assert!(claude_args.contains(&"bypassPermissions".to_string()));
+        assert!(claude_args.contains(&"--model".to_string()));
+        assert!(claude_args.contains(&"claude-sonnet-4-5".to_string()));
+
+        let (opencode_args, opencode_stdin) =
+            build_cli_agent_command_args(CliAgentKind::Opencode, Some("opencode/big-pickle"), "hello");
+        assert!(!opencode_stdin);
+        assert_eq!(opencode_args[0], "run");
+        assert!(opencode_args.contains(&"--auto".to_string()));
+        assert!(opencode_args.contains(&"--archived".to_string()));
+        assert_eq!(opencode_args.last().map(String::as_str), Some("hello"));
+
+        let (codex_args, codex_stdin) =
+            build_cli_agent_command_args(CliAgentKind::Codex, Some("gpt-5.3-codex"), "hello");
+        assert!(codex_stdin);
+        assert_eq!(codex_args[0], "exec");
+        assert!(codex_args.contains(&"--full-auto".to_string()));
+        assert!(codex_args.contains(&"--skip-git-repo-check".to_string()));
+        assert_eq!(codex_args.last().map(String::as_str), Some("-"));
     }
 
     #[test]

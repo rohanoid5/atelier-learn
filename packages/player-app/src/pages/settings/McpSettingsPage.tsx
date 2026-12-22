@@ -1,16 +1,24 @@
 import React, { useEffect, useState } from "react";
 import { clearDraft } from "../../intake/request";
 import {
-  BYOK_PROVIDER_DEFAULTS,
+  CLI_AGENT_META,
+  formatActiveProviderLabel,
   formatRouteHref,
   getAiProviderAdapter,
   getAppTarget,
   getCompilerAdapter,
   getStorageAdapter,
   isDesktopRuntime,
+  type CliAgentMode,
   type ProviderStatusResponse,
 } from "../../platform";
 import { AiProviderDrawer } from "./AiProviderDrawer";
+
+const CLI_INTEGRATIONS: readonly CliAgentMode[] = [
+  "claude",
+  "opencode",
+  "codex",
+];
 
 const MCP_SOURCES = [
   {
@@ -67,16 +75,10 @@ export function McpSettingsPage({
     };
   }, []);
 
-  const activeProviderSummary = providerStatus
-    ? providerStatus.settings.authMode === "github-copilot"
-      ? providerStatus.copilot.authenticated
-        ? `GitHub Copilot${providerStatus.copilot.login ? ` (@${providerStatus.copilot.login})` : ""}`
-        : "GitHub Copilot (sign-in required)"
-      : `${BYOK_PROVIDER_DEFAULTS[providerStatus.settings.byokProvider].label} · ${providerStatus.settings.model}`
-    : "Loading…";
+  const activeProviderSummary = formatActiveProviderLabel(providerStatus);
 
   return (
-    <main className="al-home" aria-labelledby="mcp-settings-title">
+    <main className="al-home" aria-labelledby="settings-title">
       <div className="al-intake-actions">
         <a
           href={formatRouteHref("/")}
@@ -87,7 +89,7 @@ export function McpSettingsPage({
             navigate("/");
           }}
         >
-          ← Courses
+          ← Studio
         </a>
         <a
           href={formatRouteHref("/new")}
@@ -99,7 +101,7 @@ export function McpSettingsPage({
             navigate("/new");
           }}
         >
-          New course intake
+          Create new course
         </a>
         <button
           type="button"
@@ -112,19 +114,20 @@ export function McpSettingsPage({
       </div>
 
       <header className="al-intake__masthead">
-        <span className="al-intake__kicker">Authoring Studio · Settings</span>
-        <h1 id="mcp-settings-title" className="al-intake__title">
-          Read-only MCP sources &amp; runtime adapters
+        <span className="al-intake__kicker">Atelier Learn · Studio Settings</span>
+        <h1 id="settings-title" className="al-intake__title">
+          Settings
         </h1>
         <p className="al-intake__lede">
-          All MCP retrieval during curriculum compilation is strictly read-only.
-          The compiler never posts messages, edits documents, or pushes commits.
+          Configure your AI compiler integration (GitHub Copilot, Claude Code,
+          OpenCode, Codex, or BYOK), inspect runtime adapters, and review
+          strictly read-only MCP source policies.
         </p>
       </header>
 
       <section className="al-intake__section" aria-label="AI Provider">
         <h2 className="al-intake__h2">
-          <span className="al-intake__h2-idx">01</span> AI Provider &amp; OS Keychain vault
+          <span className="al-intake__h2-idx">01</span> AI Provider &amp; Agent Integrations
         </h2>
         <dl className="al-intake__summary">
           <div>
@@ -139,6 +142,41 @@ export function McpSettingsPage({
             </dd>
           </div>
         </dl>
+        <div
+          className="al-settings-agents"
+          aria-label="Local CLI agent availability"
+        >
+          <div className="al-settings-agent">
+            <span className="al-settings-agent__name">GitHub Copilot</span>
+            <span
+              className="al-intake-badge"
+              data-tone={
+                providerStatus?.copilot.authenticated ? "pass" : "pending"
+              }
+            >
+              {providerStatus?.copilot.authenticated
+                ? "Ready"
+                : providerStatus?.copilot.cliFound
+                  ? "Sign-in needed"
+                  : "Not installed"}
+            </span>
+          </div>
+          {CLI_INTEGRATIONS.map((cliId) => {
+            const meta = CLI_AGENT_META[cliId];
+            const stat = providerStatus?.[cliId];
+            return (
+              <div key={cliId} className="al-settings-agent">
+                <span className="al-settings-agent__name">{meta.label}</span>
+                <span
+                  className="al-intake-badge"
+                  data-tone={stat?.cliFound ? "pass" : "pending"}
+                >
+                  {stat?.cliFound ? "Installed" : "Not installed"}
+                </span>
+              </div>
+            );
+          })}
+        </div>
         <div className="al-intake-actions">
           <button
             type="button"
@@ -182,7 +220,6 @@ export function McpSettingsPage({
         <ul className="al-home__list">
           {MCP_SOURCES.map((src) => (
             <li key={src.id} className="al-home__item">
-              <span className="al-home__slug">{src.id}</span>
               <span className="al-home__topic">{src.label}</span>
               <span className="al-home__meta">{src.policy}</span>
               <span className="al-intake-badge" data-tone="pass">
