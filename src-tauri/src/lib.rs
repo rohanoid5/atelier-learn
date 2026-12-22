@@ -570,6 +570,239 @@ fn resolve_mcp_config_location(app: &tauri::AppHandle) -> Result<(PathBuf, PathB
     Ok((app_data_dir.join("mcp.json"), app_data_dir))
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalFileUpdate {
+    pub path: String,
+    pub modified_at: String,
+    pub size_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DuplicateCourseResult {
+    pub slug: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UploadLocalSourceResult {
+    pub relative_path: String,
+    pub bytes_written: usize,
+}
+
+fn sanitize_local_filename(raw: &str) -> Option<String> {
+    let base = std::path::Path::new(raw.trim())
+        .file_name()?
+        .to_string_lossy();
+    let cleaned: String = base
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." || cleaned.starts_with('.') {
+        return None;
+    }
+    Some(cleaned.chars().take(120).collect())
+}
+
+fn scan_modified_files_sync(
+    target: &std::path::Path,
+    base_root: &std::path::Path,
+    compiled_at_iso: &str,
+    out: &mut Vec<LocalFileUpdate>,
+    depth: usize,
+) {
+    if depth > 4 || out.len() >= 25 {
+        return;
+    }
+    let Ok(meta) = fs::metadata(target) else {
+        return;
+    };
+    if meta.is_file() {
+        if let Ok(mtime) = meta.modified() {
+            let mod_iso = format_system_time_iso(mtime);
+            if mod_iso.as_str() > compiled_at_iso {
+                let rel = target
+                    .strip_prefix(base_root)
+                    .unwrap_or(target)
+                    .to_string_lossy()
+                    .into_owned();
+                out.push(LocalFileUpdate {
+                    path: rel,
+                    modified_at: mod_iso,
+                    size_bytes: meta.len(),
+                });
+            }
+        }
+        return;
+    }
+    if meta.is_dir() {
+        if let Ok(entries) = fs::read_dir(target) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.starts_with('.') || name == "node_modules" {
+                    continue;
+                }
+                scan_modified_files_sync(
+                    &entry.path(),
+                    base_root,
+                    compiled_at_iso,
+                    out,
+                    depth + 1,
+                );
+            }
+        }
+    }
+}
+
+#[tauri::command]
+fn check_course_local_freshness(
+    app: tauri::AppHandle,
+    slug: String,
+    compiled_at: String,
+    local_paths: Vec<String>,
+) -> Result<Vec<LocalFileUpdate>, String> {
+    if !is_valid_slug(&slug) {
+        return Err(format!("Unsafe or invalid course slug: {slug}"));
+    }
+    let (_, base_root) = resolve_mcp_config_location(&app)?;
+    let canonical_root = fs::canonicalize(&base_root).unwrap_or(base_root);
+    let mut updates = Vec::new();
+    for raw in local_paths {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let candidate = canonical_root.join(trimmed);
+        let Ok(resolved) = fs::canonicalize(&candidate) else {
+            continue;
+        };
+        if !resolved.starts_with(&canonical_root) {
+            continue;
+        }
+        scan_modified_files_sync(&resolved, &canonical_root, &compiled_at, &mut updates, 0);
+    }
+    Ok(updates)
+}
+
+#[tauri::command]
+fn delete_appdata_course(app: tauri::AppHandle, slug: String) -> Result<bool, String> {
+    if !is_valid_slug(&slug) {
+        return Err(format!("Unsafe or invalid course slug: {slug}"));
+    }
+    let courses_root = resolve_app_data_dir(&app)?.join("courses");
+    let target = courses_root.join(&slug);
+    if !target.exists() {
+        return Ok(false);
+    }
+    fs::remove_dir_all(&target).map_err(|e| format!("Failed to delete course \"{slug}\": {e}"))?;
+    Ok(true)
+}
+
+#[tauri::command]
+fn duplicate_appdata_course(
+    app: tauri::AppHandle,
+    source_slug: String,
+    target_slug: String,
+    target_topic: Option<String>,
+) -> Result<DuplicateCourseResult, String> {
+    if !is_valid_slug(&source_slug) || !is_valid_slug(&target_slug) {
+        return Err("Invalid source or target course slug.".to_string());
+    }
+    let courses_root = resolve_app_data_dir(&app)?.join("courses");
+    let target_dir = courses_root.join(&target_slug);
+    if target_dir.exists() {
+        return Err(format!("Course \"{target_slug}\" already exists."));
+    }
+
+    let roots = collect_course_roots(&app);
+    let mut base_request: Option<serde_json::Value> = None;
+    for root in roots {
+        let req_path = root.join(&source_slug).join("request.json");
+        if req_path.is_file() {
+            if let Ok(text) = fs::read_to_string(&req_path) {
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) {
+                    base_request = Some(val);
+                    break;
+                }
+            }
+        }
+        let manifest_path = root.join(&source_slug).join("manifest.json");
+        if manifest_path.is_file() {
+            if let Ok(text) = fs::read_to_string(&manifest_path) {
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) {
+                    if let Some(req) = val.get("request").cloned() {
+                        base_request = Some(req);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    let mut req_val = base_request.ok_or_else(|| {
+        format!("Course \"{source_slug}\" has no request.json or manifest.json.")
+    })?;
+    let Some(obj) = req_val.as_object_mut() else {
+        return Err("Source course request is not a JSON object.".to_string());
+    };
+    obj.insert("slug".to_string(), serde_json::json!(target_slug));
+    let next_topic = target_topic
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| s.len() >= 3)
+        .map(ToString::to_string)
+        .unwrap_or_else(|| {
+            let orig = obj
+                .get("topic")
+                .and_then(|v| v.as_str())
+                .unwrap_or(&source_slug);
+            format!("{orig} (Copy)")
+        });
+    obj.insert("topic".to_string(), serde_json::json!(next_topic));
+
+    fs::create_dir_all(&target_dir)
+        .map_err(|e| format!("Failed to create target course dir: {e}"))?;
+    let serialized = serde_json::to_string_pretty(&req_val)
+        .map_err(|e| format!("Failed to serialize duplicated request: {e}"))?;
+    fs::write(target_dir.join("request.json"), format!("{serialized}\n"))
+        .map_err(|e| format!("Failed to write duplicated request.json: {e}"))?;
+
+    Ok(DuplicateCourseResult {
+        slug: target_slug.clone(),
+        path: format!("courses/{target_slug}/request.json"),
+    })
+}
+
+#[tauri::command]
+fn save_local_source_file(
+    app: tauri::AppHandle,
+    filename: String,
+    content: String,
+) -> Result<UploadLocalSourceResult, String> {
+    let safe_name = sanitize_local_filename(&filename)
+        .ok_or_else(|| "Invalid filename for local source upload.".to_string())?;
+    let (_, base_root) = resolve_mcp_config_location(&app)?;
+    let local_dir = base_root.join("local-sources");
+    fs::create_dir_all(&local_dir)
+        .map_err(|e| format!("Failed to create local-sources directory: {e}"))?;
+    let target = local_dir.join(&safe_name);
+    let bytes = content.as_bytes();
+    fs::write(&target, bytes)
+        .map_err(|e| format!("Failed to write local source file: {e}"))?;
+    Ok(UploadLocalSourceResult {
+        relative_path: format!("./local-sources/{safe_name}"),
+        bytes_written: bytes.len(),
+    })
+}
+
 #[tauri::command]
 fn list_mcp_servers(app: tauri::AppHandle) -> Result<Vec<McpServerSummary>, String> {
     let (mcp_path, _) = resolve_mcp_config_location(&app)?;
@@ -951,7 +1184,11 @@ pub fn run() {
             list_mcp_servers,
             save_mcp_server,
             remove_mcp_server,
-            probe_mcp_server
+            probe_mcp_server,
+            check_course_local_freshness,
+            delete_appdata_course,
+            duplicate_appdata_course,
+            save_local_source_file
         ])
         .run(tauri::generate_context!())
         .expect("error while running Atelier Learn desktop shell");

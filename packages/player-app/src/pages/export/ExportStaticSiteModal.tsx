@@ -3,9 +3,32 @@ import type { DesignStudio } from "@atelier/schema";
 import { STUDIO_META } from "../../intake/studios";
 import {
   getDesktopExporterAdapter,
+  type DeployPreset,
   type ExportReport,
   type PreviewServerInfo,
 } from "../../platform";
+
+const DEPLOY_PRESET_OPTIONS: ReadonlyArray<{
+  id: DeployPreset;
+  label: string;
+  hint: string;
+}> = [
+  {
+    id: "github-pages",
+    label: "GitHub Pages",
+    hint: "Writes .nojekyll + DEPLOY.md for gh-pages or /docs branch hosting.",
+  },
+  {
+    id: "netlify",
+    label: "Netlify",
+    hint: "Writes _redirects + _headers (no-store manifests) + DEPLOY.md for Netlify Drop / CLI.",
+  },
+  {
+    id: "internal-wiki",
+    label: "Internal Wiki / S3 / Nginx",
+    hint: "Subpath-safe relative ESM bundle + DEPLOY.md for internal static buckets.",
+  },
+];
 
 export interface ExportableCourseOption {
   slug: string;
@@ -28,6 +51,8 @@ export function ExportStaticSiteModal({
   const [siteTitle, setSiteTitle] = useState("");
   const [titleManuallyEdited, setTitleManuallyEdited] = useState(false);
   const [defaultStudio, setDefaultStudio] = useState<"" | DesignStudio>("");
+  const [deployPreset, setDeployPreset] =
+    useState<DeployPreset>("github-pages");
   const [sanitizePrivateUris, setSanitizePrivateUris] = useState(true);
   const [outputDir, setOutputDir] = useState("");
   const [exporting, setExporting] = useState(false);
@@ -129,6 +154,7 @@ export function ExportStaticSiteModal({
         siteTitle: siteTitle.trim() || "Atelier Learn Academy",
         defaultStudio: defaultStudio || null,
         sanitizePrivateUris,
+        deployPreset,
       });
       setReport(res);
     } catch (err) {
@@ -310,6 +336,27 @@ export function ExportStaticSiteModal({
               <option value="instrument">Precision Instrument</option>
               <option value="spatial">Spatial Studio</option>
             </select>
+          </div>
+
+          <div className="al-intake-field">
+            <label htmlFor="export-deploy-preset" className="al-intake-label">
+              Deployment target preset
+            </label>
+            <select
+              id="export-deploy-preset"
+              className="al-intake-input"
+              value={deployPreset}
+              onChange={(e) => setDeployPreset(e.target.value as DeployPreset)}
+            >
+              {DEPLOY_PRESET_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            <p className="al-intake-hint">
+              {DEPLOY_PRESET_OPTIONS.find((o) => o.id === deployPreset)?.hint}
+            </p>
           </div>
 
           <div className="al-drawer__panel">

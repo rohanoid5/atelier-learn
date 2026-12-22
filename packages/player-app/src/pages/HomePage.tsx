@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CourseRequest, LearningMode } from "@atelier/schema";
 import { MODE_IDS, MODE_PRESETS } from "../intake/modes";
 import {
@@ -12,6 +12,7 @@ import {
   formatActiveProviderLabel,
   formatRouteHref,
   getAiProviderAdapter,
+  getCourseLifecycleAdapter,
   getDesktopCoursesAdapter,
   getDesktopExporterAdapter,
   getStorageAdapter,
@@ -32,6 +33,11 @@ import {
   getCompiledCourse,
   listCompiledCourses,
 } from "../runtime/courseRegistry";
+import {
+  buildProgressBackupBundle,
+  importProgressBackupJson,
+  triggerProgressJsonDownload,
+} from "../runtime/progressBackup";
 import {
   formatReviewCountdown,
   isReviewDue,
@@ -146,6 +152,14 @@ function AuthoringHomePage({
   );
   const [archiveBusySlug, setArchiveBusySlug] = useState<string | null>(null);
   const [importingArchive, setImportingArchive] = useState(false);
+  const [confirmDeleteSlug, setConfirmDeleteSlug] = useState<string | null>(
+    null,
+  );
+  const [managedBusySlug, setManagedBusySlug] = useState<string | null>(null);
+  const [deletedSlugs, setDeletedSlugs] = useState<string[]>([]);
+  const [refreshTick, setRefreshTick] = useState(0);
+  const [progressRefreshTick, setProgressRefreshTick] = useState(0);
+  const progressImportInputRef = useRef<HTMLInputElement | null>(null);
   const { jobs: compileJobs, jobsBySlug: compileJobsBySlug, completedVersion } =
     useCompileManager();
   const runningCompileJobs = useMemo(
@@ -248,7 +262,7 @@ function AuthoringHomePage({
     return () => {
       cancelled = true;
     };
-  }, [desktopRuntime, refreshDesktopCourses, completedVersion]);
+  }, [desktopRuntime, refreshDesktopCourses, completedVersion, refreshTick]);
 
   const startWithPreset = (presetId?: string) => {
     const preset = MODE_PRESETS.find((p) => p.id === presetId);
@@ -336,14 +350,16 @@ function AuthoringHomePage({
         request: job.request,
       });
     }
-    return [...bySlug.values()].sort((a, b) => {
-      const aRunning = compileJobsBySlug[a.slug]?.status === "running";
-      const bRunning = compileJobsBySlug[b.slug]?.status === "running";
-      if (aRunning && !bRunning) return -1;
-      if (!aRunning && bRunning) return 1;
-      return (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "");
-    });
-  }, [state, compileJobs, compileJobsBySlug]);
+    return [...bySlug.values()]
+      .filter((entry) => !deletedSlugs.includes(entry.slug))
+      .sort((a, b) => {
+        const aRunning = compileJobsBySlug[a.slug]?.status === "running";
+        const bRunning = compileJobsBySlug[b.slug]?.status === "running";
+        if (aRunning && !bRunning) return -1;
+        if (!aRunning && bRunning) return 1;
+        return (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "");
+      });
+  }, [state, compileJobs, compileJobsBySlug, deletedSlugs]);
 
   const compiledCourses = useMemo(
     () => courses.filter((c) => c.hasManifest),
@@ -463,7 +479,7 @@ function AuthoringHomePage({
     return () => {
       cancelled = true;
     };
-  }, [compiledCourses]);
+  }, [compiledCourses, progressRefreshTick]);
 
   const filteredCourses = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -582,6 +598,90 @@ function AuthoringHomePage({
     }
   };
 
+  const handleDuplicateCourse = async (course: HomeCourseEntry) => {
+    setArchiveNotice(null);
+    setManagedBusySlug(course.slug);
+    try {
+      const existingSlugs = new Set(courses.map((c) => c.slug));
+      let candidate = `${course.slug}-copy`;
+      let idx = 2;
+      while (existingSlugs.has(candidate)) {
+        candidate = `${course.slug}-copy-${idx++}`;
+      }
+      const res = await getCourseLifecycleAdapter().duplicateCourse(
+        course.slug,
+        candidate,
+      );
+      setRefreshTick((t) => t + 1);
+      setArchiveNotice({
+        tone: "pass",
+        message: `Duplicated "${course.topic ?? course.slug}" into draft "${res.slug}" (${res.path}).`,
+      });
+    } catch (err) {
+      setArchiveNotice({
+        tone: "fail",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setManagedBusySlug(null);
+    }
+  };
+
+  const handleDeleteCourse = async (course: HomeCourseEntry) => {
+    setArchiveNotice(null);
+    setManagedBusySlug(course.slug);
+    try {
+      await getCourseLifecycleAdapter().deleteCourse(course.slug);
+      setDeletedSlugs((prev) =>
+        prev.includes(course.slug) ? prev : [...prev, course.slug],
+      );
+      setConfirmDeleteSlug(null);
+      setRefreshTick((t) => t + 1);
+      setArchiveNotice({
+        tone: "pass",
+        message: `Deleted course "${course.topic ?? course.slug}" (${course.slug}).`,
+      });
+    } catch (err) {
+      setArchiveNotice({
+        tone: "fail",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setManagedBusySlug(null);
+    }
+  };
+
+  const handleExportProgressJson = async () => {
+    setArchiveNotice(null);
+    const bundle = await buildProgressBackupBundle(
+      compiledCourses.map((c) => c.slug),
+    );
+    triggerProgressJsonDownload(bundle);
+    const count = Object.keys(bundle.courses).length;
+    setArchiveNotice({
+      tone: "pass",
+      message: `Exported study progress JSON (${count} course${count === 1 ? "" : "s"}).`,
+    });
+  };
+
+  const handleImportProgressJson = async (file: File) => {
+    setArchiveNotice(null);
+    try {
+      const text = await file.text();
+      const res = await importProgressBackupJson(text);
+      setProgressRefreshTick((t) => t + 1);
+      setArchiveNotice({
+        tone: "pass",
+        message: `Restored progress for ${res.importedSlugs.length} course${res.importedSlugs.length === 1 ? "" : "s"} (${res.importedSlugs.join(", ")}).`,
+      });
+    } catch (err) {
+      setArchiveNotice({
+        tone: "fail",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
+
   const dueGlobalReviews = useMemo(
     () => globalReviews.filter((entry) => entry.due),
     [globalReviews],
@@ -628,6 +728,40 @@ function AuthoringHomePage({
             >
               Settings
             </a>
+            {compiledCourses.length > 0 ? (
+              <>
+                <button
+                  type="button"
+                  className="al-intake-btn"
+                  data-variant="ghost"
+                  onClick={() => void handleExportProgressJson()}
+                >
+                  Backup Progress
+                </button>
+                <button
+                  type="button"
+                  className="al-intake-btn"
+                  data-variant="ghost"
+                  onClick={() => progressImportInputRef.current?.click()}
+                >
+                  Restore Progress
+                </button>
+                <input
+                  ref={progressImportInputRef}
+                  type="file"
+                  accept="application/json,.json"
+                  className="al-dropzone__input"
+                  aria-label="Restore progress JSON file"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) {
+                      void handleImportProgressJson(file);
+                      e.target.value = "";
+                    }
+                  }}
+                />
+              </>
+            ) : null}
             {desktopRuntime ? (
               <>
                 <button
@@ -1309,6 +1443,59 @@ function AuthoringHomePage({
                         </button>
                       ) : null}
                     </div>
+
+                    {authoringEnabled && !isCompilingCard ? (
+                      <div
+                        className="al-studio-card__manage"
+                        aria-label={`Manage ${title}`}
+                      >
+                        {c.request ? (
+                          <button
+                            type="button"
+                            className="al-studio-card__manage-btn"
+                            onClick={() => resumeDraftCompile(c)}
+                          >
+                            Edit request
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          className="al-studio-card__manage-btn"
+                          disabled={managedBusySlug === c.slug}
+                          onClick={() => void handleDuplicateCourse(c)}
+                        >
+                          Duplicate
+                        </button>
+                        {confirmDeleteSlug === c.slug ? (
+                          <>
+                            <button
+                              type="button"
+                              className="al-studio-card__manage-btn al-studio-card__manage-btn--danger"
+                              disabled={managedBusySlug === c.slug}
+                              onClick={() => void handleDeleteCourse(c)}
+                            >
+                              Confirm delete
+                            </button>
+                            <button
+                              type="button"
+                              className="al-studio-card__manage-btn"
+                              onClick={() => setConfirmDeleteSlug(null)}
+                            >
+                              Cancel
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            className="al-studio-card__manage-btn al-studio-card__manage-btn--danger"
+                            disabled={managedBusySlug === c.slug}
+                            onClick={() => setConfirmDeleteSlug(c.slug)}
+                          >
+                            Delete
+                          </button>
+                        )}
+                      </div>
+                    ) : null}
                   </li>
                 );
               })}

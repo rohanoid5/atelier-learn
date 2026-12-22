@@ -1,10 +1,15 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { CourseManifest, LearningMode } from "@atelier/schema";
 import { readUrlStudioParam, useDesignSystem } from "../design-system";
 import { MODE_META } from "../intake/modes";
 import { STUDIO_META } from "../intake/studios";
 import { formatRouteHref, getStorageAdapter } from "../platform";
 import { listCompiledCourses } from "../runtime/courseRegistry";
+import {
+  buildProgressBackupBundle,
+  importProgressBackupJson,
+  triggerProgressJsonDownload,
+} from "../runtime/progressBackup";
 import { isReviewDue } from "../runtime/spacedReview";
 import {
   loadStaticCatalog,
@@ -91,6 +96,12 @@ export function StaticAcademyHome({
   const [progressBySlug, setProgressBySlug] = useState<
     Record<string, CourseProgressBadge>
   >({});
+  const [progressVersion, setProgressVersion] = useState(0);
+  const [backupNotice, setBackupNotice] = useState<{
+    tone: "pass" | "fail";
+    message: string;
+  } | null>(null);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -191,7 +202,36 @@ export function StaticAcademyHome({
     return () => {
       cancelled = true;
     };
-  }, [courses]);
+  }, [courses, progressVersion]);
+
+  const handleExportProgress = async () => {
+    setBackupNotice(null);
+    const bundle = await buildProgressBackupBundle(courses.map((c) => c.slug));
+    triggerProgressJsonDownload(bundle);
+    const count = Object.keys(bundle.courses).length;
+    setBackupNotice({
+      tone: "pass",
+      message: `Exported progress snapshot (${count} course${count === 1 ? "" : "s"}).`,
+    });
+  };
+
+  const handleImportProgressFile = async (file: File) => {
+    setBackupNotice(null);
+    try {
+      const raw = await file.text();
+      const res = await importProgressBackupJson(raw);
+      setProgressVersion((v) => v + 1);
+      setBackupNotice({
+        tone: "pass",
+        message: `Restored progress for ${res.importedSlugs.length} course${res.importedSlugs.length === 1 ? "" : "s"} (${res.importedSlugs.join(", ")}).`,
+      });
+    } catch (err) {
+      setBackupNotice({
+        tone: "fail",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
 
   const filteredCourses = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -277,6 +317,50 @@ export function StaticAcademyHome({
             </span>
           </div>
         )}
+        {!isEmpty ? (
+          <div className="al-academy__backup-bar">
+            <button
+              type="button"
+              className="al-intake-btn"
+              data-variant="ghost"
+              onClick={() => void handleExportProgress()}
+            >
+              Export Progress JSON
+            </button>
+            <button
+              type="button"
+              className="al-intake-btn"
+              data-variant="ghost"
+              onClick={() => importInputRef.current?.click()}
+            >
+              Import Progress JSON
+            </button>
+            <input
+              ref={importInputRef}
+              type="file"
+              accept="application/json,.json"
+              className="al-dropzone__input"
+              aria-label="Import progress JSON file"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) {
+                  void handleImportProgressFile(file);
+                  e.target.value = "";
+                }
+              }}
+            />
+          </div>
+        ) : null}
+        {backupNotice ? (
+          <p
+            className="al-intake-hint"
+            data-tone={backupNotice.tone}
+            role="status"
+            data-testid="academy-progress-notice"
+          >
+            {backupNotice.message}
+          </p>
+        ) : null}
       </header>
 
       {loading && courses.length === 0 ? (

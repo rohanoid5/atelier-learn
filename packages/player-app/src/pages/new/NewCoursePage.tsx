@@ -32,6 +32,7 @@ import { STUDIO_IDS, STUDIO_META, recommendStudio } from "../../intake/studios";
 import {
   formatRouteHref,
   getCompilerAdapter,
+  getCourseLifecycleAdapter,
   getCurrentSearchParams,
   type CompilePhase,
 } from "../../platform";
@@ -78,6 +79,18 @@ type SaveState =
   | { status: "error"; message: string };
 
 const REPO_RE = /^[\w.-]+\/[\w.-]+$/;
+
+export function normalizeGitHubRepoInput(raw: string): string {
+  const trimmed = raw.trim();
+  const urlMatch =
+    /^(?:https?:\/\/)?(?:www\.)?github\.com\/([\w.-]+\/[\w.-]+?)(?:\.git)?(?:\/.*)?$/i.exec(
+      trimmed,
+    );
+  if (urlMatch?.[1]) {
+    return urlMatch[1];
+  }
+  return trimmed.replace(/\.git$/i, "");
+}
 
 function Segmented<T extends string>({
   label,
@@ -154,6 +167,13 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
   const [save, setSave] = useState<SaveState>({ status: "idle" });
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [touched, setTouched] = useState(false);
+  const [dropActive, setDropActive] = useState(false);
+  const [uploadStatus, setUploadStatus] = useState<{
+    tone: "pass" | "fail";
+    message: string;
+  } | null>(null);
+  const [uploadingFiles, setUploadingFiles] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const frameRefs = useRef<Partial<Record<DesignStudio, HTMLIFrameElement | null>>>({});
   const compileLogRef = useRef<HTMLUListElement | null>(null);
   const { jobs, jobsBySlug } = useCompileManager();
@@ -345,6 +365,50 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
     setTouched(true);
     if (!validation.ok) return;
     startBackgroundCompile(request);
+  };
+
+  const handleLocalFileDrop = async (files: FileList | File[]) => {
+    const fileArray = Array.from(files);
+    if (fileArray.length === 0) return;
+    setUploadingFiles(true);
+    setUploadStatus(null);
+    const addedPaths: string[] = [];
+    const errors: string[] = [];
+
+    for (const file of fileArray) {
+      try {
+        const text = await file.text();
+        const res = await getCourseLifecycleAdapter().uploadLocalSource(
+          file.name,
+          text,
+        );
+        addedPaths.push(res.relativePath);
+      } catch (err) {
+        errors.push(
+          `${file.name}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+
+    if (addedPaths.length > 0) {
+      setDraft((prev) => {
+        const merged = [...prev.localPaths];
+        for (const p of addedPaths) {
+          if (!merged.includes(p)) merged.push(p);
+        }
+        return { ...prev, localPaths: merged };
+      });
+    }
+
+    if (errors.length > 0) {
+      setUploadStatus({ tone: "fail", message: errors.join(" · ") });
+    } else if (addedPaths.length > 0) {
+      setUploadStatus({
+        tone: "pass",
+        message: `Indexed ${addedPaths.length} file${addedPaths.length === 1 ? "" : "s"} into local-sources/: ${addedPaths.join(", ")}`,
+      });
+    }
+    setUploadingFiles(false);
   };
 
   const issueFor = (path: string) =>
@@ -569,20 +633,81 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
               />
               <TokenListInput
                 label="GitHub repos"
-                placeholder="owner/repo"
-                values={draft.githubRepos}
-                validate={(t) => (REPO_RE.test(t) ? null : "Use owner/repo format.")}
+                placeholder="owner/repo or https://github.com/owner/repo"
+                normalize={normalizeGitHubRepoInput}
+                validate={(t) => (REPO_RE.test(t) ? null : "Use owner/repo or a GitHub repo URL.")}
                 onChange={(githubRepos) => update({ githubRepos })}
+                values={draft.githubRepos}
               />
             </div>
             <TokenListInput
               label="Local paths"
               placeholder="./path/to/notes"
-              hint="Relative to the repo root."
+              hint="Relative to the repo root, or drop RFCs / Markdown / code files below."
               values={draft.localPaths}
               suggestions={[DEFAULT_LOCAL_PATH]}
               onChange={(localPaths) => update({ localPaths })}
             />
+            <div
+              className="al-dropzone"
+              data-active={dropActive ? "true" : "false"}
+              data-testid="local-source-dropzone"
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDropActive(true);
+              }}
+              onDragLeave={() => setDropActive(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDropActive(false);
+                if (e.dataTransfer.files?.length) {
+                  void handleLocalFileDrop(e.dataTransfer.files);
+                }
+              }}
+            >
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept=".md,.txt,.json,.yaml,.yml,.ts,.tsx,.js,.py,.rs,.go,.sql,.toml"
+                className="al-dropzone__input"
+                aria-label="Drop or select local source files"
+                onChange={(e) => {
+                  if (e.target.files?.length) {
+                    void handleLocalFileDrop(e.target.files);
+                    e.target.value = "";
+                  }
+                }}
+              />
+              <div className="al-dropzone__body">
+                <span className="al-dropzone__title">
+                  {uploadingFiles
+                    ? "Indexing files into ./local-sources/…"
+                    : "Drop Markdown RFCs, notes, or code files here"}
+                </span>
+                <span className="al-intake-hint">
+                  Files are copied into <code>./local-sources/</code> and added to this course&apos;s read-only scope.
+                </span>
+              </div>
+              <button
+                type="button"
+                className="al-intake-btn"
+                data-variant="ghost"
+                disabled={uploadingFiles}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                Browse files…
+              </button>
+            </div>
+            {uploadStatus ? (
+              <p
+                className="al-intake-hint"
+                data-tone={uploadStatus.tone}
+                role="status"
+              >
+                {uploadStatus.message}
+              </p>
+            ) : null}
           </fieldset>
         </section>
 

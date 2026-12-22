@@ -6,6 +6,8 @@ export interface TokenListInputProps {
   placeholder: string;
   values: string[];
   onChange: (values: string[]) => void;
+  /** Optional normalizer applied before dedupe and validation (e.g. GitHub URL -> owner/repo). */
+  normalize?: (raw: string) => string;
   /** Return an error message to reject a token. */
   validate?: (token: string) => string | null;
   suggestions?: string[];
@@ -17,6 +19,7 @@ export function TokenListInput({
   placeholder,
   values,
   onChange,
+  normalize,
   validate,
   suggestions = [],
 }: TokenListInputProps) {
@@ -26,7 +29,9 @@ export function TokenListInput({
   const hintId = useId();
 
   const add = (raw: string) => {
-    const token = raw.trim();
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    const token = normalize ? normalize(trimmed) : trimmed;
     if (!token) return;
     if (values.includes(token)) {
       setText("");

@@ -4,10 +4,14 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EMPTY_DRAFT, buildCourseRequest, withTopic } from "../intake/request";
 import {
+  handleCheckCourseFreshness,
+  handleDeleteCourse,
+  handleDuplicateCourse,
   handleProbeMcpServer,
   handleRemoveMcpServer,
   handleSaveMcpServer,
   handleSaveRequest,
+  handleUploadLocalSource,
   listCourses,
   listMcpServers,
 } from "./courseBridge";
@@ -105,5 +109,47 @@ describe("courseBridge", () => {
     expect(removed.status).toBe(200);
     expect(removed.body.removed).toBe(true);
     expect((await listMcpServers(root)).map((s) => s.id)).toEqual(["local-docs"]);
+  });
+
+  it("uploads local source files, detects local file freshness drift, duplicates, and deletes courses", async () => {
+    const coursesDir = path.join(root, "courses");
+    await fs.mkdir(coursesDir, { recursive: true });
+
+    // Upload an RFC markdown file into ./local-sources/
+    const upload = await handleUploadLocalSource(
+      { filename: "rfc-rate-limit.md", content: "# RFC 402\nUse atomic Lua.\n" },
+      root,
+    );
+    expect(upload.status).toBe(201);
+    expect(upload.body.relativePath).toBe("./local-sources/rfc-rate-limit.md");
+
+    // Freshness check detects the newly written file relative to an older compiledAt timestamp
+    const freshness = await handleCheckCourseFreshness(
+      {
+        compiledAt: "2020-01-01T00:00:00Z",
+        localPaths: ["./local-sources/rfc-rate-limit.md"],
+      },
+      root,
+    );
+    expect(freshness.status).toBe(200);
+    const updates = freshness.body.localFileUpdates as Array<{ path: string }>;
+    expect(updates).toHaveLength(1);
+    expect(updates[0]?.path).toContain("rfc-rate-limit.md");
+
+    // Save -> Duplicate -> Delete lifecycle
+    await handleSaveRequest(validRequest(), coursesDir);
+    const dup = await handleDuplicateCourse(
+      { sourceSlug: "raft-consensus", targetSlug: "raft-consensus-copy" },
+      coursesDir,
+    );
+    expect(dup.status).toBe(201);
+    expect(dup.body.slug).toBe("raft-consensus-copy");
+
+    const del = await handleDeleteCourse("raft-consensus-copy", coursesDir);
+    expect(del.status).toBe(200);
+    expect(del.body.deleted).toBe(true);
+    expect((await listCourses(coursesDir)).map((c) => c.slug)).toEqual([
+      "raft-consensus",
+    ]);
   });
 });

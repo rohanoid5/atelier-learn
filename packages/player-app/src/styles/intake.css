@@ -1718,6 +1718,87 @@ a.al-intake-badge:focus-visible {
   gap: 0.45rem;
 }
 
+/* Local Files Drop-In Zone (Intake) */
+.al-dropzone {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+  padding: 0.85rem 1rem;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--border-strong);
+  background: var(--surface-canvas);
+  transition: border-color var(--transition-fast), background var(--transition-fast);
+}
+
+.al-dropzone[data-active="true"] {
+  border-color: var(--accent-interactive);
+  background: var(--accent-subtle);
+}
+
+.al-dropzone__input {
+  display: none;
+}
+
+.al-dropzone__body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.al-dropzone__title {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+/* Home Course Card Management Actions */
+.al-studio-card__manage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+  padding-top: 0.55rem;
+  margin-top: 0.25rem;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.al-studio-card__manage-btn {
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--ink-muted);
+  cursor: pointer;
+  transition: color var(--transition-fast);
+}
+
+.al-studio-card__manage-btn:hover:not(:disabled) {
+  color: var(--accent-interactive);
+}
+
+.al-studio-card__manage-btn--danger:hover:not(:disabled) {
+  color: var(--status-fail);
+}
+
+.al-studio-card__manage-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.al-academy__backup-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
 /* --------------------------------------------------------------------------
    Background Course Compilation Strip (Home) & Floating Status Pill
    -------------------------------------------------------------------------- */

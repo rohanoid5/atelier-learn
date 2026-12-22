@@ -537,6 +537,238 @@ export async function handleProbeMcpServer(
   return { status: 200, body: { probe: result } };
 }
 
+export interface LocalFileUpdate {
+  path: string;
+  modifiedAt: string;
+  sizeBytes: number;
+}
+
+function sanitizeUploadFilename(raw: string): string | null {
+  const base = path.basename(raw.trim()).replace(/[^A-Za-z0-9._-]/g, "-");
+  if (!base || base === "." || base === ".." || base.startsWith(".")) {
+    return null;
+  }
+  return base.slice(0, 120);
+}
+
+async function scanModifiedFilesRecursive(
+  targetPath: string,
+  workspaceRoot: string,
+  compiledAtMs: number,
+  out: LocalFileUpdate[],
+  depth: number = 0,
+): Promise<void> {
+  if (depth > 4 || out.length >= 25) return;
+  let stat: import("node:fs").Stats;
+  try {
+    stat = await fs.stat(targetPath);
+  } catch {
+    return;
+  }
+  if (stat.isFile()) {
+    if (stat.mtimeMs > compiledAtMs + 1000) {
+      out.push({
+        path: path.relative(workspaceRoot, targetPath) || targetPath,
+        modifiedAt: stat.mtime.toISOString(),
+        sizeBytes: stat.size,
+      });
+    }
+    return;
+  }
+  if (stat.isDirectory()) {
+    let entries: import("node:fs").Dirent[];
+    try {
+      entries = await fs.readdir(targetPath, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
+      await scanModifiedFilesRecursive(
+        path.join(targetPath, entry.name),
+        workspaceRoot,
+        compiledAtMs,
+        out,
+        depth + 1,
+      );
+    }
+  }
+}
+
+export async function handleCheckCourseFreshness(
+  raw: unknown,
+  workspaceRoot: string,
+): Promise<BridgeResult> {
+  if (!raw || typeof raw !== "object") {
+    return { status: 400, body: { error: "invalid-freshness-request" } };
+  }
+  const input = raw as {
+    compiledAt?: unknown;
+    localPaths?: unknown;
+  };
+  const compiledAtMs =
+    typeof input.compiledAt === "string" ? Date.parse(input.compiledAt) : NaN;
+  const safeCompiledMs = Number.isFinite(compiledAtMs) ? compiledAtMs : 0;
+  const localPaths = Array.isArray(input.localPaths)
+    ? input.localPaths.filter((p): p is string => typeof p === "string")
+    : [];
+
+  const canonicalRoot = path.resolve(workspaceRoot);
+  const updates: LocalFileUpdate[] = [];
+
+  for (const rawPath of localPaths) {
+    const trimmed = rawPath.trim();
+    if (!trimmed) continue;
+    const resolved = path.resolve(canonicalRoot, trimmed);
+    if (
+      resolved !== canonicalRoot &&
+      !resolved.startsWith(`${canonicalRoot}${path.sep}`)
+    ) {
+      continue;
+    }
+    await scanModifiedFilesRecursive(
+      resolved,
+      canonicalRoot,
+      safeCompiledMs,
+      updates,
+    );
+  }
+
+  return { status: 200, body: { localFileUpdates: updates } };
+}
+
+export async function handleDeleteCourse(
+  slug: string,
+  coursesRoot: string,
+): Promise<BridgeResult> {
+  const dir = resolveCourseDir(coursesRoot, slug);
+  if (!dir) {
+    return { status: 400, body: { error: "Invalid course slug." } };
+  }
+  if (!(await exists(dir))) {
+    return { status: 200, body: { deleted: false, slug } };
+  }
+  await fs.rm(dir, { recursive: true, force: true });
+  return { status: 200, body: { deleted: true, slug } };
+}
+
+export async function handleDuplicateCourse(
+  raw: unknown,
+  coursesRoot: string,
+): Promise<BridgeResult> {
+  if (!raw || typeof raw !== "object") {
+    return { status: 400, body: { error: "invalid-duplicate-request" } };
+  }
+  const input = raw as {
+    sourceSlug?: unknown;
+    targetSlug?: unknown;
+    targetTopic?: unknown;
+  };
+  const sourceSlug =
+    typeof input.sourceSlug === "string" ? input.sourceSlug.trim() : "";
+  const targetSlug =
+    typeof input.targetSlug === "string" ? input.targetSlug.trim() : "";
+  const sourceDir = resolveCourseDir(coursesRoot, sourceSlug);
+  const targetDir = resolveCourseDir(coursesRoot, targetSlug);
+  if (!sourceDir || !targetDir) {
+    return { status: 400, body: { error: "Invalid source or target slug." } };
+  }
+  if (await exists(targetDir)) {
+    return {
+      status: 409,
+      body: { error: `Course "${targetSlug}" already exists.` },
+    };
+  }
+
+  const reqFile = path.join(sourceDir, "request.json");
+  const manifestFile = path.join(sourceDir, "manifest.json");
+  let baseRequest: Record<string, unknown> | null = null;
+  if (await exists(reqFile)) {
+    baseRequest = JSON.parse(await fs.readFile(reqFile, "utf8")) as Record<
+      string,
+      unknown
+    >;
+  } else if (await exists(manifestFile)) {
+    const manifest = JSON.parse(
+      await fs.readFile(manifestFile, "utf8"),
+    ) as { request?: Record<string, unknown> };
+    baseRequest = manifest.request ?? null;
+  }
+  if (!baseRequest) {
+    return {
+      status: 404,
+      body: { error: `Course "${sourceSlug}" has no request.json or manifest.json.` },
+    };
+  }
+
+  const nextTopic =
+    typeof input.targetTopic === "string" && input.targetTopic.trim().length >= 3
+      ? input.targetTopic.trim()
+      : `${String(baseRequest.topic ?? sourceSlug)} (Copy)`;
+
+  const clonedRequest = {
+    ...baseRequest,
+    slug: targetSlug,
+    topic: nextTopic,
+  };
+  const validation = validateCourseRequest(clonedRequest);
+  if (!validation.ok || !validation.request) {
+    return {
+      status: 400,
+      body: { error: "Duplicated request failed schema validation." },
+    };
+  }
+
+  await fs.mkdir(targetDir, { recursive: true });
+  await fs.writeFile(
+    path.join(targetDir, "request.json"),
+    `${JSON.stringify(validation.request, null, 2)}\n`,
+    "utf8",
+  );
+  return {
+    status: 201,
+    body: {
+      slug: targetSlug,
+      path: `courses/${targetSlug}/request.json`,
+    },
+  };
+}
+
+export async function handleUploadLocalSource(
+  raw: unknown,
+  workspaceRoot: string,
+): Promise<BridgeResult> {
+  if (!raw || typeof raw !== "object") {
+    return { status: 400, body: { error: "invalid-upload" } };
+  }
+  const input = raw as { filename?: unknown; content?: unknown };
+  const rawName = typeof input.filename === "string" ? input.filename : "";
+  const content = typeof input.content === "string" ? input.content : null;
+  const safeName = sanitizeUploadFilename(rawName);
+  if (!safeName || content === null) {
+    return {
+      status: 400,
+      body: { error: "Valid filename and text content are required." },
+    };
+  }
+
+  const localSourcesDir = path.resolve(workspaceRoot, "local-sources");
+  await fs.mkdir(localSourcesDir, { recursive: true });
+  const targetFile = path.resolve(localSourcesDir, safeName);
+  if (path.dirname(targetFile) !== localSourcesDir) {
+    return { status: 400, body: { error: "Unsafe target path." } };
+  }
+
+  await fs.writeFile(targetFile, content, "utf8");
+  return {
+    status: 201,
+    body: {
+      relativePath: `./local-sources/${safeName}`,
+      bytesWritten: Buffer.byteLength(content, "utf8"),
+    },
+  };
+}
+
 export function courseBridgePlugin(coursesRoot: string): Plugin {
   const workspaceRoot = path.resolve(coursesRoot, "..");
   return {
@@ -547,6 +779,49 @@ export function courseBridgePlugin(coursesRoot: string): Plugin {
         try {
           if (url.pathname === "/api/courses" && req.method === "GET") {
             send(res, { status: 200, body: { courses: await listCourses(coursesRoot) } });
+            return;
+          }
+          if (url.pathname === "/api/courses" && req.method === "DELETE") {
+            const slug = url.searchParams.get("slug") ?? "";
+            send(res, await handleDeleteCourse(slug, coursesRoot));
+            return;
+          }
+          if (url.pathname === "/api/courses/duplicate" && req.method === "POST") {
+            let raw: unknown;
+            try {
+              raw = JSON.parse(await readBody(req));
+            } catch {
+              send(res, { status: 400, body: { error: "invalid-json" } });
+              return;
+            }
+            send(res, await handleDuplicateCourse(raw, coursesRoot));
+            return;
+          }
+          if (url.pathname === "/api/courses/freshness" && req.method === "POST") {
+            let raw: unknown;
+            try {
+              raw = JSON.parse(await readBody(req));
+            } catch {
+              send(res, { status: 400, body: { error: "invalid-json" } });
+              return;
+            }
+            send(res, await handleCheckCourseFreshness(raw, workspaceRoot));
+            return;
+          }
+          if (url.pathname === "/api/local-sources/upload" && req.method === "POST") {
+            let raw: unknown;
+            try {
+              raw = JSON.parse(await readBody(req));
+            } catch (err) {
+              const tooLarge =
+                err instanceof Error && err.message === "payload-too-large";
+              send(res, {
+                status: tooLarge ? 413 : 400,
+                body: { error: tooLarge ? "payload-too-large" : "invalid-json" },
+              });
+              return;
+            }
+            send(res, await handleUploadLocalSource(raw, workspaceRoot));
             return;
           }
           if (url.pathname === "/api/mcp/servers" && req.method === "GET") {

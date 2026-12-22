@@ -21,6 +21,14 @@ fn default_true() -> bool {
     true
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DeployPreset {
+    GithubPages,
+    Netlify,
+    InternalWiki,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportSiteOptions {
@@ -31,6 +39,8 @@ pub struct ExportSiteOptions {
     pub default_studio: Option<DesignStudioId>,
     #[serde(default = "default_true")]
     pub sanitize_private_uris: bool,
+    #[serde(default)]
+    pub deploy_preset: Option<DeployPreset>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -78,6 +88,10 @@ pub struct ExportReport {
     pub catalog_path: String,
     pub index_path: String,
     pub nojekyll_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deploy_preset: Option<DeployPreset>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deploy_guide_path: Option<String>,
     pub courses: Vec<ExportedCourseSummary>,
 }
 
@@ -646,6 +660,39 @@ pub fn export_static_site_with_roots(
     fs::write(&nojekyll_path, b"")
         .map_err(|e| format!("Failed to write .nojekyll: {e}"))?;
 
+    let effective_preset = options.deploy_preset.unwrap_or(DeployPreset::GithubPages);
+    let deploy_guide_path = canonical_output.join("DEPLOY.md");
+    let guide_markdown = match effective_preset {
+        DeployPreset::GithubPages => format!(
+            "# Deploy \"{effective_site_title}\" to GitHub Pages\n\n\
+1. Push this folder to your repository's `gh-pages` branch (or `/docs` folder).\n\
+2. In GitHub **Settings -> Pages**, choose **Deploy from a branch**.\n\
+3. `.nojekyll` is already included so bundled ESM assets load without Jekyll stripping.\n"
+        ),
+        DeployPreset::Netlify => {
+            fs::write(canonical_output.join("_redirects"), "/* /index.html 200\n")
+                .map_err(|e| format!("Failed to write Netlify _redirects: {e}"))?;
+            fs::write(
+                canonical_output.join("_headers"),
+                "/courses/*.json\n  Cache-Control: no-store\n",
+            )
+            .map_err(|e| format!("Failed to write Netlify _headers: {e}"))?;
+            format!(
+                "# Deploy \"{effective_site_title}\" to Netlify\n\n\
+1. Drag and drop this folder into Netlify Drop, or run `netlify deploy --prod --dir=.`.\n\
+2. `_redirects` and `_headers` are pre-generated for hash-routed courses and fresh manifests.\n"
+            )
+        }
+        DeployPreset::InternalWiki => format!(
+            "# Host \"{effective_site_title}\" on Internal Wiki / S3 / Nginx\n\n\
+1. Upload this static bundle to any internal static bucket (S3, GCS, Azure Static Storage) or Nginx root.\n\
+2. Because Atelier uses relative `./` ESM imports and hash routing (`/#/course/<slug>`), it works cleanly under any subpath (e.g. `https://wiki.internal/onboarding/atelier/`).\n\
+3. Learners can export/import their local progress JSON directly from the Academy header.\n"
+        ),
+    };
+    fs::write(&deploy_guide_path, guide_markdown)
+        .map_err(|e| format!("Failed to write DEPLOY.md: {e}"))?;
+
     let duration_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
 
     Ok(ExportReport {
@@ -659,6 +706,8 @@ pub fn export_static_site_with_roots(
         catalog_path: catalog_path.to_string_lossy().into_owned(),
         index_path: index_path.to_string_lossy().into_owned(),
         nojekyll_path: nojekyll_path.to_string_lossy().into_owned(),
+        deploy_preset: Some(effective_preset),
+        deploy_guide_path: Some(deploy_guide_path.to_string_lossy().into_owned()),
         courses: summaries,
     })
 }
@@ -1039,6 +1088,7 @@ mod tests {
                 site_title: "Platform Reliability Academy".to_string(),
                 default_studio: Some(DesignStudioId::Instrument),
                 sanitize_private_uris: true,
+                deploy_preset: Some(DeployPreset::Netlify),
             },
             &template_dir,
             &[courses_root],
@@ -1053,8 +1103,12 @@ mod tests {
             report.sanitized_uri_count
         );
 
-        // .nojekyll & patched index.html exist
+        // .nojekyll, Netlify _redirects/_headers, DEPLOY.md & patched index.html exist
         assert!(output_dir.join(".nojekyll").is_file());
+        assert!(output_dir.join("_redirects").is_file());
+        assert!(output_dir.join("_headers").is_file());
+        assert!(output_dir.join("DEPLOY.md").is_file());
+        assert_eq!(report.deploy_preset, Some(DeployPreset::Netlify));
         let index_html = fs::read_to_string(output_dir.join("index.html")).unwrap();
         assert!(index_html.contains("<title>Platform Reliability Academy</title>"));
         assert!(index_html.contains(r#"data-design="instrument""#));
@@ -1158,6 +1212,7 @@ mod tests {
                 site_title: "Internal Runbook".to_string(),
                 default_studio: None,
                 sanitize_private_uris: false,
+                deploy_preset: Some(DeployPreset::InternalWiki),
             },
             &template_dir,
             &[courses_root],
@@ -1218,6 +1273,7 @@ mod tests {
                 site_title: "Broken".to_string(),
                 default_studio: None,
                 sanitize_private_uris: true,
+                deploy_preset: None,
             },
             &template_dir,
             &[courses_root],

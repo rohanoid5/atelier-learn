@@ -701,6 +701,134 @@
   color: var(--ink-secondary);
 }
 
+/* Source Freshness & Drift Detection Drawer */
+.al-freshness {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.al-freshness__local-alert {
+  padding: 0.55rem 0.75rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--provenance-conflict);
+  background: var(--provenance-bg);
+  font-size: 0.78rem;
+  color: var(--ink-primary);
+}
+
+.al-freshness__local-list {
+  margin: 0.35rem 0 0;
+  padding-left: 1.1rem;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+}
+
+.al-freshness__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.al-freshness__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-elevated);
+}
+
+.al-freshness__item[data-drift="aging"],
+.al-freshness__item[data-drift="superseded"] {
+  border-color: var(--provenance-conflict);
+}
+
+.al-freshness__item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.al-freshness__item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-variant-numeric: var(--tabular, tabular-nums);
+}
+
+.al-freshness__badge {
+  padding: 0.06rem 0.36rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--status-pass);
+}
+
+.al-freshness__badge[data-drift="override-active"],
+.al-freshness__badge[data-drift="superseded"],
+.al-freshness__badge[data-drift="aging"] {
+  border-color: var(--provenance-conflict);
+  background: var(--provenance-bg);
+  color: var(--provenance-conflict);
+}
+
+.al-freshness__source {
+  color: var(--ink-muted);
+}
+
+.al-freshness__title {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.al-freshness__detail {
+  font-size: 0.76rem;
+  line-height: 1.45;
+  color: var(--ink-secondary);
+}
+
+.al-freshness__nodes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.al-freshness__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.al-freshness__cmd {
+  flex: 1 1 280px;
+  padding: 0.32rem 0.55rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-canvas);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--ink-secondary);
+  overflow-wrap: anywhere;
+}
+
 .al-dag-item[data-active="true"],
 .al-review-item[data-due="true"] {
   border-color: var(--accent-interactive);

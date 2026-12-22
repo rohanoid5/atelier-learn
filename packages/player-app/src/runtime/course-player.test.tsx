@@ -16,6 +16,11 @@ import {
   type CourseWidgetProps,
 } from "./courseRegistry";
 import {
+  buildProgressBackupBundle,
+  importProgressBackupJson,
+} from "./progressBackup";
+import { normalizeGitHubRepoInput } from "../pages/new/NewCoursePage";
+import {
   completeNodeReview,
   isReviewDue,
   scheduleNodeReview,
@@ -967,5 +972,41 @@ describe("Multi-Studio Course Runtime Player (/course/:slug)", () => {
     } finally {
       globalThis.fetch = origFetch;
     }
+  });
+
+  it("audits source freshness in CourseToolbar, normalizes GitHub URLs, and round-trips progress backup JSON", async () => {
+    expect(
+      normalizeGitHubRepoInput("https://github.com/redis/redis/pull/42"),
+    ).toBe("redis/redis");
+    expect(normalizeGitHubRepoInput("acme/edge-gateway.git")).toBe(
+      "acme/edge-gateway",
+    );
+
+    window.history.replaceState(null, "", "/course/kafka-internals");
+    render(<App />);
+
+    fireEvent.click(screen.getByRole("button", { name: /Freshness/i }));
+    const drawer = await screen.findByTestId("freshness-drawer");
+    expect(drawer).toHaveTextContent(/SOURCE FRESHNESS & DRIFT DETECTION/i);
+    expect(drawer).toHaveTextContent(/SUPERSEDED/);
+    expect(drawer).toHaveTextContent(/OVR ACTIVE/);
+
+    // Mark node mastered, export progress JSON, wipe storage, then restore from JSON
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(
+      screen.getAllByRole("button", { name: "Mark node mastered" })[0]!,
+    );
+    const bundle = await buildProgressBackupBundle(["kafka-internals"]);
+    expect(bundle.courses["kafka-internals"]?.mastery["partitions-log"]).toBe(
+      "mastered",
+    );
+
+    window.localStorage.clear();
+    const restored = await importProgressBackupJson(JSON.stringify(bundle));
+    expect(restored.importedSlugs).toEqual(["kafka-internals"]);
+    const roundTripped = await buildProgressBackupBundle(["kafka-internals"]);
+    expect(
+      roundTripped.courses["kafka-internals"]?.mastery["partitions-log"],
+    ).toBe("mastered");
   });
 });

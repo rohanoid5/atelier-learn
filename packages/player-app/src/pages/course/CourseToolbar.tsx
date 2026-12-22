@@ -10,10 +10,17 @@ import {
   formatRouteHref,
   getAiProviderAdapter,
   getCurrentSearchParams,
+  isAuthoringEnabled,
   isDesktopRuntime,
   isStaticSiteMode,
+  runCourseFreshnessCheck,
 } from "../../platform";
+import { startBackgroundCompile } from "../../runtime/compileManager";
 import { useCourseRuntime } from "../../runtime/CourseRuntimeContext";
+import {
+  buildIncrementalRecompileCommand,
+  type CourseFreshnessReport,
+} from "../../runtime/freshness";
 import {
   extractRecallChallenge,
   formatReviewCountdown,
@@ -70,8 +77,12 @@ export function CourseToolbar({
   } = useCourseRuntime();
 
   const [openDrawer, setOpenDrawer] = useState<
-    "none" | "dag" | "review" | "tutor"
+    "none" | "dag" | "review" | "tutor" | "freshness"
   >("none");
+  const [freshnessReport, setFreshnessReport] =
+    useState<CourseFreshnessReport | null>(null);
+  const [freshnessBusy, setFreshnessBusy] = useState(false);
+  const [recompileCopied, setRecompileCopied] = useState(false);
   const [activeReviewNodeId, setActiveReviewNodeId] = useState<string | null>(null);
   const [reviewGateState, setReviewGateState] = useState<RetrievalGateState>({
     selectedId: null,
@@ -244,6 +255,37 @@ export function CourseToolbar({
     setOpenDrawer((prev) => (prev === "tutor" ? "none" : "tutor"));
   };
 
+  const runFreshnessScan = async () => {
+    setFreshnessBusy(true);
+    try {
+      const report = await runCourseFreshnessCheck(manifest);
+      setFreshnessReport(report);
+    } finally {
+      setFreshnessBusy(false);
+    }
+  };
+
+  const toggleFreshnessDrawer = () => {
+    setOpenDrawer((prev) => {
+      const next = prev === "freshness" ? "none" : "freshness";
+      if (next === "freshness" && !freshnessReport) {
+        void runFreshnessScan();
+      }
+      return next;
+    });
+  };
+
+  const copyRecompileCommand = (nodeIds: string[] = []) => {
+    const cmd = buildIncrementalRecompileCommand(manifest.request.slug, nodeIds);
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(cmd);
+    }
+    setRecompileCopied(true);
+    window.setTimeout(() => setRecompileCopied(false), 1800);
+  };
+
+  const authoringEnabled = isAuthoringEnabled();
+
   const visibleMinutes = useMemo(
     () => visibleNodes.reduce((sum, n) => sum + n.estimatedMinutes, 0),
     [visibleNodes],
@@ -402,6 +444,21 @@ export function CourseToolbar({
           >
             Ask Tutor
           </button>
+
+          {authoringEnabled ? (
+            <button
+              type="button"
+              className="al-course-btn"
+              data-active={openDrawer === "freshness" ? "true" : "false"}
+              aria-expanded={openDrawer === "freshness"}
+              onClick={toggleFreshnessDrawer}
+            >
+              Freshness
+              {freshnessReport && freshnessReport.driftedCount > 0
+                ? ` (${freshnessReport.driftedCount})`
+                : ""}
+            </button>
+          ) : null}
 
           <button
             type="button"
@@ -949,6 +1006,152 @@ export function CourseToolbar({
               {tutorBusy ? "Thinking…" : "Ask"}
             </button>
           </form>
+        </section>
+      ) : null}
+
+      {/* Source Freshness & Incremental Recompile Drawer */}
+      {openDrawer === "freshness" ? (
+        <section
+          className="al-course-drawer al-freshness"
+          aria-label="Source Freshness & Drift Detection"
+          data-testid="freshness-drawer"
+        >
+          <div className="al-course-drawer__head">
+            <div>
+              <span className="al-course-drawer__kicker">
+                SOURCE FRESHNESS &amp; DRIFT DETECTION
+              </span>
+              <p className="al-course-drawer__sub">
+                Compiled {manifest.compiledAt.slice(0, 10)} ·{" "}
+                {manifest.citations.length} tracked citation
+                {manifest.citations.length === 1 ? "" : "s"}
+                {freshnessReport
+                  ? ` · ${freshnessReport.driftedCount} drifted · ${freshnessReport.supersededCount} superseded`
+                  : ""}
+              </p>
+            </div>
+            <div className="al-course-bar__group">
+              <button
+                type="button"
+                className="al-course-btn"
+                disabled={freshnessBusy}
+                onClick={() => void runFreshnessScan()}
+              >
+                {freshnessBusy ? "Scanning…" : "Re-check"}
+              </button>
+              <button
+                type="button"
+                className="al-course-btn"
+                onClick={() => setOpenDrawer("none")}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+
+          {freshnessReport && freshnessReport.localFileUpdates.length > 0 ? (
+            <div className="al-freshness__local-alert" role="status">
+              <strong>
+                {freshnessReport.localFileUpdates.length} local source file
+                {freshnessReport.localFileUpdates.length === 1 ? "" : "s"}{" "}
+                modified since last compile:
+              </strong>
+              <ul className="al-freshness__local-list">
+                {freshnessReport.localFileUpdates.map((file) => (
+                  <li key={file.path}>
+                    <code>{file.path}</code> · updated{" "}
+                    {file.modifiedAt.slice(0, 10)}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
+          {freshnessReport ? (
+            <ul className="al-freshness__list">
+              {freshnessReport.items.map((item) => (
+                <li
+                  key={item.id}
+                  className="al-freshness__item"
+                  data-drift={item.driftStatus}
+                >
+                  <div className="al-freshness__item-main">
+                    <div className="al-freshness__item-head">
+                      <span
+                        className="al-freshness__badge"
+                        data-drift={item.driftStatus}
+                      >
+                        {item.driftStatus === "override-active"
+                          ? "OVR ACTIVE"
+                          : item.driftStatus === "superseded"
+                            ? "SUPERSEDED"
+                            : item.driftStatus === "aging"
+                              ? "AGING"
+                              : "FRESH"}
+                      </span>
+                      <span className="al-freshness__source">
+                        {item.sourceType.toUpperCase()} /{" "}
+                        {item.timestamp.slice(0, 10)} ({item.ageDays}d)
+                      </span>
+                    </div>
+                    <div className="al-freshness__title">{item.title}</div>
+                    <div className="al-freshness__detail">{item.detail}</div>
+                  </div>
+                  {item.affectedNodeIds.length > 0 ? (
+                    <div className="al-freshness__nodes">
+                      {item.affectedNodeIds.map((nid) => (
+                        <button
+                          key={nid}
+                          type="button"
+                          className="al-course-btn"
+                          onClick={() => {
+                            setActiveNodeId(nid);
+                            setOpenDrawer("none");
+                          }}
+                        >
+                          {nodeTitleById.get(nid) ?? nid}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="al-course-drawer__empty">
+              Checking source timestamps and local file modifications…
+            </p>
+          )}
+
+          <div className="al-freshness__foot">
+            <code className="al-freshness__cmd">
+              {buildIncrementalRecompileCommand(
+                manifest.request.slug,
+                freshnessReport?.affectedNodeIds ?? [],
+              )}
+            </code>
+            <div className="al-course-bar__group">
+              <button
+                type="button"
+                className="al-course-btn"
+                onClick={() =>
+                  copyRecompileCommand(freshnessReport?.affectedNodeIds ?? [])
+                }
+              >
+                {recompileCopied ? "Copied ✓" : "Copy Re-sync Command"}
+              </button>
+              <button
+                type="button"
+                className="al-course-btn al-course-btn--primary"
+                onClick={() => {
+                  startBackgroundCompile(manifest.request);
+                  setOpenDrawer("none");
+                }}
+              >
+                Recompile Course
+              </button>
+            </div>
+          </div>
         </section>
       ) : null}
 

@@ -5,12 +5,15 @@ import type { StaticCatalogCourse } from "../runtime/staticCatalog";
 import type { TauriInvokeFn } from "./compiler";
 import { isDesktopRuntime } from "./runtime";
 
+export type DeployPreset = "github-pages" | "netlify" | "internal-wiki";
+
 export interface ExportSiteOptions {
   courseSlugs: string[];
   outputDir: string;
   siteTitle: string;
   defaultStudio?: DesignStudio | null;
   sanitizePrivateUris: boolean;
+  deployPreset?: DeployPreset;
 }
 
 export interface ExportReport {
@@ -24,6 +27,8 @@ export interface ExportReport {
   catalogPath: string;
   indexPath: string;
   nojekyllPath: string;
+  deployPreset?: DeployPreset;
+  deployGuidePath?: string;
   courses: StaticCatalogCourse[];
 }
 
@@ -112,14 +117,18 @@ export class TauriDesktopExporterAdapter implements DesktopExporterAdapter {
   }
 
   exportStaticSite(options: ExportSiteOptions): Promise<ExportReport> {
+    const payload: Record<string, unknown> = {
+      courseSlugs: options.courseSlugs,
+      outputDir: options.outputDir,
+      siteTitle: options.siteTitle,
+      defaultStudio: options.defaultStudio ?? null,
+      sanitizePrivateUris: options.sanitizePrivateUris,
+    };
+    if (options.deployPreset !== undefined) {
+      payload.deployPreset = options.deployPreset;
+    }
     return this.invokeFn<ExportReport>("export_static_site", {
-      options: {
-        courseSlugs: options.courseSlugs,
-        outputDir: options.outputDir,
-        siteTitle: options.siteTitle,
-        defaultStudio: options.defaultStudio ?? null,
-        sanitizePrivateUris: options.sanitizePrivateUris,
-      },
+      options: payload,
     });
   }
 
