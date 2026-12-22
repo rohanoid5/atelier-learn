@@ -1466,6 +1466,45 @@ a.al-intake-badge:focus-visible {
 }
 
 /* --------------------------------------------------------------------------
+   Home "Up Next" Daily Study Continuation Card
+   -------------------------------------------------------------------------- */
+.al-home-upnext {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.9rem 1.25rem;
+  padding: 1rem 1.2rem;
+  border: 1px solid var(--border-strong);
+  border-left: 3px solid var(--status-pass);
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+}
+
+.al-home-upnext__main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.al-home-upnext__title {
+  margin: 0.1rem 0 0;
+  font-family: var(--font-heading);
+  font-size: 1.15rem;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.al-home-upnext__meta {
+  margin: 0;
+  font-size: 0.85rem;
+  line-height: 1.48;
+  color: var(--ink-secondary);
+}
+
+/* --------------------------------------------------------------------------
    Cross-Course Spaced Review Inbox (Home)
    -------------------------------------------------------------------------- */
 .al-home-review {

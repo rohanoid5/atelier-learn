@@ -1,5 +1,5 @@
 import React, { Component, Suspense, useEffect, useState } from "react";
-import type { CourseManifest } from "@atelier/schema";
+import type { CourseManifest, WidgetParamSpec } from "@atelier/schema";
 import {
   ParameterBar,
   SimulationFrame,
@@ -61,6 +61,7 @@ function FallbackSimulation({
   widgetComponent,
   caption,
   initialParams,
+  paramSpecs,
   params,
   setParam,
   resetParams,
@@ -70,6 +71,7 @@ function FallbackSimulation({
   widgetComponent: string;
   caption: string;
   initialParams: Record<string, number>;
+  paramSpecs?: Record<string, WidgetParamSpec>;
   params: Record<string, number>;
   setParam: (name: string, value: number) => void;
   resetParams: () => void;
@@ -79,17 +81,20 @@ function FallbackSimulation({
   const items: ParameterItem[] = keys.map((key) => {
     const initial = initialParams[key] ?? 0;
     const value = params[key] ?? initial;
+    const spec = paramSpecs?.[key];
     const isFloat = !Number.isInteger(initial);
-    const step = isFloat ? 0.1 : initial >= 100 ? 10 : 1;
-    const max = Math.max(10, Math.abs(initial) * 4 || 100);
-    const min = initial < 0 ? initial * 4 : 0;
+    const step = spec?.step ?? (isFloat ? 0.1 : initial >= 100 ? 10 : 1);
+    const max = spec?.max ?? Math.max(10, Math.abs(initial) * 4 || 100);
+    const min = spec?.min ?? (initial < 0 ? initial * 4 : 0);
     return {
       id: `${widgetComponent}-${key}`,
-      label: humanizeParam(key),
+      label: spec?.label ?? humanizeParam(key),
       value,
       min,
       max,
       step,
+      unit: spec?.unit,
+      precision: spec?.precision,
       showSlider: true,
       onChange: (next) => setParam(key, next),
     };
@@ -195,6 +200,7 @@ export function InteractiveWidgetBlock({
       widgetComponent={block.widgetComponent}
       caption={block.caption}
       initialParams={block.initialParams}
+      paramSpecs={block.paramSpecs}
       params={params}
       setParam={setParam}
       resetParams={resetParams}

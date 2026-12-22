@@ -175,6 +175,32 @@ export interface FeynmanTurnResponse {
   masteryReady: boolean;
 }
 
+export interface NodeTutorCitation {
+  id: string;
+  sourceType: string;
+  title: string;
+  timestamp: string;
+  status: string;
+  conflictNote?: string;
+}
+
+export interface NodeTutorRequest {
+  slug: string;
+  nodeId: string;
+  nodeTitle: string;
+  proseContext: string;
+  liveParams: Record<string, number>;
+  citations: NodeTutorCitation[];
+  history: FeynmanChatMessage[];
+  question: string;
+}
+
+export interface NodeTutorResponse {
+  reply: string;
+  citedIds: string[];
+  providerLabel: string;
+}
+
 export const BYOK_PROVIDER_DEFAULTS: Record<
   ByokProviderKind,
   {
@@ -223,6 +249,7 @@ export interface AiProviderAdapter {
   triggerCopilotOAuth(): Promise<CopilotOAuthResult>;
   listModels(request: ListModelsRequest): Promise<ProviderModelOption[]>;
   sendFeynmanTurn(request: FeynmanTurnRequest): Promise<FeynmanTurnResponse>;
+  askNodeTutor(request: NodeTutorRequest): Promise<NodeTutorResponse>;
 }
 
 export class TauriAiProviderAdapter implements AiProviderAdapter {
@@ -261,6 +288,12 @@ export class TauriAiProviderAdapter implements AiProviderAdapter {
 
   sendFeynmanTurn(request: FeynmanTurnRequest): Promise<FeynmanTurnResponse> {
     return this.invokeFn<FeynmanTurnResponse>("send_feynman_turn", {
+      request,
+    });
+  }
+
+  askNodeTutor(request: NodeTutorRequest): Promise<NodeTutorResponse> {
+    return this.invokeFn<NodeTutorResponse>("ask_node_tutor", {
       request,
     });
   }
@@ -367,6 +400,14 @@ export class BrowserDevAiProviderAdapter implements AiProviderAdapter {
   ): Promise<FeynmanTurnResponse> {
     throw new Error(
       "Live Feynman Challenger requires the Tauri Desktop Studio shell.",
+    );
+  }
+
+  async askNodeTutor(
+    _request: NodeTutorRequest,
+  ): Promise<NodeTutorResponse> {
+    throw new Error(
+      "Live AI Node Tutor requires the Tauri Desktop Studio shell.",
     );
   }
 }

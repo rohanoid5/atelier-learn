@@ -12,8 +12,9 @@ use atelier_archive::{
 };
 use compiler::{
     list_available_models, load_bundled_skills, now_timestamp, probe_copilot_sdk_auth,
-    resolve_active_backend, run_course_compile_pipeline, run_feynman_turn, CompileCancelRegistry,
-    CompileEvent, FeynmanTurnRequest, FeynmanTurnResponse, ListModelsRequest, ProviderModelOption,
+    resolve_active_backend, run_course_compile_pipeline, run_feynman_turn, run_node_tutor_turn,
+    CompileCancelRegistry, CompileEvent, FeynmanTurnRequest, FeynmanTurnResponse,
+    ListModelsRequest, NodeTutorRequest, NodeTutorResponse, ProviderModelOption,
 };
 use manifest_schema::CourseRequest;
 use mcp_config::{
@@ -612,6 +613,22 @@ async fn send_feynman_turn(
     run_feynman_turn(&request, course_dir, backend.as_ref()).await
 }
 
+#[tauri::command]
+async fn ask_node_tutor(
+    app: tauri::AppHandle,
+    request: NodeTutorRequest,
+) -> Result<NodeTutorResponse, String> {
+    if !is_valid_slug(&request.slug) {
+        return Err(format!("Unsafe or invalid course slug: {}", request.slug));
+    }
+    let app_data_dir = resolve_app_data_dir(&app)?;
+    let course_dir = app_data_dir.join("courses").join(&request.slug);
+    let _ = fs::create_dir_all(&course_dir);
+    let store = OsKeyringStore;
+    let (_settings, backend) = resolve_active_backend(&app_data_dir, &store)?;
+    run_node_tutor_turn(&request, course_dir, backend.as_ref()).await
+}
+
 fn is_valid_widget_name(name: &str) -> bool {
     let mut bytes = name.bytes();
     let Some(first) = bytes.next() else {
@@ -924,6 +941,7 @@ pub fn run() {
             list_appdata_courses,
             read_appdata_course_manifest,
             send_feynman_turn,
+            ask_node_tutor,
             export_static_site,
             start_static_preview_server,
             stop_static_preview_server,

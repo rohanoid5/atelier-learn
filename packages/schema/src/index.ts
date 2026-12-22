@@ -63,6 +63,15 @@ export const ProvenanceCitationSchema = z.object({
   conflictNote: z.string().optional(), // e.g., "Slack #inc-402 (2026-11) overrides 2024 Confluence retry limit"
 });
 
+export const WidgetParamSpecSchema = z.object({
+  min: z.number(),
+  max: z.number(),
+  step: z.number().positive().default(1),
+  unit: z.string().optional(),
+  label: z.string().optional(),
+  precision: z.number().int().min(0).max(6).optional(),
+});
+
 export const FaultAssertionSpecSchema = z.discriminatedUnion("kind", [
   z.object({
     id: z.string().min(1),
@@ -127,6 +136,7 @@ export const LessonBlockSchema = z.discriminatedUnion("kind", [
     widgetComponent: z.string(), // Export name inside courses/<slug>/widgets/
     caption: z.string(),
     initialParams: z.record(z.string(), z.number()),
+    paramSpecs: z.record(z.string(), WidgetParamSpecSchema).optional(),
   }),
   z.object({
     kind: z.literal("fault-sandbox"),
@@ -191,3 +201,4 @@ export type CourseRequest = z.infer<typeof CourseRequestSchema>;
 export type CourseRequestInput = z.input<typeof CourseRequestSchema>;
 export type CourseManifest = z.infer<typeof CourseManifestSchema>;
 export type FaultAssertionSpec = z.infer<typeof FaultAssertionSpecSchema>;
+export type WidgetParamSpec = z.infer<typeof WidgetParamSpecSchema>;

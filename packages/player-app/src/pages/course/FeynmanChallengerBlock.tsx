@@ -30,27 +30,109 @@ const STOP_WORDS = new Set([
   "explains",
   "describes",
   "covers",
+  "justifies",
+  "contrasts",
+  "against",
+  "between",
+  "under",
+  "without",
 ]);
 
-function extractKeyTerms(point: string): string[] {
-  return point
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter((token) => token.length >= 4 && !STOP_WORDS.has(token));
+function normalizeConceptTerm(raw: string): string {
+  const lower = raw.toLowerCase();
+  if (lower.length > 5 && lower.endsWith("ing")) return lower.slice(0, -3);
+  if (lower.length > 4 && lower.endsWith("ed")) return lower.slice(0, -2);
+  if (lower.length > 4 && lower.endsWith("es")) return lower.slice(0, -2);
+  if (lower.length > 4 && lower.endsWith("s")) return lower.slice(0, -1);
+  return lower;
 }
 
-function evaluateStaticSelfCheck(
+function extractKeyTerms(point: string): Array<{ raw: string; stem: string }> {
+  const seen = new Set<string>();
+  const out: Array<{ raw: string; stem: string }> = [];
+  for (const token of point.toLowerCase().split(/[^a-z0-9_#-]+/)) {
+    if (token.length < 3 || STOP_WORDS.has(token)) continue;
+    const stem = normalizeConceptTerm(token);
+    if (stem.length < 3 || seen.has(stem)) continue;
+    seen.add(stem);
+    out.push({ raw: token, stem });
+  }
+  return out;
+}
+
+export interface StaticRubricScanItem {
+  index: number;
+  point: string;
+  matchedTerms: string[];
+  missingTerms: string[];
+  status: "covered" | "partial" | "missing";
+  covered: boolean;
+  followUpHint?: string;
+}
+
+export function evaluateStaticSelfCheck(
   explanation: string,
   probeResponses: Record<number, string>,
   rubricKeyPoints: string[],
-): Array<{ index: number; point: string; matchedTerms: string[]; covered: boolean }> {
-  const combined = `${explanation} ${Object.values(probeResponses).join(" ")}`.toLowerCase();
+  edgeCaseProbes: string[] = [],
+): StaticRubricScanItem[] {
+  const combinedText = `${explanation} ${Object.values(probeResponses).join(" ")}`.toLowerCase();
+  const combinedStems = new Set(
+    combinedText
+      .split(/[^a-z0-9_#-]+/)
+      .filter((t) => t.length >= 3)
+      .map(normalizeConceptTerm),
+  );
+
   return rubricKeyPoints.map((point, index) => {
     const terms = extractKeyTerms(point);
-    const matchedTerms = terms.filter((term) => combined.includes(term));
+    const matchedTerms: string[] = [];
+    const missingTerms: string[] = [];
+    for (const term of terms) {
+      if (
+        combinedStems.has(term.stem) ||
+        combinedText.includes(term.raw) ||
+        combinedText.includes(term.stem)
+      ) {
+        matchedTerms.push(term.raw);
+      } else {
+        missingTerms.push(term.raw);
+      }
+    }
+
+    const ratio = terms.length > 0 ? matchedTerms.length / terms.length : 0;
     const covered =
-      terms.length > 0 && matchedTerms.length >= Math.min(2, terms.length);
-    return { index, point, matchedTerms, covered };
+      terms.length > 0 &&
+      (matchedTerms.length >= Math.min(2, terms.length) || ratio >= 0.45);
+    const status: StaticRubricScanItem["status"] = covered
+      ? "covered"
+      : matchedTerms.length > 0
+        ? "partial"
+        : "missing";
+
+    let followUpHint: string | undefined;
+    if (!covered) {
+      const missingPreview = missingTerms.slice(0, 3).join(", ");
+      const matchingProbe = edgeCaseProbes.find((probe) => {
+        const pLower = probe.toLowerCase();
+        return missingTerms.some((mt) => pLower.includes(mt));
+      });
+      if (matchingProbe) {
+        followUpHint = `Try addressing (${missingPreview}) — see probe: "${matchingProbe.slice(0, 110)}${matchingProbe.length > 110 ? "…" : ""}"`;
+      } else if (missingPreview) {
+        followUpHint = `Strengthen your explanation by explicitly connecting: ${missingPreview}.`;
+      }
+    }
+
+    return {
+      index,
+      point,
+      matchedTerms,
+      missingTerms,
+      status,
+      covered,
+      followUpHint,
+    };
   });
 }
 
@@ -88,9 +170,26 @@ export function FeynmanChallengerBlock({
         state.explanation,
         state.probeResponses,
         block.rubricKeyPoints,
+        block.edgeCaseProbes,
       ),
-    [block.rubricKeyPoints, state.explanation, state.probeResponses],
+    [
+      block.edgeCaseProbes,
+      block.rubricKeyPoints,
+      state.explanation,
+      state.probeResponses,
+    ],
   );
+
+  const applyDetectedRubricPoints = () => {
+    const merged = new Set(state.checkedRubricIndices);
+    for (const item of selfCheckResults) {
+      if (item.covered) merged.add(item.index);
+    }
+    setFeynmanState(nodeId, blockKey, {
+      ...state,
+      checkedRubricIndices: [...merged].sort((a, b) => a - b),
+    });
+  };
 
   const toggleRubricPoint = (idx: number) => {
     const next = new Set(state.checkedRubricIndices);
@@ -412,8 +511,27 @@ export function FeynmanChallengerBlock({
                 "0",
               )}
               /{String(rubricTotal).padStart(2, "0")} rubric checkpoints detected
-              in your written response. Confirm each point manually below.
+              {selfCheckResults.some((r) => r.status === "partial")
+                ? ` · ${selfCheckResults.filter((r) => r.status === "partial").length} partial`
+                : ""}
+              {selfCheckResults.some((r) => r.status === "missing")
+                ? ` · ${selfCheckResults.filter((r) => r.status === "missing").length} missing`
+                : ""}
+              {selfCheckResults.every((r) => r.covered)
+                ? " — strong synthesis!"
+                : ""}
             </span>
+            {selfCheckResults.some(
+              (r) => r.covered && !checkedSet.has(r.index),
+            ) ? (
+              <button
+                type="button"
+                className="al-course-btn"
+                onClick={applyDetectedRubricPoints}
+              >
+                Check detected
+              </button>
+            ) : null}
           </div>
         ) : null}
 
@@ -436,11 +554,23 @@ export function FeynmanChallengerBlock({
                     <span
                       className="al-feynman__scan-tag"
                       data-covered={scan.covered ? "true" : "false"}
+                      data-status={scan.status}
                     >
-                      {scan.covered ? "DETECTED" : "REVIEW"}
+                      {scan.status === "covered"
+                        ? "DETECTED"
+                        : scan.status === "partial"
+                          ? "PARTIAL"
+                          : "MISSING"}
                     </span>
                   ) : null}
                 </label>
+                {!desktopRuntime &&
+                selfCheckRun &&
+                scan &&
+                !scan.covered &&
+                scan.followUpHint ? (
+                  <p className="al-feynman__scan-hint">{scan.followUpHint}</p>
+                ) : null}
               </li>
             );
           })}

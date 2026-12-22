@@ -147,6 +147,25 @@ pub struct RetrievalOption {
     pub diagnostic_feedback: String,
 }
 
+fn default_step() -> f64 {
+    1.0
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WidgetParamSpec {
+    pub min: f64,
+    pub max: f64,
+    #[serde(default = "default_step")]
+    pub step: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub precision: Option<u32>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SandboxRuntime {
@@ -229,6 +248,8 @@ pub enum LessonBlock {
         widget_component: String,
         caption: String,
         initial_params: HashMap<String, f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        param_specs: Option<HashMap<String, WidgetParamSpec>>,
     },
     #[serde(rename_all = "camelCase")]
     FaultSandbox {

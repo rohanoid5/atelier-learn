@@ -521,6 +521,186 @@
   color: var(--ink-secondary);
 }
 
+/* Daily Session Focus Switcher & Tabular Study Timer */
+.al-day-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  padding: 0.15rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-canvas);
+}
+
+.al-day-switcher__btn {
+  padding: 0.16rem 0.44rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-secondary);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 600;
+  font-variant-numeric: var(--tabular, tabular-nums);
+  cursor: pointer;
+}
+
+.al-day-switcher__btn:hover {
+  color: var(--ink-primary);
+}
+
+.al-day-switcher__btn[data-active="true"] {
+  border-color: var(--accent-interactive);
+  background: var(--accent-interactive);
+  color: var(--surface-canvas);
+}
+
+.al-day-switcher__min {
+  padding: 0 0.38rem;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-variant-numeric: var(--tabular, tabular-nums);
+  color: var(--ink-muted);
+}
+
+.al-session-timer {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-canvas);
+  overflow: hidden;
+}
+
+.al-session-timer[data-running="true"] {
+  border-color: var(--accent-interactive);
+}
+
+.al-session-timer[data-complete="true"] {
+  border-color: var(--status-pass);
+}
+
+.al-session-timer__btn,
+.al-session-timer__reset {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  padding: 0.24rem 0.5rem;
+  border: none;
+  background: transparent;
+  color: var(--ink-primary);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-variant-numeric: var(--tabular, tabular-nums);
+  cursor: pointer;
+}
+
+.al-session-timer[data-running="true"] .al-session-timer__btn {
+  color: var(--accent-interactive);
+}
+
+.al-session-timer[data-complete="true"] .al-session-timer__btn {
+  color: var(--status-pass);
+}
+
+.al-session-timer__reset {
+  border-left: 1px solid var(--border-hairline);
+  color: var(--ink-muted);
+}
+
+.al-session-timer__reset:hover {
+  color: var(--ink-primary);
+}
+
+/* Citation-Grounded Node Tutor Drawer */
+.al-tutor {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.al-tutor__context-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.al-tutor__context-pill {
+  padding: 0.12rem 0.44rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-elevated);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-variant-numeric: var(--tabular, tabular-nums);
+  color: var(--ink-secondary);
+}
+
+.al-tutor__suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.al-tutor__turns {
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.al-tutor__cites {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.45rem;
+}
+
+.al-tutor__cite-tag {
+  padding: 0.08rem 0.4rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-canvas);
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  font-variant-numeric: var(--tabular, tabular-nums);
+  color: var(--ink-secondary);
+}
+
+.al-tutor__cite-tag[data-status="tribal-override"],
+.al-tutor__cite-tag[data-status="superseded-by-newer"] {
+  border-color: var(--provenance-conflict);
+  background: var(--provenance-bg);
+  color: var(--provenance-conflict);
+}
+
+.al-tutor__form {
+  display: flex;
+  gap: 0.45rem;
+}
+
+.al-tutor__input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.42rem 0.65rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-elevated);
+  color: var(--ink-primary);
+  font-family: var(--font-ui);
+  font-size: 0.82rem;
+}
+
+.al-tutor__input:focus-visible {
+  outline: 1.5px solid var(--accent-interactive);
+  border-color: var(--accent-interactive);
+}
+
+.al-feynman__scan-hint {
+  margin: 0.32rem 0 0 1.45rem;
+  font-size: 0.76rem;
+  line-height: 1.45;
+  color: var(--ink-secondary);
+}
+
 .al-dag-item[data-active="true"],
 .al-review-item[data-due="true"] {
   border-color: var(--accent-interactive);
@@ -1054,6 +1234,11 @@
 }
 
 .al-feynman__selfcheck {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
   margin-bottom: 0.55rem;
   padding: 0.45rem 0.65rem;
   border-radius: var(--radius-sm);

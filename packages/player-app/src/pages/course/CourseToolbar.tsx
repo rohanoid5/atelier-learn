@@ -8,6 +8,7 @@ import { STUDIO_META } from "../../intake/studios";
 import { useDesignSystem } from "../../design-system";
 import {
   formatRouteHref,
+  getAiProviderAdapter,
   getCurrentSearchParams,
   isDesktopRuntime,
   isStaticSiteMode,
@@ -20,6 +21,20 @@ import {
 } from "../../runtime/spacedReview";
 import { getCachedStaticCatalog } from "../../runtime/staticCatalog";
 import { ExportStaticSiteModal } from "../export/ExportStaticSiteModal";
+import { answerNodeQuestionLocally, buildNodeTutorContext } from "./nodeTutor";
+
+interface TutorTurn {
+  role: "user" | "assistant";
+  content: string;
+  citedIds?: string[];
+  providerLabel?: string;
+}
+
+function formatSessionClock(totalSeconds: number): string {
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
 
 export function CourseToolbar({
   navigate,
@@ -31,11 +46,16 @@ export function CourseToolbar({
     manifest,
     state,
     visibleNodes,
+    availableDays,
+    activeDayFilter,
+    setActiveDayFilter,
     prunedCount,
     activeNodeId,
     activeView,
     setActiveNodeId,
     setActiveView,
+    getNodeParams,
+    getNodeParamSpecs,
     getNodeMastery,
     calibrationOpen,
     setCalibrationOpen,
@@ -49,7 +69,9 @@ export function CourseToolbar({
     recordReviewOutcome,
   } = useCourseRuntime();
 
-  const [openDrawer, setOpenDrawer] = useState<"none" | "dag" | "review">("none");
+  const [openDrawer, setOpenDrawer] = useState<
+    "none" | "dag" | "review" | "tutor"
+  >("none");
   const [activeReviewNodeId, setActiveReviewNodeId] = useState<string | null>(null);
   const [reviewGateState, setReviewGateState] = useState<RetrievalGateState>({
     selectedId: null,
@@ -58,6 +80,13 @@ export function CourseToolbar({
   });
   const [reviewRubricDraft, setReviewRubricDraft] = useState("");
   const [reviewRubricRevealed, setReviewRubricRevealed] = useState(false);
+  const [sessionRunning, setSessionRunning] = useState(false);
+  const [sessionElapsedSec, setSessionElapsedSec] = useState(0);
+  const [tutorQuestion, setTutorQuestion] = useState("");
+  const [tutorThreads, setTutorThreads] = useState<Record<string, TutorTurn[]>>(
+    {},
+  );
+  const [tutorBusy, setTutorBusy] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const desktopRuntime = isDesktopRuntime();
   const staticSite = isStaticSiteMode();
@@ -65,6 +94,83 @@ export function CourseToolbar({
   const isStandaloneStaticExport = Boolean(
     staticSite && staticCatalog && staticCatalog.courses.length === 1,
   );
+
+  // Unobtrusive 1-second session pacing clock
+  useEffect(() => {
+    if (!sessionRunning) return;
+    const id = window.setInterval(() => {
+      setSessionElapsedSec((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [sessionRunning]);
+
+  const dailyBudgetMinutes = manifest.request.timeBudget.minutesPerDay;
+  const sessionBudgetReached = sessionElapsedSec >= dailyBudgetMinutes * 60;
+
+  const activeNodeParams = getNodeParams(activeNodeId);
+  const activeNodeParamSpecs = getNodeParamSpecs(activeNodeId);
+  const tutorContext = useMemo(
+    () =>
+      buildNodeTutorContext(
+        manifest,
+        activeNodeId,
+        activeNodeParams,
+        activeNodeParamSpecs,
+      ),
+    [activeNodeId, activeNodeParamSpecs, activeNodeParams, manifest],
+  );
+  const citationById = useMemo(
+    () => new Map(manifest.citations.map((c) => [c.id, c])),
+    [manifest.citations],
+  );
+  const activeTutorTurns = tutorThreads[activeNodeId] ?? [];
+
+  const submitTutorQuestion = async (rawQuestion: string) => {
+    const q = rawQuestion.trim();
+    if (!q || tutorBusy) return;
+    setTutorBusy(true);
+    setTutorQuestion("");
+    const historyForModel = activeTutorTurns.map((t) => ({
+      role: t.role,
+      content: t.content,
+    }));
+    const userTurn: TutorTurn = { role: "user", content: q };
+
+    try {
+      let response;
+      if (desktopRuntime) {
+        try {
+          response = await getAiProviderAdapter().askNodeTutor({
+            slug: tutorContext.slug,
+            nodeId: tutorContext.nodeId,
+            nodeTitle: tutorContext.nodeTitle,
+            proseContext: tutorContext.proseContext,
+            liveParams: tutorContext.liveParams,
+            citations: tutorContext.citations,
+            history: historyForModel,
+            question: q,
+          });
+        } catch {
+          response = answerNodeQuestionLocally(tutorContext, q);
+        }
+      } else {
+        response = answerNodeQuestionLocally(tutorContext, q);
+      }
+
+      const assistantTurn: TutorTurn = {
+        role: "assistant",
+        content: response.reply,
+        citedIds: response.citedIds,
+        providerLabel: response.providerLabel,
+      };
+      setTutorThreads((prev) => ({
+        ...prev,
+        [activeNodeId]: [...(prev[activeNodeId] ?? []), userTurn, assistantTurn],
+      }));
+    } finally {
+      setTutorBusy(false);
+    }
+  };
 
   // Auto-open active recall review when navigated from Home "Due Today" (?review=<nodeId>)
   useEffect(() => {
@@ -134,6 +240,15 @@ export function CourseToolbar({
     setOpenDrawer((prev) => (prev === "review" ? "none" : "review"));
   };
 
+  const toggleTutorDrawer = () => {
+    setOpenDrawer((prev) => (prev === "tutor" ? "none" : "tutor"));
+  };
+
+  const visibleMinutes = useMemo(
+    () => visibleNodes.reduce((sum, n) => sum + n.estimatedMinutes, 0),
+    [visibleNodes],
+  );
+
   return (
     <div className="al-course-bar" data-testid="course-toolbar">
       <div className="al-course-bar__row">
@@ -157,6 +272,77 @@ export function CourseToolbar({
             MASTERY {String(masteredCount).padStart(2, "0")}/
             {String(visibleNodes.length).padStart(2, "0")}
           </span>
+
+          {availableDays.length > 1 ? (
+            <div
+              className="al-day-switcher"
+              role="group"
+              aria-label="Daily session filter"
+              data-testid="daily-session-filter"
+            >
+              <button
+                type="button"
+                className="al-day-switcher__btn"
+                data-active={activeDayFilter === null ? "true" : "false"}
+                onClick={() => setActiveDayFilter(null)}
+              >
+                All
+              </button>
+              {availableDays.map((day) => (
+                <button
+                  key={day}
+                  type="button"
+                  className="al-day-switcher__btn"
+                  data-active={activeDayFilter === day ? "true" : "false"}
+                  onClick={() => setActiveDayFilter(day)}
+                >
+                  D{day}
+                </button>
+              ))}
+              {activeDayFilter !== null ? (
+                <span className="al-day-switcher__min">
+                  {visibleMinutes}m
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+
+          <div
+            className="al-session-timer"
+            data-running={sessionRunning ? "true" : "false"}
+            data-complete={sessionBudgetReached ? "true" : "false"}
+            data-testid="session-timer"
+          >
+            <button
+              type="button"
+              className="al-session-timer__btn"
+              aria-pressed={sessionRunning}
+              title={
+                sessionRunning
+                  ? "Pause daily study timer"
+                  : "Start daily study timer"
+              }
+              onClick={() => setSessionRunning((prev) => !prev)}
+            >
+              <span>{sessionRunning ? "❚❚" : "▶"}</span>
+              <span>
+                {formatSessionClock(sessionElapsedSec)} / {dailyBudgetMinutes}m
+              </span>
+            </button>
+            {sessionElapsedSec > 0 ? (
+              <button
+                type="button"
+                className="al-session-timer__reset"
+                aria-label="Reset study timer"
+                onClick={() => {
+                  setSessionRunning(false);
+                  setSessionElapsedSec(0);
+                }}
+              >
+                ↺
+              </button>
+            ) : null}
+          </div>
         </div>
 
         <div className="al-course-bar__group">
@@ -205,6 +391,16 @@ export function CourseToolbar({
           >
             Spaced Review ({reviewQueue.length}
             {dueReviewCount > 0 ? ` · ${dueReviewCount} due` : ""})
+          </button>
+
+          <button
+            type="button"
+            className="al-course-btn"
+            data-active={openDrawer === "tutor" ? "true" : "false"}
+            aria-expanded={openDrawer === "tutor"}
+            onClick={toggleTutorDrawer}
+          >
+            Ask Tutor
           </button>
 
           <button
@@ -611,6 +807,148 @@ export function CourseToolbar({
               })}
             </ul>
           )}
+        </section>
+      ) : null}
+
+      {/* Citation-Grounded "Ask About This Node" Tutor Drawer */}
+      {openDrawer === "tutor" ? (
+        <section
+          className="al-course-drawer al-tutor"
+          aria-label="Citation-Grounded Node Tutor"
+          data-testid="node-tutor-drawer"
+        >
+          <div className="al-course-drawer__head">
+            <div>
+              <span className="al-course-drawer__kicker">
+                CITATION-GROUNDED TUTOR · {tutorContext.nodeTitle}
+              </span>
+              <p className="al-course-drawer__sub">
+                Grounded in this node&apos;s prose, live simulation parameters,
+                and authoritative / tribal-override provenance.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="al-course-btn"
+              onClick={() => setOpenDrawer("none")}
+            >
+              Close
+            </button>
+          </div>
+
+          <div className="al-tutor__context-strip">
+            <span className="al-tutor__context-pill">
+              SOURCES {String(tutorContext.citations.length).padStart(2, "0")}
+              {tutorContext.citations.some((c) => c.status === "tribal-override")
+                ? " · OVR ACTIVE"
+                : ""}
+            </span>
+            {Object.entries(tutorContext.liveParams).map(([key, val]) => (
+              <span key={key} className="al-tutor__context-pill">
+                {key}={val}
+              </span>
+            ))}
+          </div>
+
+          <div className="al-tutor__suggestions">
+            <button
+              type="button"
+              className="al-course-btn"
+              disabled={tutorBusy}
+              onClick={() =>
+                void submitTutorQuestion(
+                  "What is the authoritative rule here and are there any tribal overrides?",
+                )
+              }
+            >
+              Check source overrides
+            </button>
+            {Object.keys(tutorContext.liveParams).length > 0 ? (
+              <button
+                type="button"
+                className="al-course-btn"
+                disabled={tutorBusy}
+                onClick={() =>
+                  void submitTutorQuestion(
+                    "Explain what my current simulation parameter values mean.",
+                  )
+                }
+              >
+                Explain live sim state
+              </button>
+            ) : null}
+          </div>
+
+          {activeTutorTurns.length > 0 ? (
+            <ol className="al-feynman__turns al-tutor__turns">
+              {activeTutorTurns.map((turn, idx) => (
+                <li
+                  key={`${turn.role}-${idx}`}
+                  className="al-feynman__turn"
+                  data-role={turn.role}
+                >
+                  <div className="al-feynman__turn-meta">
+                    <span>{turn.role === "assistant" ? "Node Tutor" : "You"}</span>
+                    {turn.providerLabel ? (
+                      <span className="al-feynman__turn-provider">
+                        {turn.providerLabel}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="al-feynman__turn-body">
+                    <InlineFormattedText text={turn.content} blockifyCode />
+                  </div>
+                  {turn.citedIds && turn.citedIds.length > 0 ? (
+                    <div className="al-tutor__cites">
+                      {turn.citedIds.map((cid) => {
+                        const cit = citationById.get(cid);
+                        if (!cit) return null;
+                        return (
+                          <span
+                            key={cid}
+                            className="al-tutor__cite-tag"
+                            data-status={cit.status}
+                          >
+                            {cit.status === "tribal-override"
+                              ? "[OVR] "
+                              : cit.status === "superseded-by-newer"
+                                ? "[STALE] "
+                                : ""}
+                            {cit.sourceType.toUpperCase()} /{" "}
+                            {cit.timestamp.slice(0, 10)}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                </li>
+              ))}
+            </ol>
+          ) : null}
+
+          <form
+            className="al-tutor__form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submitTutorQuestion(tutorQuestion);
+            }}
+          >
+            <input
+              type="text"
+              className="al-tutor__input"
+              aria-label="Ask about this node"
+              placeholder={`Ask about "${tutorContext.nodeTitle}" or current simulation state…`}
+              value={tutorQuestion}
+              onChange={(e) => setTutorQuestion(e.target.value)}
+            />
+            <button
+              type="submit"
+              className="al-course-btn al-course-btn--primary"
+              disabled={tutorBusy || !tutorQuestion.trim()}
+            >
+              {tutorBusy ? "Thinking…" : "Ask"}
+            </button>
+          </form>
         </section>
       ) : null}
 

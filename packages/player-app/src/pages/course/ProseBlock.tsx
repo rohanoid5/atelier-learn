@@ -1,5 +1,5 @@
 import React, { useMemo } from "react";
-import type { CourseManifest } from "@atelier/schema";
+import type { CourseManifest, WidgetParamSpec } from "@atelier/schema";
 import {
   CodeSnippet,
   InlineCode,
@@ -20,6 +20,8 @@ interface ScrubMeta {
   min: number;
   max: number;
   step: number;
+  unit?: string;
+  label?: string;
   precision?: number;
 }
 
@@ -66,20 +68,32 @@ function renderScrubToken(
   nodeId: string,
   params: Record<string, number>,
   initialParams: Record<string, number>,
+  paramSpecs: Record<string, WidgetParamSpec>,
   setNodeParam: (nodeId: string, name: string, value: number) => void,
   tokenKey: string,
 ): React.ReactNode {
   const initialVal = initialParams[scrubParam] ?? params[scrubParam] ?? 10;
   const currentVal = params[scrubParam] ?? initialVal;
-  const meta = inferScrubMeta(initialVal);
+  const spec = paramSpecs[scrubParam];
+  const meta: ScrubMeta = spec
+    ? {
+        min: spec.min,
+        max: spec.max,
+        step: spec.step,
+        unit: spec.unit,
+        label: spec.label,
+        precision: spec.precision,
+      }
+    : inferScrubMeta(initialVal);
   return (
     <ScrubbableNumber
       key={tokenKey}
-      label={humanizeParam(scrubParam)}
+      label={meta.label ?? humanizeParam(scrubParam)}
       value={currentVal}
       min={meta.min}
       max={meta.max}
       step={meta.step}
+      unit={meta.unit}
       precision={meta.precision}
       onChange={(next) => setNodeParam(nodeId, scrubParam, next)}
     />
@@ -91,6 +105,7 @@ function renderInlineCodeWithScrubs(
   nodeId: string,
   params: Record<string, number>,
   initialParams: Record<string, number>,
+  paramSpecs: Record<string, WidgetParamSpec>,
   setNodeParam: (nodeId: string, name: string, value: number) => void,
   tokenKey: string,
 ): React.ReactNode {
@@ -120,6 +135,7 @@ function renderInlineCodeWithScrubs(
         nodeId,
         params,
         initialParams,
+        paramSpecs,
         setNodeParam,
         `${tokenKey}-scrub-${match.index}`,
       ),
@@ -148,6 +164,7 @@ function renderInlineTokens(
   nodeId: string,
   params: Record<string, number>,
   initialParams: Record<string, number>,
+  paramSpecs: Record<string, WidgetParamSpec>,
   setNodeParam: (nodeId: string, name: string, value: number) => void,
   keyPrefix: string,
 ): React.ReactNode[] {
@@ -174,6 +191,7 @@ function renderInlineTokens(
           nodeId,
           params,
           initialParams,
+          paramSpecs,
           setNodeParam,
           tokenKey,
         ),
@@ -185,6 +203,7 @@ function renderInlineTokens(
           nodeId,
           params,
           initialParams,
+          paramSpecs,
           setNodeParam,
           tokenKey,
         ),
@@ -310,11 +329,17 @@ export function ProseBlock({
   block: ProseBlockData;
   citationNumberById: Map<string, number>;
 }) {
-  const { manifest, getNodeParams, getNodeInitialParams, setNodeParam } =
-    useCourseRuntime();
+  const {
+    manifest,
+    getNodeParams,
+    getNodeInitialParams,
+    getNodeParamSpecs,
+    setNodeParam,
+  } = useCourseRuntime();
 
   const params = getNodeParams(nodeId);
   const initialParams = getNodeInitialParams(nodeId);
+  const paramSpecs = getNodeParamSpecs(nodeId);
 
   const segments = useMemo(
     () => parseMarkdownSegments(block.markdown),
@@ -374,6 +399,7 @@ export function ProseBlock({
             nodeId,
             params,
             initialParams,
+            paramSpecs,
             setNodeParam,
             key,
           );
@@ -406,6 +432,7 @@ export function ProseBlock({
                 nodeId,
                 params,
                 initialParams,
+                paramSpecs,
                 setNodeParam,
                 key,
               )}
@@ -423,6 +450,7 @@ export function ProseBlock({
                     nodeId,
                     params,
                     initialParams,
+                    paramSpecs,
                     setNodeParam,
                     `${key}-li-${itemIdx}`,
                   )}
@@ -442,6 +470,7 @@ export function ProseBlock({
                     nodeId,
                     params,
                     initialParams,
+                    paramSpecs,
                     setNodeParam,
                     `${key}-li-${itemIdx}`,
                   )}
@@ -458,6 +487,7 @@ export function ProseBlock({
               nodeId,
               params,
               initialParams,
+              paramSpecs,
               setNodeParam,
               key,
             )}

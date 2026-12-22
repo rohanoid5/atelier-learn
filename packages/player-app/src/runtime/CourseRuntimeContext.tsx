@@ -7,9 +7,10 @@ import React, {
   useRef,
   useState,
 } from "react";
-import type { CourseManifest, DesignStudio } from "@atelier/schema";
+import type { CourseManifest, DesignStudio, WidgetParamSpec } from "@atelier/schema";
 import type { FaultSandboxState, RetrievalGateState } from "@atelier/ui-primitives";
 import { readUrlStudioParam, useDesignSystem } from "../design-system";
+import { getCurrentSearchParams } from "../platform/router";
 import { getStorageAdapter } from "../platform/storage";
 import type {
   FeynmanBlockState,
@@ -84,6 +85,22 @@ function collectInitialNodeParams(
   return merged;
 }
 
+function collectNodeParamSpecs(
+  node: CourseManifest["nodes"][number],
+): Record<string, WidgetParamSpec> {
+  const merged: Record<string, WidgetParamSpec> = {};
+  for (const block of node.blocks) {
+    if (block.kind === "interactive-widget" && block.paramSpecs) {
+      for (const [key, spec] of Object.entries(block.paramSpecs)) {
+        if (merged[key] === undefined) {
+          merged[key] = spec;
+        }
+      }
+    }
+  }
+  return merged;
+}
+
 function computeAutoMastery(
   node: CourseManifest["nodes"][number],
   state: PersistedCourseState,
@@ -145,6 +162,9 @@ interface CourseRuntimeContextValue {
   manifest: CourseManifest;
   state: PersistedCourseState;
   visibleNodes: CourseManifest["nodes"];
+  availableDays: number[];
+  activeDayFilter: number | null;
+  setActiveDayFilter: (day: number | null) => void;
   prunedCount: number;
   activeNodeId: string;
   activeView: ActiveCourseView;
@@ -152,6 +172,7 @@ interface CourseRuntimeContextValue {
   setActiveView: (view: ActiveCourseView) => void;
   getNodeParams: (nodeId: string) => Record<string, number>;
   getNodeInitialParams: (nodeId: string) => Record<string, number>;
+  getNodeParamSpecs: (nodeId: string) => Record<string, WidgetParamSpec>;
   setNodeParam: (nodeId: string, name: string, value: number) => void;
   resetNodeParams: (nodeId: string) => void;
   getRetrievalState: (blockKey: string) => RetrievalGateState;
@@ -233,6 +254,12 @@ export function CourseRuntimeProvider({
     storage.loadCourseStateSync(slug),
   );
   const [activeView, setActiveView] = useState<ActiveCourseView>("nodes");
+  const [activeDayFilter, setActiveDayFilter] = useState<number | null>(() => {
+    const rawDay = getCurrentSearchParams().get("day");
+    if (!rawDay) return null;
+    const parsed = Number(rawDay);
+    return Number.isInteger(parsed) && parsed >= 1 ? parsed : null;
+  });
   const [calibrationOpen, setCalibrationOpen] = useState<boolean>(() => {
     const initial = storage.loadCourseStateSync(slug);
     return (
@@ -259,6 +286,27 @@ export function CourseRuntimeProvider({
     return map;
   }, [manifest.nodes]);
 
+  const paramSpecsByNode = useMemo(() => {
+    const map = new Map<string, Record<string, WidgetParamSpec>>();
+    for (const node of manifest.nodes) {
+      map.set(node.id, collectNodeParamSpecs(node));
+    }
+    return map;
+  }, [manifest.nodes]);
+
+  // Honor ?node=<nodeId> deep-link (e.g. from Home "Up Next" continuation card)
+  useEffect(() => {
+    const params = getCurrentSearchParams();
+    const rawNode = params.get("node");
+    if (rawNode && nodeMap.has(rawNode)) {
+      setState((prev) =>
+        prev.activeNodeId === rawNode
+          ? prev
+          : { ...prev, activeNodeId: rawNode },
+      );
+    }
+  }, [nodeMap, slug]);
+
   // Reload state when navigating to a different course slug
   const prevSlugRef = useRef(slug);
   useEffect(() => {
@@ -267,6 +315,11 @@ export function CourseRuntimeProvider({
       const loaded = getStorageAdapter().loadCourseStateSync(slug);
       setState(loaded);
       setActiveView("nodes");
+      const rawDay = getCurrentSearchParams().get("day");
+      const parsedDay = rawDay ? Number(rawDay) : NaN;
+      setActiveDayFilter(
+        Number.isInteger(parsedDay) && parsedDay >= 1 ? parsedDay : null,
+      );
       setSuggestion(null);
       dismissedActivitiesRef.current.clear();
       setCalibrationOpen(
@@ -292,9 +345,12 @@ export function CourseRuntimeProvider({
     });
     void activeStorage.loadCourseState(slug).then((persistedState) => {
       if (cancelled || !persistedState) return;
+      const requestedNode = getCurrentSearchParams().get("node");
       setState((current) => {
         if (persistedState.updatedAt > current.updatedAt) {
-          return persistedState;
+          return requestedNode && nodeMap.has(requestedNode)
+            ? { ...persistedState, activeNodeId: requestedNode }
+            : persistedState;
         }
         return current;
       });
@@ -384,12 +440,28 @@ export function CourseRuntimeProvider({
     [manifest.nodes],
   );
 
-  const visibleNodes = useMemo(() => {
+  const budgetVisibleNodes = useMemo(() => {
     const filtered = state.showPrunedNodes
       ? manifest.nodes
       : manifest.nodes.filter((n) => !n.prunedByTimeBudget);
     return filtered.length > 0 ? filtered : manifest.nodes;
   }, [manifest.nodes, state.showPrunedNodes]);
+
+  const availableDays = useMemo(() => {
+    const days = new Set<number>();
+    for (const node of budgetVisibleNodes) {
+      days.add(node.dayIndex);
+    }
+    return [...days].sort((a, b) => a - b);
+  }, [budgetVisibleNodes]);
+
+  const visibleNodes = useMemo(() => {
+    if (activeDayFilter === null) return budgetVisibleNodes;
+    const byDay = budgetVisibleNodes.filter(
+      (n) => n.dayIndex === activeDayFilter,
+    );
+    return byDay.length > 0 ? byDay : budgetVisibleNodes;
+  }, [activeDayFilter, budgetVisibleNodes]);
 
   const activeNodeId = useMemo(() => {
     if (
@@ -404,12 +476,16 @@ export function CourseRuntimeProvider({
   const setActiveNodeId = useCallback(
     (nodeId: string) => {
       setActiveView("nodes");
+      const target = nodeMap.get(nodeId);
+      if (target && activeDayFilter !== null && target.dayIndex !== activeDayFilter) {
+        setActiveDayFilter(null);
+      }
       mutateState((prev) => ({
         ...prev,
         activeNodeId: nodeId,
       }));
     },
-    [mutateState],
+    [activeDayFilter, mutateState, nodeMap],
   );
 
   const getNodeInitialParams = useCallback(
@@ -417,6 +493,13 @@ export function CourseRuntimeProvider({
       return initialParamsByNode.get(nodeId) ?? {};
     },
     [initialParamsByNode],
+  );
+
+  const getNodeParamSpecs = useCallback(
+    (nodeId: string): Record<string, WidgetParamSpec> => {
+      return paramSpecsByNode.get(nodeId) ?? {};
+    },
+    [paramSpecsByNode],
   );
 
   const getNodeParams = useCallback(
@@ -431,6 +514,10 @@ export function CourseRuntimeProvider({
 
   const setNodeParam = useCallback(
     (nodeId: string, name: string, value: number) => {
+      const spec = paramSpecsByNode.get(nodeId)?.[name];
+      const clampedValue = spec
+        ? Math.min(spec.max, Math.max(spec.min, value))
+        : value;
       mutateState((prev) => {
         const defaults = initialParamsByNode.get(nodeId) ?? {};
         const prevParams = prev.widgetParams[nodeId] ?? defaults;
@@ -445,13 +532,13 @@ export function CourseRuntimeProvider({
             ...prev.widgetParams,
             [nodeId]: {
               ...prevParams,
-              [name]: value,
+              [name]: clampedValue,
             },
           },
         };
       });
     },
-    [initialParamsByNode, mutateState],
+    [initialParamsByNode, mutateState, paramSpecsByNode],
   );
 
   const resetNodeParams = useCallback(
@@ -756,6 +843,9 @@ export function CourseRuntimeProvider({
       manifest,
       state,
       visibleNodes,
+      availableDays,
+      activeDayFilter,
+      setActiveDayFilter,
       prunedCount,
       activeNodeId,
       activeView,
@@ -763,6 +853,7 @@ export function CourseRuntimeProvider({
       setActiveView,
       getNodeParams,
       getNodeInitialParams,
+      getNodeParamSpecs,
       setNodeParam,
       resetNodeParams,
       getRetrievalState,
@@ -791,14 +882,17 @@ export function CourseRuntimeProvider({
     }),
     [
       acceptSuggestion,
+      activeDayFilter,
       activeNodeId,
       activeView,
+      availableDays,
       calibrationOpen,
       dismissSuggestion,
       dueReviewCount,
       getFeynmanState,
       getNodeInitialParams,
       getNodeMastery,
+      getNodeParamSpecs,
       getNodeParams,
       getRetrievalState,
       getSandboxState,

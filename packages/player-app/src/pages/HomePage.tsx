@@ -57,6 +57,19 @@ interface CourseProgressSummary {
   percent: number;
 }
 
+interface UpNextSession {
+  slug: string;
+  courseTitle: string;
+  dayIndex: number;
+  nodeId: string;
+  nodeTitle: string;
+  nodeMinutes: number;
+  remainingDayNodes: number;
+  remainingMinutes: number;
+  minutesPerDay: number;
+  isContinuation: boolean;
+}
+
 type LibraryFilter = "all" | "ready" | "drafts";
 
 type LoadState =
@@ -124,6 +137,7 @@ function AuthoringHomePage({
   const [globalReviews, setGlobalReviews] = useState<CrossCourseReviewEntry[]>(
     [],
   );
+  const [upNextSession, setUpNextSession] = useState<UpNextSession | null>(null);
   const [libraryFilter, setLibraryFilter] = useState<LibraryFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [exportModalOpen, setExportModalOpen] = useState(false);
@@ -340,11 +354,12 @@ function AuthoringHomePage({
     [courses],
   );
 
-  // Hydrate per-course mastery progress and cross-course spaced review inbox
+  // Hydrate per-course mastery progress, Up Next session, and cross-course spaced review inbox
   useEffect(() => {
     if (compiledCourses.length === 0) {
       setProgressBySlug({});
       setGlobalReviews([]);
+      setUpNextSession(null);
       return;
     }
     let cancelled = false;
@@ -354,7 +369,8 @@ function AuthoringHomePage({
         const persisted = await storage
           .loadCourseState(course.slug)
           .catch(() => null);
-        const statuses = Object.values(persisted?.mastery ?? {});
+        const masteryMap = persisted?.mastery ?? {};
+        const statuses = Object.values(masteryMap);
         const rawMastered = statuses.filter(
           (s) => s === "mastered" || s === "pre-mastered",
         ).length;
@@ -368,13 +384,45 @@ function AuthoringHomePage({
           nodeCount > 0 ? Math.round((masteredCount / nodeCount) * 100) : 0;
 
         const lookup = getCompiledCourse(course.slug);
+        const manifestNodes = lookup.manifest?.nodes ?? [];
         const nodeTitleById = new Map(
-          (lookup.manifest?.nodes ?? []).map((n) => [n.id, n.title]),
+          manifestNodes.map((n) => [n.id, n.title]),
         );
         const courseTitle =
           course.topic ??
           lookup.manifest?.request.topic ??
           fallbackTitleFromSlug(course.slug);
+
+        const activeTrackNodes = manifestNodes.filter(
+          (n) => !n.prunedByTimeBudget,
+        );
+        const nextNode = activeTrackNodes.find((n) => {
+          const st = masteryMap[n.id];
+          return st !== "mastered" && st !== "pre-mastered";
+        });
+        let candidateSession: UpNextSession | null = null;
+        if (nextNode && lookup.manifest) {
+          const remainingOnDay = activeTrackNodes.filter((n) => {
+            if (n.dayIndex !== nextNode.dayIndex) return false;
+            const st = masteryMap[n.id];
+            return st !== "mastered" && st !== "pre-mastered";
+          });
+          candidateSession = {
+            slug: course.slug,
+            courseTitle,
+            dayIndex: nextNode.dayIndex,
+            nodeId: nextNode.id,
+            nodeTitle: nextNode.title,
+            nodeMinutes: nextNode.estimatedMinutes,
+            remainingDayNodes: remainingOnDay.length,
+            remainingMinutes: remainingOnDay.reduce(
+              (sum, n) => sum + n.estimatedMinutes,
+              0,
+            ),
+            minutesPerDay: lookup.manifest.request.timeBudget.minutesPerDay,
+            isContinuation: masteredCount > 0 || inProgressCount > 0,
+          };
+        }
 
         const courseReviews: CrossCourseReviewEntry[] = [];
         for (const item of Object.values(persisted?.spacedReviews ?? {})) {
@@ -395,6 +443,7 @@ function AuthoringHomePage({
             { masteredCount, inProgressCount, percent },
           ] as const,
           courseReviews,
+          candidateSession,
         };
       }),
     ).then((rows) => {
@@ -403,6 +452,12 @@ function AuthoringHomePage({
         setGlobalReviews(
           sortCrossCourseReviews(rows.flatMap((r) => r.courseReviews)),
         );
+        const sessions = rows
+          .map((r) => r.candidateSession)
+          .filter((s): s is UpNextSession => s !== null);
+        const preferred =
+          sessions.find((s) => s.isContinuation) ?? sessions[0] ?? null;
+        setUpNextSession(preferred);
       }
     });
     return () => {
@@ -668,6 +723,50 @@ function AuthoringHomePage({
           </button>
         ) : null}
       </section>
+
+      {upNextSession ? (
+        <section
+          className="al-home-upnext"
+          aria-label="Up next study session"
+          data-testid="home-up-next"
+        >
+          <div className="al-home-upnext__main">
+            <span className="al-intake__kicker">
+              UP NEXT · DAY {upNextSession.dayIndex} STUDY SESSION
+            </span>
+            <h2 className="al-home-upnext__title">
+              {upNextSession.courseTitle}
+            </h2>
+            <p className="al-home-upnext__meta">
+              Next: <strong>{upNextSession.nodeTitle}</strong> (
+              {upNextSession.nodeMinutes}m) ·{" "}
+              <span className="al-tabular">
+                {upNextSession.remainingDayNodes} node
+                {upNextSession.remainingDayNodes === 1 ? "" : "s"} remaining on
+                Day {upNextSession.dayIndex} ({upNextSession.remainingMinutes}m
+                {" / "}
+                {upNextSession.minutesPerDay}m daily budget)
+              </span>
+            </p>
+          </div>
+          <a
+            href={formatRouteHref(
+              `/course/${encodeURIComponent(upNextSession.slug)}?day=${upNextSession.dayIndex}&node=${encodeURIComponent(upNextSession.nodeId)}`,
+            )}
+            className="al-intake-btn"
+            data-variant="primary"
+            onClick={(e) => {
+              e.preventDefault();
+              navigate(
+                `/course/${encodeURIComponent(upNextSession.slug)}?day=${upNextSession.dayIndex}&node=${encodeURIComponent(upNextSession.nodeId)}`,
+              );
+            }}
+          >
+            {upNextSession.isContinuation ? "Continue" : "Start"} Day{" "}
+            {upNextSession.dayIndex} ({upNextSession.remainingMinutes}m) →
+          </a>
+        </section>
+      ) : null}
 
       {globalReviews.length > 0 ? (
         <section

@@ -862,4 +862,110 @@ describe("Multi-Studio Course Runtime Player (/course/:slug)", () => {
       globalThis.fetch = origFetch;
     }
   });
+
+  it("applies schema paramSpecs to inline scrubs, filters daily sessions, runs citation-grounded Node Tutor, and grades static Feynman concepts", async () => {
+    const manifest = buildTestManifest();
+    const widgetBlock = manifest.nodes[0]!.blocks.find(
+      (b) => b.kind === "interactive-widget",
+    );
+    if (widgetBlock && widgetBlock.kind === "interactive-widget") {
+      widgetBlock.paramSpecs = {
+        partitions: { min: 2, max: 12, step: 2, label: "Topic Partitions" },
+        replicationFactor: { min: 1, max: 5, step: 1, label: "Replica Count" },
+      };
+    }
+
+    setCourseRegistrySource({
+      manifests: {
+        "../../../../courses/kafka-internals/manifest.json": manifest,
+      },
+      widgets: {
+        "../../../../courses/kafka-internals/widgets/PartitionRingWidget.tsx":
+          async () => ({ PartitionRingWidget: MockPartitionWidget }),
+      },
+    });
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async () =>
+      new Response(JSON.stringify({ courses: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    ) as unknown as typeof fetch;
+
+    try {
+      // 1. Home "Up Next" card surfaces Day 1 session and deep-links to ?day=1&node=partitions-log
+      window.history.replaceState(null, "", "/");
+      render(<App />);
+      const upNext = await screen.findByTestId("home-up-next");
+      expect(upNext).toHaveTextContent("Partitioned Commit Log");
+      fireEvent.click(
+        within(upNext).getByRole("link", { name: /Start Day 1/i }),
+      );
+
+      // 2. Inline scrub uses exact paramSpecs (min=2, max=12, label="Topic Partitions")
+      const partSpin = await screen.findByRole("spinbutton", {
+        name: "Topic Partitions",
+      });
+      expect(partSpin).toHaveAttribute("aria-valuemin", "2");
+      expect(partSpin).toHaveAttribute("aria-valuemax", "12");
+
+      // 3. Daily session filter narrows visible nodes to Day 1, and timer toggles
+      const dayFilter = screen.getByTestId("daily-session-filter");
+      expect(
+        within(dayFilter).getByRole("button", { name: "D1" }),
+      ).toHaveAttribute("data-active", "true");
+      expect(
+        screen.queryByRole("heading", { name: "ISR Quorum & Leader Failover" }),
+      ).not.toBeInTheDocument();
+
+      // Switch to Day 2
+      fireEvent.click(within(dayFilter).getByRole("button", { name: "D2" }));
+      expect(
+        screen.getByRole("heading", { name: "ISR Quorum & Leader Failover" }),
+      ).toBeInTheDocument();
+
+      // Switch back to All days and open Citation-Grounded Node Tutor
+      fireEvent.click(within(dayFilter).getByRole("button", { name: "All" }));
+      fireEvent.click(screen.getByRole("button", { name: "Ask Tutor" }));
+      const tutorDrawer = screen.getByTestId("node-tutor-drawer");
+      expect(tutorDrawer).toHaveTextContent("OVR ACTIVE");
+      fireEvent.click(
+        within(tutorDrawer).getByRole("button", {
+          name: "Check source overrides",
+        }),
+      );
+      await waitFor(() =>
+        expect(tutorDrawer).toHaveTextContent(/min\.insync\.replicas=2/i),
+      );
+      expect(tutorDrawer).toHaveTextContent(/\[OVR\] SLACK/i);
+
+      // 4. Smarter static Feynman self-check detects covered concepts & offers targeted follow-up hint
+      const feynmanTextarea = screen.getByLabelText(
+        "Your plain-language explanation",
+      );
+      fireEvent.change(feynmanTextarea, {
+        target: {
+          value:
+            "Too many partitions inflate controller metadata and slow down leader election overhead.",
+        },
+      });
+      fireEvent.click(
+        screen.getByRole("button", { name: "Run Socratic Self-Check" }),
+      );
+      expect(screen.getByTestId("feynman-selfcheck-summary")).toHaveTextContent(
+        /01\/02 rubric checkpoints detected · 1 partial/i,
+      );
+      expect(
+        screen.getByText(/Strengthen your explanation|Try addressing/i),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Check detected" }),
+      ).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Check detected" }));
+      expect(screen.getByText(/RUBRIC 01\/02/)).toBeInTheDocument();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
 });

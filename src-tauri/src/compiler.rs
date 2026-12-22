@@ -398,6 +398,42 @@ pub struct FeynmanTurnResponse {
     pub mastery_ready: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NodeTutorCitation {
+    pub id: String,
+    pub source_type: String,
+    pub title: String,
+    pub timestamp: String,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflict_note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NodeTutorRequest {
+    pub slug: String,
+    pub node_id: String,
+    pub node_title: String,
+    pub prose_context: String,
+    #[serde(default)]
+    pub live_params: HashMap<String, f64>,
+    #[serde(default)]
+    pub citations: Vec<NodeTutorCitation>,
+    #[serde(default)]
+    pub history: Vec<FeynmanChatMessage>,
+    pub question: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NodeTutorResponse {
+    pub reply: String,
+    pub cited_ids: Vec<String>,
+    pub provider_label: String,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct BundledSkillSet {
     pub root_dir: Option<PathBuf>,
@@ -2502,6 +2538,131 @@ Rules:\n\
     ))
 }
 
+fn parse_node_tutor_response(
+    raw: &str,
+    valid_citation_ids: &[String],
+    provider_label: String,
+) -> NodeTutorResponse {
+    if let Some(candidate) = extract_json_candidate(raw) {
+        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(candidate) {
+            if let Some(reply) = parsed.get("reply").and_then(|v| v.as_str()) {
+                let cited_ids: Vec<String> = parsed
+                    .get("citedIds")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|item| item.as_str())
+                            .filter(|id| valid_citation_ids.iter().any(|valid| valid == id))
+                            .map(ToString::to_string)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                return NodeTutorResponse {
+                    reply: reply.trim().to_string(),
+                    cited_ids,
+                    provider_label,
+                };
+            }
+        }
+    }
+
+    NodeTutorResponse {
+        reply: raw.trim().to_string(),
+        cited_ids: Vec::new(),
+        provider_label,
+    }
+}
+
+pub async fn run_node_tutor_turn(
+    req: &NodeTutorRequest,
+    working_dir: PathBuf,
+    backend: &dyn CompilerAgentBackend,
+) -> Result<NodeTutorResponse, String> {
+    if req.question.trim().is_empty() {
+        return Err("Please enter a question for the Node Tutor.".to_string());
+    }
+
+    let mut param_pairs: Vec<(&String, &f64)> = req.live_params.iter().collect();
+    param_pairs.sort_by(|a, b| a.0.cmp(b.0));
+    let params_block = if param_pairs.is_empty() {
+        "(none)".to_string()
+    } else {
+        param_pairs
+            .iter()
+            .map(|(k, v)| format!("- {k} = {v}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    let citations_block = if req.citations.is_empty() {
+        "(none)".to_string()
+    } else {
+        req.citations
+            .iter()
+            .map(|c| {
+                let conflict = c
+                    .conflict_note
+                    .as_deref()
+                    .map(|n| format!(" | Conflict note: {n}"))
+                    .unwrap_or_default();
+                format!(
+                    "- [{}] ({}, {}, {}): {}{}",
+                    c.id, c.source_type, c.timestamp, c.status, c.title, conflict
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    let system_prompt = format!(
+        "You are a concise, citation-grounded technical tutor for the Atelier Learn node \"{node_title}\" (course `{slug}`).\n\n\
+Node prose:\n{prose}\n\n\
+Live simulation parameters right now:\n{params}\n\n\
+Node provenance citations (STRICT AUTHORITY ORDER: `tribal-override` > `authoritative` > `superseded-by-newer`):\n{citations}\n\n\
+Rules:\n\
+- Ground your answer strictly in the node prose, live simulation parameters, and citations above.\n\
+- NEVER contradict a `tribal-override` citation or recommend a `superseded-by-newer` spec.\n\
+- Reference live parameter values directly when relevant to the learner's question.\n\
+- Keep answers crisp (2-5 sentences) and wrap code/identifiers in backticks.\n\
+- Respond ONLY with JSON: {{\"reply\": \"<your grounded answer>\", \"citedIds\": [\"<citation id>\"]}}.",
+        node_title = req.node_title,
+        slug = req.slug,
+        prose = req.prose_context,
+        params = params_block,
+        citations = citations_block
+    );
+
+    let mut transcript = String::new();
+    for msg in &req.history {
+        let label = if msg.role == "assistant" {
+            "Tutor"
+        } else {
+            "Learner"
+        };
+        transcript.push_str(&format!("{label}: {}\n\n", msg.content));
+    }
+    transcript.push_str(&format!("Learner: {}", req.question));
+
+    let mut session = backend
+        .start_session(SessionLaunchOptions {
+            working_dir,
+            system_prompt,
+            model: None,
+        })
+        .await?;
+
+    let raw_reply = session.send_turn(&transcript).await;
+    session.shutdown().await;
+    let raw_reply = raw_reply?;
+
+    let valid_ids: Vec<String> = req.citations.iter().map(|c| c.id.clone()).collect();
+    Ok(parse_node_tutor_response(
+        &raw_reply,
+        &valid_ids,
+        backend.label(),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3042,6 +3203,53 @@ export function HashRingSim({
         // Out-of-bounds index 99 must be filtered out safely
         assert_eq!(res.covered_rubric_indices, vec![0]);
         assert!(!res.mastery_ready);
+        assert_eq!(res.provider_label, "Mock Scripted Compiler");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn executes_citation_grounded_node_tutor_and_filters_unknown_citations() {
+        let dir = temp_course_dir("tutor");
+        let prompts = Arc::new(Mutex::new(Vec::new()));
+        let backend = ScriptedBackend {
+            turns: Arc::new(vec![serde_json::json!({
+                "reply": "Per Slack #inc-402, always use atomic Lua `EVALSHA` with `burstCapacity=12`.",
+                "citedIds": ["cit-override", "cit-hallucinated"]
+            })
+            .to_string()]),
+            received_prompts: Arc::clone(&prompts),
+        };
+
+        let mut live_params = HashMap::new();
+        live_params.insert("burstCapacity".to_string(), 12.0);
+
+        let res = run_node_tutor_turn(
+            &NodeTutorRequest {
+                slug: "distributed-rate-limiting".to_string(),
+                node_id: "window-algorithms".to_string(),
+                node_title: "Token Bucket vs. Sliding Window Log".to_string(),
+                prose_context: "Legacy fixed windows doubled load at boundaries.".to_string(),
+                live_params,
+                citations: vec![NodeTutorCitation {
+                    id: "cit-override".to_string(),
+                    source_type: "slack".to_string(),
+                    title: "Slack #inc-402 Postmortem".to_string(),
+                    timestamp: "2026-11-08T21:15:00Z".to_string(),
+                    status: "tribal-override".to_string(),
+                    conflict_note: Some("Overrides 2024 Confluence spec.".to_string()),
+                }],
+                history: vec![],
+                question: "Why did we ban fixed windows?".to_string(),
+            },
+            dir.clone(),
+            &backend,
+        )
+        .await
+        .expect("node tutor turn should succeed");
+
+        assert!(res.reply.contains("EVALSHA"));
+        assert_eq!(res.cited_ids, vec!["cit-override".to_string()]);
         assert_eq!(res.provider_label, "Mock Scripted Compiler");
 
         let _ = fs::remove_dir_all(&dir);

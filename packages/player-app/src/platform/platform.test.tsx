@@ -790,6 +790,7 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
       triggerCopilotOAuth: vi.fn(),
       listModels: vi.fn(async () => []),
       sendFeynmanTurn: sendTurnMock,
+      askNodeTutor: vi.fn(),
     };
 
     setPlatformOverridesForTest({ appTarget: "desktop", isTauri: true });
