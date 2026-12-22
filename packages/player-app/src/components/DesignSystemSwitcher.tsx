@@ -49,63 +49,73 @@ export function DesignSystemSwitcher() {
       aria-label="Design system switcher"
       data-testid="design-system-switcher"
     >
-      <div className="al-switcher__group" role="group" aria-label="Design language">
-        {DESIGN_OPTIONS.map((opt) => {
-          const active = design === opt.id;
-          const disabled = studioLocked && !active;
-          return (
-            <button
-              key={opt.id}
-              type="button"
-              className="al-switcher__btn"
-              data-active={active ? "true" : "false"}
-              aria-pressed={active}
-              disabled={disabled}
-              title={
-                disabled
-                  ? `Studio pinned to ${STUDIO_META[courseStudio!.preferredStudio].label} by course settings`
-                  : `Switch to ${opt.label} (Hotkey ${opt.hotkey})`
-              }
-              onClick={() => setDesign(opt.id)}
-            >
-              <kbd className="al-switcher__kbd">{opt.hotkey}</kbd>
-              <span>{opt.label}</span>
-            </button>
-          );
-        })}
+      <div className="al-switcher__brand" aria-hidden="true">
+        <span className="al-switcher__brand-mark">ATELIER</span>
+        <span className="al-switcher__brand-sep">//</span>
+        <span className="al-switcher__brand-studio">
+          {STUDIO_META[design].label}
+        </span>
       </div>
 
-      <span className="al-switcher__divider" aria-hidden="true" />
+      <div className="al-switcher__controls">
+        <div className="al-switcher__group" role="group" aria-label="Design language">
+          {DESIGN_OPTIONS.map((opt) => {
+            const active = design === opt.id;
+            const disabled = studioLocked && !active;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                className="al-switcher__btn"
+                data-active={active ? "true" : "false"}
+                aria-pressed={active}
+                disabled={disabled}
+                title={
+                  disabled
+                    ? `Studio pinned to ${STUDIO_META[courseStudio!.preferredStudio].label} by course settings`
+                    : `Switch to ${opt.label} (Hotkey ${opt.hotkey})`
+                }
+                onClick={() => setDesign(opt.id)}
+              >
+                <kbd className="al-switcher__kbd">{opt.hotkey}</kbd>
+                <span>{opt.label}</span>
+              </button>
+            );
+          })}
+        </div>
 
-      <button
-        type="button"
-        className="al-switcher__btn"
-        data-active={popoverOpen ? "true" : "false"}
-        aria-expanded={popoverOpen}
-        aria-haspopup="dialog"
-        aria-controls={popoverId}
-        title="Compare studio pros, cons, and auto-adapt settings"
-        onClick={() => setPopoverOpen((prev) => !prev)}
-      >
-        <span>Pros/Cons</span>
-        {courseStudio?.allowDynamicStudioSwitch && courseStudio.autoAdaptStudio ? (
-          <span className="al-switcher__dot" aria-label="Auto-adapt enabled" />
-        ) : null}
-      </button>
+        <span className="al-switcher__divider" aria-hidden="true" />
 
-      <span className="al-switcher__divider" aria-hidden="true" />
+        <button
+          type="button"
+          className="al-switcher__btn al-switcher__btn--quiet"
+          data-active={popoverOpen ? "true" : "false"}
+          aria-expanded={popoverOpen}
+          aria-haspopup="dialog"
+          aria-controls={popoverId}
+          title="Compare studio pros, cons, and auto-adapt settings"
+          onClick={() => setPopoverOpen((prev) => !prev)}
+        >
+          <span>Pros/Cons</span>
+          {courseStudio?.allowDynamicStudioSwitch && courseStudio.autoAdaptStudio ? (
+            <span className="al-switcher__dot" aria-label="Auto-adapt enabled" />
+          ) : null}
+        </button>
 
-      <button
-        type="button"
-        className="al-switcher__btn al-switcher__btn--mode"
-        aria-pressed={mode === "dark"}
-        aria-label={`Switch to ${mode === "light" ? "dark" : "light"} mode (Hotkey D)`}
-        title="Toggle Light/Dark mode (Hotkey D)"
-        onClick={toggleMode}
-      >
-        <kbd className="al-switcher__kbd">D</kbd>
-        <span>{mode === "light" ? "Light" : "Dark"}</span>
-      </button>
+        <span className="al-switcher__divider" aria-hidden="true" />
+
+        <button
+          type="button"
+          className="al-switcher__btn al-switcher__btn--mode"
+          aria-pressed={mode === "dark"}
+          aria-label={`Switch to ${mode === "light" ? "dark" : "light"} mode (Hotkey D)`}
+          title="Toggle Light/Dark mode (Hotkey D)"
+          onClick={toggleMode}
+        >
+          <kbd className="al-switcher__kbd">D</kbd>
+          <span>{mode === "light" ? "Light" : "Dark"}</span>
+        </button>
+      </div>
 
       {popoverOpen ? (
         <div

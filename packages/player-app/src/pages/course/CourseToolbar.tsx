@@ -184,15 +184,17 @@ export function CourseToolbar({
             </label>
           ) : null}
 
-          <button
-            type="button"
-            className="al-course-btn"
-            data-active={openDrawer === "dag" ? "true" : "false"}
-            aria-expanded={openDrawer === "dag"}
-            onClick={toggleDagDrawer}
-          >
-            Prerequisite Map
-          </button>
+          {design !== "spatial" ? (
+            <button
+              type="button"
+              className="al-course-btn"
+              data-active={openDrawer === "dag" ? "true" : "false"}
+              aria-expanded={openDrawer === "dag"}
+              onClick={toggleDagDrawer}
+            >
+              Prerequisite Map
+            </button>
+          ) : null}
 
           <button
             type="button"

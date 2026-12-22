@@ -31,22 +31,65 @@ code {
 }
 
 /* --------------------------------------------------------------------------
-   Persistent Top-Right Design System Switcher
+   Unified Sticky Top Studio Bar (Zero Floating Overlap)
    -------------------------------------------------------------------------- */
+:root {
+  --al-topbar-h: 44px;
+}
+
 .al-switcher {
-  position: fixed;
-  top: 0.75rem;
-  right: 0.75rem;
+  position: sticky;
+  top: 0;
   z-index: 120;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  width: 100%;
+  min-height: var(--al-topbar-h);
+  padding: 0.35rem 0.9rem;
+  border-bottom: 1px solid var(--border-hairline);
+  background: var(--surface-elevated);
+  font-family: var(--font-ui);
+}
+
+.al-switcher__brand {
   display: inline-flex;
   align-items: center;
-  gap: 0.3rem;
-  padding: 0.25rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-strong);
-  background: var(--surface-elevated);
-  box-shadow: var(--shadow-sheet);
-  font-family: var(--font-ui);
+  gap: 0.45rem;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  letter-spacing: 0.08em;
+  color: var(--ink-muted);
+  user-select: none;
+}
+
+.al-switcher__brand-mark {
+  font-weight: 700;
+  color: var(--accent-interactive);
+}
+
+.al-switcher__brand-sep {
+  opacity: 0.45;
+}
+
+.al-switcher__brand-studio {
+  color: var(--ink-secondary);
+}
+
+@media (max-width: 640px) {
+  .al-switcher__brand {
+    display: none;
+  }
+}
+
+.al-switcher__controls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  margin-left: auto;
 }
 
 .al-switcher__group {
@@ -59,16 +102,22 @@ code {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-  padding: 0.28rem 0.55rem;
+  padding: 0.24rem 0.52rem;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--ink-secondary);
   font-family: var(--font-ui);
-  font-size: 0.76rem;
+  font-size: 0.75rem;
   font-weight: 500;
   cursor: pointer;
   transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.al-switcher__btn--quiet {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--ink-muted);
 }
 
 .al-switcher__btn:hover {
@@ -116,8 +165,8 @@ code {
    DIRECTION A: EDITORIAL LAYOUT (680px serif column + 1080px breakout stage)
    -------------------------------------------------------------------------- */
 .al-editorial {
-  min-height: 100vh;
-  padding: 4.5rem 1.5rem 6rem;
+  min-height: calc(100vh - var(--al-topbar-h));
+  padding: 1.5rem 1.5rem 6rem;
   background: var(--surface-canvas);
   overflow-x: clip;
 }
@@ -284,7 +333,7 @@ code {
 .al-instrument {
   display: grid;
   grid-template-columns: 240px minmax(0, 1fr);
-  min-height: 100vh;
+  min-height: calc(100vh - var(--al-topbar-h));
   background: var(--surface-canvas);
   font-family: var(--font-ui);
   overflow-x: clip;
@@ -295,10 +344,13 @@ code {
 }
 
 .al-instrument__rail {
+  position: sticky;
+  top: var(--al-topbar-h);
   display: flex;
   flex-direction: column;
-  width: 240px;
-  min-height: 100vh;
+  width: 100%;
+  min-width: 0;
+  height: calc(100vh - var(--al-topbar-h));
   border-right: 1px solid var(--border-hairline);
   background: var(--surface-elevated);
   overflow: hidden;
@@ -461,29 +513,22 @@ code {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  min-height: 100vh;
+  min-height: calc(100vh - var(--al-topbar-h));
 }
 
 .al-instrument__topbar {
   position: sticky;
-  top: 0;
+  top: var(--al-topbar-h);
   z-index: 80;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  min-height: 3.5rem;
-  padding: 0.55rem 32.5rem 0.55rem 0.9rem;
+  min-height: 3rem;
+  padding: 0.45rem 0.9rem;
   border-bottom: 1px solid var(--border-hairline);
   background: var(--surface-elevated);
-}
-
-@media (max-width: 1280px) {
-  .al-instrument__topbar {
-    padding-top: 3.5rem;
-    padding-right: 0.9rem;
-  }
 }
 
 .al-instrument__topbar-left,
@@ -510,6 +555,8 @@ code {
 }
 
 .al-instrument__crumb-code {
+  flex-shrink: 0;
+  white-space: nowrap;
   font-family: var(--font-mono);
   font-size: 0.74rem;
   font-weight: 600;
@@ -537,6 +584,7 @@ code {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
+  white-space: nowrap;
   padding: 0.28rem 0.58rem;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-strong);
@@ -762,8 +810,8 @@ code {
    -------------------------------------------------------------------------- */
 .al-spatial {
   position: relative;
-  width: 100vw;
-  height: 100vh;
+  width: 100%;
+  height: calc(100vh - var(--al-topbar-h));
   overflow: hidden;
   background-color: var(--surface-canvas);
   background-image: radial-gradient(circle, var(--canvas-dot, var(--border-strong)) 1.15px, transparent 1.15px);
@@ -776,12 +824,27 @@ code {
   user-select: none;
 }
 
-.al-spatial__header {
-  position: fixed;
+.al-spatial__hud-top {
+  position: absolute;
   top: 0.75rem;
   left: 0.75rem;
-  z-index: 60;
-  max-width: min(440px, calc(100vw - 24rem));
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-width: min(680px, calc(100% - 1.5rem));
+  pointer-events: none;
+}
+
+.al-spatial[data-sheet-open="true"] .al-spatial__hud-top {
+  max-width: min(560px, calc(100% - 1.5rem));
+}
+
+.al-spatial__hud-top > * {
+  pointer-events: auto;
+}
+
+.al-spatial__header {
   padding: 0.65rem 0.9rem;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-hairline);
@@ -789,11 +852,11 @@ code {
   box-shadow: var(--shadow-sheet);
 }
 
-@media (max-width: 960px) {
-  .al-spatial__header {
-    top: 3.5rem;
-    max-width: calc(100vw - 1.5rem);
-  }
+.al-spatial__header-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
 }
 
 .al-spatial__kicker {
@@ -818,6 +881,65 @@ code {
   color: var(--ink-secondary);
 }
 
+.al-spatial__filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  margin-top: 0.55rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.al-spatial__search {
+  flex: 1 1 130px;
+  min-width: 110px;
+  padding: 0.22rem 0.5rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-canvas);
+  color: var(--ink-primary);
+  font-family: var(--font-ui);
+  font-size: 0.74rem;
+}
+
+.al-spatial__search:focus-visible {
+  outline: 1.5px solid var(--accent-interactive);
+  border-color: var(--accent-interactive);
+}
+
+.al-spatial__filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.al-spatial__chip {
+  padding: 0.16rem 0.45rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-canvas);
+  color: var(--ink-secondary);
+  font-family: var(--font-mono);
+  font-size: 0.67rem;
+  font-weight: 600;
+  font-variant-numeric: var(--tabular, tabular-nums);
+  cursor: pointer;
+  transition: border-color var(--transition-fast), color var(--transition-fast), background var(--transition-fast);
+}
+
+.al-spatial__chip:hover {
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+}
+
+.al-spatial__chip[data-active="true"] {
+  border-color: var(--accent-interactive);
+  background: var(--accent-interactive);
+  color: var(--surface-canvas);
+}
+
 .al-spatial__world {
   position: absolute;
   top: 0;
@@ -838,10 +960,15 @@ code {
   position: absolute;
   z-index: 10;
   cursor: default;
+  transition: opacity var(--transition-fast);
 }
 
-.al-spatial__node--expanded {
-  z-index: 50;
+.al-spatial__node[data-dimmed="true"] {
+  opacity: 0.28;
+}
+
+.al-spatial__node[data-dragging="true"] {
+  z-index: 45;
 }
 
 .al-spatial__card {
@@ -849,16 +976,31 @@ code {
   flex-direction: column;
   justify-content: space-between;
   width: 276px;
-  min-height: 128px;
+  min-height: 132px;
   padding: 0.85rem 0.95rem;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-hairline);
+  border-left: 3px solid var(--border-strong);
   background: var(--surface-elevated);
   box-shadow: var(--shadow-sheet);
   color: var(--ink-primary);
   text-align: left;
-  cursor: pointer;
+  cursor: grab;
   transition: border-color var(--transition-fast), transform var(--transition-fast);
+}
+
+.al-spatial__node[data-dragging="true"] .al-spatial__card {
+  cursor: grabbing;
+  border-color: var(--accent-interactive);
+}
+
+.al-spatial__card[data-mastery="mastered"],
+.al-spatial__card[data-mastery="pre-mastered"] {
+  border-left-color: var(--status-pass);
+}
+
+.al-spatial__card[data-mastery="in-progress"] {
+  border-left-color: var(--accent-interactive);
 }
 
 .al-spatial__card:hover {
@@ -866,7 +1008,8 @@ code {
   transform: translateY(-1px);
 }
 
-.al-spatial__node[data-selected="true"] .al-spatial__card {
+.al-spatial__node[data-selected="true"] .al-spatial__card,
+.al-spatial__node[data-expanded="true"] .al-spatial__card {
   border-color: var(--accent-interactive);
 }
 
@@ -946,16 +1089,62 @@ code {
   color: var(--ink-muted);
 }
 
+.al-spatial__mastery-dot-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.al-spatial__mastery-dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 999px;
+  background: var(--border-strong);
+}
+
+.al-spatial__mastery-dot-wrap[data-status="mastered"],
+.al-spatial__mastery-dot-wrap[data-status="pre-mastered"] {
+  color: var(--status-pass);
+}
+
+.al-spatial__mastery-dot-wrap[data-status="mastered"] .al-spatial__mastery-dot,
+.al-spatial__mastery-dot-wrap[data-status="pre-mastered"] .al-spatial__mastery-dot {
+  background: var(--status-pass);
+}
+
+.al-spatial__mastery-dot-wrap[data-status="in-progress"] {
+  color: var(--accent-interactive);
+}
+
+.al-spatial__mastery-dot-wrap[data-status="in-progress"] .al-spatial__mastery-dot {
+  background: var(--accent-interactive);
+}
+
+.al-spatial__prereq-state {
+  font-size: 0.66rem;
+  color: var(--ink-muted);
+}
+
+.al-spatial__prereq-state[data-ready="true"] {
+  color: var(--ink-secondary);
+}
+
 .al-spatial__sheet {
-  width: min(820px, calc(100vw - 4rem));
-  max-height: min(640px, calc(100vh - 15.5rem));
+  position: absolute;
+  top: 0.75rem;
+  right: 0.75rem;
+  bottom: 0.75rem;
+  z-index: 85;
+  width: min(760px, calc(100% - 1.5rem));
   display: flex;
   flex-direction: column;
   border-radius: var(--radius-md);
-  border: 1px solid var(--accent-interactive);
+  border: 1px solid var(--border-strong);
+  border-left: 2px solid var(--accent-interactive);
   background: var(--surface-elevated);
   box-shadow: var(--shadow-sheet);
   overflow: hidden;
+  cursor: default;
 }
 
 .al-spatial__sheet-head {
@@ -1025,7 +1214,7 @@ code {
 }
 
 .al-spatial__hud {
-  position: fixed;
+  position: absolute;
   left: 0.75rem;
   bottom: 0.75rem;
   z-index: 60;

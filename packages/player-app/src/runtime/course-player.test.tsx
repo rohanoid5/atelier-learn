@@ -487,6 +487,7 @@ describe("Multi-Studio Course Runtime Player (/course/:slug)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Apply Calibration" }));
 
     expect(screen.getByText(/Calibration complete: 2\/3 verified/i)).toBeInTheDocument();
+    expect(screen.getByText(/min saved from your/i)).toBeInTheDocument();
     expect(screen.getByText(/MASTERY 02\/03/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Start Study Path" }));

@@ -21,10 +21,32 @@ export function CalibrationPanel() {
     preMasteredIds: string[];
   } | null>(null);
 
-  const nodeTitleById = useMemo(
-    () => new Map(manifest.nodes.map((n) => [n.id, n.title])),
+  const nodeById = useMemo(
+    () => new Map(manifest.nodes.map((n) => [n.id, n])),
     [manifest.nodes],
   );
+
+  const totalBudgetMinutes =
+    manifest.request.timeBudget.days * manifest.request.timeBudget.minutesPerDay;
+
+  const potentialMinutesSaved = useMemo(() => {
+    const uniqueNodeIds = new Set(questions.map((q) => q.unlocksNodeId));
+    let sum = 0;
+    for (const id of uniqueNodeIds) {
+      sum += nodeById.get(id)?.estimatedMinutes ?? 0;
+    }
+    return sum;
+  }, [nodeById, questions]);
+
+  const savedMinutesFromLastResult = useMemo(() => {
+    if (!lastResult) return 0;
+    const uniqueIds = new Set(lastResult.preMasteredIds);
+    let sum = 0;
+    for (const id of uniqueIds) {
+      sum += nodeById.get(id)?.estimatedMinutes ?? 0;
+    }
+    return sum;
+  }, [lastResult, nodeById]);
 
   if (!calibrationOpen || questions.length === 0) return null;
 
@@ -51,10 +73,16 @@ export function CalibrationPanel() {
           <h2 className="al-calibration__title">
             Pre-test {questions.length} foundational concept
             {questions.length === 1 ? "" : "s"}
+            {potentialMinutesSaved > 0 ? (
+              <span className="al-calibration__potential">
+                {" "}
+                · skip up to {potentialMinutesSaved}m
+              </span>
+            ) : null}
           </h2>
           <p className="al-calibration__sub">
             Passing a calibration question pre-masters its foundational DAG node so
-            you can focus your time budget on new territory.
+            you can focus your {totalBudgetMinutes}m budget on new territory.
           </p>
         </div>
         <div className="al-calibration__actions">
@@ -76,7 +104,8 @@ export function CalibrationPanel() {
         <ol className="al-calibration__list">
           {questions.map((q, idx) => {
             const selected = draftAnswers[q.id];
-            const unlocksTitle = nodeTitleById.get(q.unlocksNodeId) ?? q.unlocksNodeId;
+            const targetNode = nodeById.get(q.unlocksNodeId);
+            const unlocksTitle = targetNode?.title ?? q.unlocksNodeId;
             return (
               <li key={q.id} className="al-calibration__question">
                 <div className="al-calibration__q-meta">
@@ -85,6 +114,7 @@ export function CalibrationPanel() {
                   </span>
                   <span className="al-calibration__q-unlocks">
                     Unlocks: <InlineFormattedText text={unlocksTitle} />
+                    {targetNode ? ` · ${targetNode.estimatedMinutes}m` : ""}
                   </span>
                 </div>
                 <div className="al-calibration__q-text">
@@ -145,9 +175,11 @@ export function CalibrationPanel() {
               <span>
                 Pre-mastered{" "}
                 {lastResult.preMasteredIds
-                  .map((id) => nodeTitleById.get(id) ?? id)
+                  .map((id) => nodeById.get(id)?.title ?? id)
                   .join(", ")}
-                .
+                {savedMinutesFromLastResult > 0
+                  ? ` — ${savedMinutesFromLastResult} min saved from your ${totalBudgetMinutes}m budget.`
+                  : "."}
               </span>
             ) : (
               <span>

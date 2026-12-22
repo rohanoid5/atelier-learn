@@ -2,9 +2,81 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { ShellLayoutProps } from "./types";
 
 const NODE_WIDTH = 276;
-const NODE_HEIGHT = 128;
+const NODE_HEIGHT = 132;
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 1.6;
+const DRAG_THRESHOLD_PX = 5;
+
+type SpatialFilter = "all" | "pending" | "mastered" | "overrides" | `day-${number}`;
+
+function positionStorageKey(courseTitle: string): string {
+  const slug = courseTitle
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+  return `atelier.spatial.positions.v1.${slug || "default"}`;
+}
+
+function loadSavedPositions(
+  courseTitle: string,
+): Record<string, { x: number; y: number }> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(positionStorageKey(courseTitle));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object") return {};
+    const out: Record<string, { x: number; y: number }> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (
+        v &&
+        typeof v === "object" &&
+        typeof (v as { x?: unknown }).x === "number" &&
+        typeof (v as { y?: unknown }).y === "number"
+      ) {
+        out[k] = {
+          x: (v as { x: number }).x,
+          y: (v as { y: number }).y,
+        };
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function saveCustomPositions(
+  courseTitle: string,
+  positions: Record<string, { x: number; y: number }>,
+): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (Object.keys(positions).length === 0) {
+      window.localStorage.removeItem(positionStorageKey(courseTitle));
+    } else {
+      window.localStorage.setItem(
+        positionStorageKey(courseTitle),
+        JSON.stringify(positions),
+      );
+    }
+  } catch {
+    // Ignore storage quota restrictions
+  }
+}
+
+function formatMasteryLabel(status?: string): string {
+  switch (status) {
+    case "mastered":
+      return "Mastered";
+    case "pre-mastered":
+      return "Pre-mastered";
+    case "in-progress":
+      return "In progress";
+    default:
+      return "Unstarted";
+  }
+}
 
 export function SpatialLayout({
   courseTitle,
@@ -19,8 +91,29 @@ export function SpatialLayout({
   const viewportRef = useRef<HTMLDivElement>(null);
   const [expandedNodeId, setExpandedNodeId] = useState<string | null>(activeNodeId);
   const prevActiveNodeRef = useRef(activeNodeId);
-  const [transform, setTransform] = useState({ x: 140, y: 24, scale: 0.92 });
+  const [transform, setTransform] = useState({ x: 48, y: 170, scale: 0.88 });
   const [isPanning, setIsPanning] = useState(false);
+  const [activeFilter, setActiveFilter] = useState<SpatialFilter>("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [customPositions, setCustomPositions] = useState<
+    Record<string, { x: number; y: number }>
+  >(() => loadSavedPositions(courseTitle));
+  const [draggingNodeId, setDraggingNodeId] = useState<string | null>(null);
+
+  const dragRef = useRef<{
+    nodeId: string;
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    originX: number;
+    originY: number;
+    moved: boolean;
+  } | null>(null);
+  const suppressClickNodeRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    setCustomPositions(loadSavedPositions(courseTitle));
+  }, [courseTitle]);
 
   useEffect(() => {
     if (prevActiveNodeRef.current !== activeNodeId) {
@@ -28,6 +121,7 @@ export function SpatialLayout({
       setExpandedNodeId(activeNodeId);
     }
   }, [activeNodeId]);
+
   const panRef = useRef<{
     pointerId: number;
     startX: number;
@@ -36,10 +130,54 @@ export function SpatialLayout({
     originY: number;
   } | null>(null);
 
+  const resolvedPosition = useCallback(
+    (node: ShellLayoutProps["nodes"][number]) =>
+      customPositions[node.id] ?? node.position,
+    [customPositions],
+  );
+
   const nodeMap = useMemo(
     () => new Map(nodes.map((node) => [node.id, node])),
     [nodes],
   );
+
+  const availableDays = useMemo(() => {
+    const days = new Set<number>();
+    for (const node of nodes) {
+      if (node.dayIndex) days.add(node.dayIndex);
+    }
+    return [...days].sort((a, b) => a - b);
+  }, [nodes]);
+
+  const hasAnyOverrides = useMemo(
+    () => nodes.some((n) => n.provenance?.hasOverride),
+    [nodes],
+  );
+
+  const matchingNodeIds = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const matched = new Set<string>();
+    for (const node of nodes) {
+      const isMastered =
+        node.masteryStatus === "mastered" ||
+        node.masteryStatus === "pre-mastered";
+      if (activeFilter === "mastered" && !isMastered) continue;
+      if (activeFilter === "pending" && isMastered) continue;
+      if (activeFilter === "overrides" && !node.provenance?.hasOverride) continue;
+      if (activeFilter.startsWith("day-")) {
+        const dayNum = Number(activeFilter.slice(4));
+        if (node.dayIndex !== dayNum) continue;
+      }
+      if (q) {
+        const hay = `${node.code} ${node.title} ${node.subtitle} ${node.tags.join(" ")}`.toLowerCase();
+        if (!hay.includes(q)) continue;
+      }
+      matched.add(node.id);
+    }
+    return matched;
+  }, [activeFilter, nodes, searchQuery]);
+
+  const isFiltering = activeFilter !== "all" || searchQuery.trim().length > 0;
 
   const edges = useMemo(() => {
     const out: Array<{
@@ -49,73 +187,92 @@ export function SpatialLayout({
       toX: number;
       toY: number;
       active: boolean;
+      dimmed: boolean;
     }> = [];
 
     for (const node of nodes) {
+      const toPos = resolvedPosition(node);
       for (const prereqId of node.prerequisites) {
         const prereq = nodeMap.get(prereqId);
         if (!prereq) continue;
+        const fromPos = resolvedPosition(prereq);
         out.push({
           id: `${prereq.id}->${node.id}`,
-          fromX: prereq.position.x + NODE_WIDTH,
-          fromY: prereq.position.y + NODE_HEIGHT / 2,
-          toX: node.position.x,
-          toY: node.position.y + NODE_HEIGHT / 2,
+          fromX: fromPos.x + NODE_WIDTH,
+          fromY: fromPos.y + NODE_HEIGHT / 2,
+          toX: toPos.x,
+          toY: toPos.y + NODE_HEIGHT / 2,
           active:
             node.id === activeNodeId ||
             prereq.id === activeNodeId ||
             node.id === expandedNodeId,
+          dimmed:
+            isFiltering &&
+            !matchingNodeIds.has(node.id) &&
+            !matchingNodeIds.has(prereq.id),
         });
       }
     }
     return out;
-  }, [activeNodeId, expandedNodeId, nodeMap, nodes]);
+  }, [
+    activeNodeId,
+    expandedNodeId,
+    isFiltering,
+    matchingNodeIds,
+    nodeMap,
+    nodes,
+    resolvedPosition,
+  ]);
 
   const getSafeTop = useCallback(() => {
     const el = viewportRef.current;
     if (!el) return 188;
     const viewportTop = el.getBoundingClientRect().top;
-    let maxBottom = 88;
-    const overlays = el.querySelectorAll(".al-spatial__header, .al-spatial__top-slot");
-    overlays.forEach((overlay) => {
-      const rect = overlay.getBoundingClientRect();
+    let maxBottom = 96;
+    const hudTop = el.querySelector(".al-spatial__hud-top");
+    if (hudTop) {
+      const rect = hudTop.getBoundingClientRect();
       if (rect.height > 0) {
         maxBottom = Math.max(maxBottom, rect.bottom - viewportTop);
       }
-    });
-    return Math.max(96, Math.ceil(maxBottom + 14));
+    }
+    return Math.max(108, Math.ceil(maxBottom + 16));
   }, []);
 
   const fitCanvas = useCallback(() => {
     const el = viewportRef.current;
     const safeTop = getSafeTop();
     if (!el || nodes.length === 0) {
-      setTransform({ x: 64, y: safeTop, scale: 0.92 });
+      setTransform({ x: 48, y: safeTop, scale: 0.9 });
       return;
     }
-    const minX = Math.min(...nodes.map((n) => n.position.x));
-    const minY = Math.min(...nodes.map((n) => n.position.y));
-    const maxX = Math.max(...nodes.map((n) => n.position.x + NODE_WIDTH));
-    const maxY = Math.max(...nodes.map((n) => n.position.y + NODE_HEIGHT));
+    const positions = nodes.map((n) => resolvedPosition(n));
+    const minX = Math.min(...positions.map((p) => p.x));
+    const minY = Math.min(...positions.map((p) => p.y));
+    const maxX = Math.max(...positions.map((p) => p.x + NODE_WIDTH));
+    const maxY = Math.max(...positions.map((p) => p.y + NODE_HEIGHT));
     const dagW = Math.max(320, maxX - minX);
     const dagH = Math.max(200, maxY - minY);
     const rect = el.getBoundingClientRect();
+    const usableW = expandedNodeId
+      ? Math.max(280, rect.width - Math.min(760, rect.width - 24) - 48)
+      : rect.width - 96;
     const scale = Math.min(
       1,
       Math.max(
         MIN_ZOOM,
-        Math.min((rect.width - 140) / dagW, (rect.height - safeTop - 84) / dagH),
+        Math.min(usableW / dagW, (rect.height - safeTop - 80) / dagH),
       ),
     );
-    const x = Math.round((rect.width - dagW * scale) / 2 - minX * scale);
+    const x = Math.round(Math.max(24, (usableW - dagW * scale) / 2 + 24) - minX * scale);
     const y = Math.round(
       Math.max(safeTop, safeTop + (rect.height - safeTop - 72 - dagH * scale) / 2) -
         minY * scale,
     );
     setTransform({ x, y, scale: Number(scale.toFixed(2)) });
-  }, [getSafeTop, nodes]);
+  }, [expandedNodeId, getSafeTop, nodes, resolvedPosition]);
 
-  const positionNodeBelowHud = useCallback(
+  const panNodeIntoView = useCallback(
     (nodeId: string, scaleOverride?: number) => {
       const target = nodeMap.get(nodeId);
       const el = viewportRef.current;
@@ -123,33 +280,37 @@ export function SpatialLayout({
       const rect = el.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) return;
       const safeTop = getSafeTop();
-      const targetScale = Math.max(0.85, Math.min(1, scaleOverride ?? transform.scale));
-      const sheetWidth = Math.min(820, rect.width - 80);
-      const nextX = Math.round(
-        Math.max(32, (rect.width - sheetWidth * targetScale) / 2) -
-          target.position.x * targetScale,
+      const targetScale = Math.max(
+        0.72,
+        Math.min(0.95, scaleOverride ?? transform.scale),
       );
-      const nextY = Math.round(safeTop - target.position.y * targetScale);
+      const pos = resolvedPosition(target);
+      const nextX = Math.round(48 - pos.x * targetScale);
+      const nextY = Math.round(safeTop + 16 - pos.y * targetScale);
       setTransform({ x: nextX, y: nextY, scale: targetScale });
     },
-    [getSafeTop, nodeMap, transform.scale],
+    [getSafeTop, nodeMap, resolvedPosition, transform.scale],
   );
 
   const focusNode = useCallback(
     (nodeId: string) => {
       onSelectNode(nodeId);
       setExpandedNodeId(nodeId);
-      positionNodeBelowHud(nodeId);
+      panNodeIntoView(nodeId);
     },
-    [onSelectNode, positionNodeBelowHud],
+    [onSelectNode, panNodeIntoView],
   );
 
   const didInitialPositionRef = useRef(false);
   useEffect(() => {
-    if (didInitialPositionRef.current || !expandedNodeId) return;
+    if (didInitialPositionRef.current) return;
     didInitialPositionRef.current = true;
-    positionNodeBelowHud(expandedNodeId, 0.92);
-  }, [expandedNodeId, positionNodeBelowHud]);
+    if (expandedNodeId) {
+      panNodeIntoView(expandedNodeId, 0.88);
+    } else {
+      fitCanvas();
+    }
+  }, [expandedNodeId, fitCanvas, panNodeIntoView]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -160,6 +321,71 @@ export function SpatialLayout({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [expandedNodeId]);
+
+  const handleNodePointerDown = (
+    event: React.PointerEvent<HTMLButtonElement>,
+    node: ShellLayoutProps["nodes"][number],
+  ) => {
+    if (event.button !== 0) return;
+    event.stopPropagation();
+    const pos = resolvedPosition(node);
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    dragRef.current = {
+      nodeId: node.id,
+      pointerId: event.pointerId,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      originX: pos.x,
+      originY: pos.y,
+      moved: false,
+    };
+  };
+
+  const handleNodePointerMove = (
+    event: React.PointerEvent<HTMLButtonElement>,
+  ) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const dx = event.clientX - drag.startClientX;
+    const dy = event.clientY - drag.startClientY;
+    if (!drag.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
+    if (!drag.moved) {
+      drag.moved = true;
+      setDraggingNodeId(drag.nodeId);
+    }
+    const nextPos = {
+      x: Math.round(drag.originX + dx / transform.scale),
+      y: Math.round(drag.originY + dy / transform.scale),
+    };
+    setCustomPositions((prev) => ({
+      ...prev,
+      [drag.nodeId]: nextPos,
+    }));
+  };
+
+  const finishNodeDrag = (event: React.PointerEvent<HTMLButtonElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    try {
+      event.currentTarget.releasePointerCapture?.(event.pointerId);
+    } catch {
+      // Ignore if pointer wasn't captured
+    }
+    if (drag.moved) {
+      suppressClickNodeRef.current = drag.nodeId;
+      setCustomPositions((prev) => {
+        saveCustomPositions(courseTitle, prev);
+        return prev;
+      });
+    }
+    dragRef.current = null;
+    setDraggingNodeId(null);
+  };
+
+  const resetCustomLayout = () => {
+    setCustomPositions({});
+    saveCustomPositions(courseTitle, {});
+  };
 
   const handleCanvasPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
@@ -228,12 +454,24 @@ export function SpatialLayout({
     }));
   };
 
+  const expandedIndex = expandedNodeId
+    ? nodes.findIndex((n) => n.id === expandedNodeId)
+    : -1;
+  const expandedNode = expandedIndex >= 0 ? nodes[expandedIndex] : null;
+  const prevExpandedNode = expandedIndex > 0 ? nodes[expandedIndex - 1] : null;
+  const nextExpandedNode =
+    expandedIndex >= 0 && expandedIndex < nodes.length - 1
+      ? nodes[expandedIndex + 1]
+      : null;
+  const hasCustomPositions = Object.keys(customPositions).length > 0;
+
   return (
     <div
       ref={viewportRef}
       className="al-spatial"
       data-layout="spatial"
       data-panning={isPanning ? "true" : "false"}
+      data-sheet-open={expandedNode ? "true" : "false"}
       onPointerDown={handleCanvasPointerDown}
       onPointerMove={handleCanvasPointerMove}
       onPointerUp={finishPan}
@@ -244,20 +482,88 @@ export function SpatialLayout({
         backgroundSize: `${Math.round(24 * transform.scale)}px ${Math.round(24 * transform.scale)}px`,
       }}
     >
-      {/* Top-Left Architectural Sheet Header */}
-      <header className="al-spatial__header" data-spatial-interactive="true">
-        <div className="al-spatial__kicker">ATELIER // SPATIAL STUDIO</div>
-        <h1 className="al-spatial__title">{courseTitle}</h1>
-        <p className="al-spatial__subtitle">
-          {courseSubtitle} · <span className="al-tabular">{timeBudgetLabel}</span>
-        </p>
-      </header>
+      {/* Unified Top-Left Architectural HUD Stack (Header + Filter Bar + Course Toolbar) */}
+      <div className="al-spatial__hud-top" data-spatial-interactive="true">
+        <header className="al-spatial__header">
+          <div className="al-spatial__header-row">
+            <div>
+              <div className="al-spatial__kicker">ATELIER // SPATIAL STUDIO</div>
+              <h1 className="al-spatial__title">{courseTitle}</h1>
+              <p className="al-spatial__subtitle">
+                {courseSubtitle} ·{" "}
+                <span className="al-tabular">{timeBudgetLabel}</span>
+              </p>
+            </div>
+          </div>
 
-      {topSlot ? (
-        <div className="al-spatial__top-slot" data-spatial-interactive="true">
-          {topSlot}
-        </div>
-      ) : null}
+          <div
+            className="al-spatial__filters"
+            role="search"
+            aria-label="Filter concept DAG"
+          >
+            <input
+              type="search"
+              className="al-spatial__search"
+              placeholder="Filter nodes…"
+              aria-label="Filter DAG nodes"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+            <div className="al-spatial__filter-chips" role="group" aria-label="DAG filters">
+              <button
+                type="button"
+                className="al-spatial__chip"
+                data-active={activeFilter === "all" ? "true" : "false"}
+                onClick={() => setActiveFilter("all")}
+              >
+                All
+              </button>
+              {availableDays.map((day) => {
+                const key: SpatialFilter = `day-${day}`;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    className="al-spatial__chip"
+                    data-active={activeFilter === key ? "true" : "false"}
+                    onClick={() => setActiveFilter(key)}
+                  >
+                    D{day}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                className="al-spatial__chip"
+                data-active={activeFilter === "pending" ? "true" : "false"}
+                onClick={() => setActiveFilter("pending")}
+              >
+                Pending
+              </button>
+              <button
+                type="button"
+                className="al-spatial__chip"
+                data-active={activeFilter === "mastered" ? "true" : "false"}
+                onClick={() => setActiveFilter("mastered")}
+              >
+                Mastered
+              </button>
+              {hasAnyOverrides ? (
+                <button
+                  type="button"
+                  className="al-spatial__chip"
+                  data-active={activeFilter === "overrides" ? "true" : "false"}
+                  onClick={() => setActiveFilter("overrides")}
+                >
+                  OVR
+                </button>
+              ) : null}
+            </div>
+          </div>
+        </header>
+
+        {topSlot ? <div className="al-spatial__top-slot">{topSlot}</div> : null}
+      </div>
 
       {/* Transformable Drafting Surface */}
       <div
@@ -276,7 +582,7 @@ export function SpatialLayout({
             const dx = Math.max(60, Math.abs(edge.toX - edge.fromX) * 0.45);
             const path = `M ${edge.fromX} ${edge.fromY} C ${edge.fromX + dx} ${edge.fromY}, ${edge.toX - dx} ${edge.toY}, ${edge.toX} ${edge.toY}`;
             return (
-              <g key={edge.id}>
+              <g key={edge.id} opacity={edge.dimmed ? 0.25 : 1}>
                 <path
                   d={path}
                   fill="none"
@@ -303,153 +609,192 @@ export function SpatialLayout({
           })}
         </svg>
 
-        {nodes.map((node, idx) => {
+        {nodes.map((node) => {
           const isExpanded = expandedNodeId === node.id;
           const isSelected = activeNodeId === node.id;
-          const prevNode = nodes[idx - 1];
-          const nextNode = nodes[idx + 1];
+          const isDimmed = isFiltering && !matchingNodeIds.has(node.id);
+          const pos = resolvedPosition(node);
+          const unmetPrereqCount = node.prerequisites.filter((prereqId) => {
+            const prereqStatus = nodeMap.get(prereqId)?.masteryStatus;
+            return (
+              prereqStatus !== "mastered" && prereqStatus !== "pre-mastered"
+            );
+          }).length;
+          const masteryStatus = node.masteryStatus ?? "unstarted";
+          const readinessLabel =
+            node.prerequisites.length === 0
+              ? "Foundational"
+              : unmetPrereqCount === 0
+                ? "Prereqs met"
+                : `${unmetPrereqCount} prereq${unmetPrereqCount === 1 ? "" : "s"} pending`;
 
           return (
             <div
               key={node.id}
               data-spatial-interactive="true"
-              className={
-                isExpanded
-                  ? "al-spatial__node al-spatial__node--expanded"
-                  : "al-spatial__node"
-              }
+              className="al-spatial__node"
               data-selected={isSelected ? "true" : "false"}
+              data-expanded={isExpanded ? "true" : "false"}
+              data-dimmed={isDimmed ? "true" : "false"}
+              data-dragging={draggingNodeId === node.id ? "true" : "false"}
               style={{
-                left: `${node.position.x}px`,
-                top: `${node.position.y}px`,
+                left: `${pos.x}px`,
+                top: `${pos.y}px`,
               }}
             >
-              {!isExpanded ? (
-                <button
-                  type="button"
-                  className="al-spatial__card"
-                  onClick={() => focusNode(node.id)}
-                  aria-expanded={false}
-                >
-                  <div className="al-spatial__card-head">
-                    <span className="al-spatial__card-code">{node.code}</span>
-                    <span className="al-spatial__card-badges">
-                      {node.provenance ? (
-                        <span
-                          className="al-spatial__prov-badge"
-                          data-override={node.provenance.hasOverride ? "true" : "false"}
-                          title={
-                            node.provenance.hasOverride
-                              ? `${node.provenance.count} source citation(s), includes tribal override`
-                              : `${node.provenance.count} authoritative source citation(s)`
-                          }
-                        >
-                          {node.provenance.hasOverride ? "OVR" : "SRC"} · {node.provenance.count}
-                        </span>
-                      ) : null}
-                      <span className="al-spatial__card-min">
-                        {node.masteryStatus === "pre-mastered"
-                          ? "PRE · "
-                          : node.masteryStatus === "mastered"
-                            ? "✓ · "
-                            : ""}
-                        {node.isPruned ? "OPT · " : ""}
-                        {node.estimatedMinutes}m
-                      </span>
-                    </span>
-                  </div>
-                  <div className="al-spatial__card-title">{node.title}</div>
-                  <div className="al-spatial__card-sub">{node.subtitle}</div>
-                  <div className="al-spatial__card-foot">
-                    <span>Click to expand sheet</span>
-                    <span className="al-tabular">
-                      ({node.position.x}, {node.position.y})
-                    </span>
-                  </div>
-                </button>
-              ) : (
-                <article
-                  className="al-spatial__sheet"
-                  aria-label={`Expanded node sheet: ${node.title}`}
-                >
-                  <div className="al-spatial__sheet-head">
-                    <div className="al-spatial__sheet-meta">
-                      <span className="al-spatial__card-code">{node.code}</span>
-                      <span className="al-tabular">{node.estimatedMinutes} MIN</span>
-                      {node.masteryStatus &&
-                      node.masteryStatus !== "unstarted" ? (
-                        <span
-                          className="al-mastery-pill"
-                          data-status={node.masteryStatus}
-                        >
-                          {node.masteryStatus}
-                        </span>
-                      ) : null}
-                      {node.isPruned ? (
-                        <span className="al-shell-badge" data-status="pruned">
-                          OPTIONAL
-                        </span>
-                      ) : null}
-                      {node.provenance ? (
-                        <span
-                          className="al-spatial__prov-badge"
-                          data-override={node.provenance.hasOverride ? "true" : "false"}
-                        >
-                          {node.provenance.hasOverride ? "OVR" : "SRC"} · {node.provenance.count}
-                        </span>
-                      ) : null}
-                      {node.tags.map((tag) => (
-                        <span key={tag} className="al-spatial__tag">
-                          {tag}
-                        </span>
-                      ))}
-                    </div>
-                    <div className="al-spatial__sheet-actions">
-                      {prevNode ? (
-                        <button
-                          type="button"
-                          className="al-spatial__hud-btn"
-                          onClick={() => focusNode(prevNode.id)}
-                        >
-                          ← {prevNode.code}
-                        </button>
-                      ) : null}
-                      {nextNode ? (
-                        <button
-                          type="button"
-                          className="al-spatial__hud-btn"
-                          onClick={() => focusNode(nextNode.id)}
-                        >
-                          {nextNode.code} →
-                        </button>
-                      ) : null}
-                      <button
-                        type="button"
-                        className="al-spatial__hud-btn"
-                        onClick={() => setExpandedNodeId(null)}
+              <button
+                type="button"
+                className="al-spatial__card"
+                data-mastery={masteryStatus}
+                aria-expanded={isExpanded}
+                onPointerDown={(e) => handleNodePointerDown(e, node)}
+                onPointerMove={handleNodePointerMove}
+                onPointerUp={finishNodeDrag}
+                onPointerCancel={finishNodeDrag}
+                onClick={() => {
+                  if (suppressClickNodeRef.current === node.id) {
+                    suppressClickNodeRef.current = null;
+                    return;
+                  }
+                  focusNode(node.id);
+                }}
+              >
+                <div className="al-spatial__card-head">
+                  <span className="al-spatial__card-code">{node.code}</span>
+                  <span className="al-spatial__card-badges">
+                    {node.provenance ? (
+                      <span
+                        className="al-spatial__prov-badge"
+                        data-override={
+                          node.provenance.hasOverride ? "true" : "false"
+                        }
+                        title={
+                          node.provenance.hasOverride
+                            ? `${node.provenance.count} source citation(s), includes tribal override`
+                            : `${node.provenance.count} authoritative source citation(s)`
+                        }
                       >
-                        Collapse
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="al-spatial__sheet-scroll">
-                    <h2 className="al-spatial__sheet-title">{node.title}</h2>
-                    <p className="al-spatial__sheet-sub">{node.subtitle}</p>
-                    <div className="al-spatial__sheet-narrative">{node.narrative}</div>
-                    {node.stage ? (
-                      <div className="al-spatial__sheet-stage">{node.stage}</div>
+                        {node.provenance.hasOverride ? "OVR" : "SRC"} ·{" "}
+                        {node.provenance.count}
+                      </span>
                     ) : null}
-                    {footerSlot && idx === nodes.length - 1 ? (
-                      <div className="al-spatial__footer-slot">{footerSlot}</div>
-                    ) : null}
-                  </div>
-                </article>
-              )}
+                    <span className="al-spatial__card-min">
+                      {node.isPruned ? "OPT · " : ""}
+                      {node.estimatedMinutes}m
+                    </span>
+                  </span>
+                </div>
+                <div className="al-spatial__card-title">{node.title}</div>
+                <div className="al-spatial__card-sub">{node.subtitle}</div>
+                <div className="al-spatial__card-foot">
+                  <span
+                    className="al-spatial__mastery-dot-wrap"
+                    data-status={masteryStatus}
+                  >
+                    <span className="al-spatial__mastery-dot" aria-hidden="true" />
+                    <span>{formatMasteryLabel(masteryStatus)}</span>
+                  </span>
+                  <span
+                    className="al-spatial__prereq-state"
+                    data-ready={unmetPrereqCount === 0 ? "true" : "false"}
+                  >
+                    {readinessLabel}
+                  </span>
+                </div>
+              </button>
             </div>
           );
         })}
       </div>
+
+      {/* Clean Docked Right-Hand Architectural Sheet (Zero Canvas Collision & 1:1 Scale) */}
+      {expandedNode ? (
+        <article
+          className="al-spatial__sheet"
+          data-spatial-interactive="true"
+          aria-label={`Expanded node sheet: ${expandedNode.title}`}
+        >
+          <div className="al-spatial__sheet-head">
+            <div className="al-spatial__sheet-meta">
+              <span className="al-spatial__card-code">{expandedNode.code}</span>
+              <span className="al-tabular">
+                {expandedNode.estimatedMinutes} MIN
+              </span>
+              {expandedNode.masteryStatus &&
+              expandedNode.masteryStatus !== "unstarted" ? (
+                <span
+                  className="al-mastery-pill"
+                  data-status={expandedNode.masteryStatus}
+                >
+                  {expandedNode.masteryStatus}
+                </span>
+              ) : null}
+              {expandedNode.isPruned ? (
+                <span className="al-shell-badge" data-status="pruned">
+                  OPTIONAL
+                </span>
+              ) : null}
+              {expandedNode.provenance ? (
+                <span
+                  className="al-spatial__prov-badge"
+                  data-override={
+                    expandedNode.provenance.hasOverride ? "true" : "false"
+                  }
+                >
+                  {expandedNode.provenance.hasOverride ? "OVR" : "SRC"} ·{" "}
+                  {expandedNode.provenance.count}
+                </span>
+              ) : null}
+              {expandedNode.tags.map((tag) => (
+                <span key={tag} className="al-spatial__tag">
+                  {tag}
+                </span>
+              ))}
+            </div>
+            <div className="al-spatial__sheet-actions">
+              {prevExpandedNode ? (
+                <button
+                  type="button"
+                  className="al-spatial__hud-btn"
+                  onClick={() => focusNode(prevExpandedNode.id)}
+                >
+                  ← {prevExpandedNode.code}
+                </button>
+              ) : null}
+              {nextExpandedNode ? (
+                <button
+                  type="button"
+                  className="al-spatial__hud-btn"
+                  onClick={() => focusNode(nextExpandedNode.id)}
+                >
+                  {nextExpandedNode.code} →
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="al-spatial__hud-btn"
+                onClick={() => setExpandedNodeId(null)}
+              >
+                Collapse
+              </button>
+            </div>
+          </div>
+
+          <div className="al-spatial__sheet-scroll">
+            <h2 className="al-spatial__sheet-title">{expandedNode.title}</h2>
+            <p className="al-spatial__sheet-sub">{expandedNode.subtitle}</p>
+            <div className="al-spatial__sheet-narrative">
+              {expandedNode.narrative}
+            </div>
+            {expandedNode.stage ? (
+              <div className="al-spatial__sheet-stage">{expandedNode.stage}</div>
+            ) : null}
+            {footerSlot && expandedIndex === nodes.length - 1 ? (
+              <div className="al-spatial__footer-slot">{footerSlot}</div>
+            ) : null}
+          </div>
+        </article>
+      ) : null}
 
       {/* Bottom-Left Canvas HUD */}
       <div
@@ -484,12 +829,19 @@ export function SpatialLayout({
         >
           Fit DAG
         </button>
+        {hasCustomPositions ? (
+          <button
+            type="button"
+            className="al-spatial__hud-btn"
+            onClick={resetCustomLayout}
+          >
+            Reset layout
+          </button>
+        ) : null}
         <span className="al-spatial__hud-sep" aria-hidden="true" />
         <span className="al-spatial__hud-readout">
-          NODES {String(nodes.length).padStart(2, "0")}
-        </span>
-        <span className="al-spatial__hud-readout">
-          PAN {Math.round(transform.x)},{Math.round(transform.y)}
+          NODES {String(matchingNodeIds.size).padStart(2, "0")}/
+          {String(nodes.length).padStart(2, "0")}
         </span>
       </div>
     </div>

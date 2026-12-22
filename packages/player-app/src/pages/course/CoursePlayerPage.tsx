@@ -236,12 +236,19 @@ function CoursePlayerShell({
           ? { count: nodeCitationIds.size, hasOverride: nodeHasOverride }
           : undefined;
 
+      const prereqLabel =
+        node.prerequisites.length === 0
+          ? "Foundational node"
+          : `Requires ${node.prerequisites
+              .map((id) => nodeTitleById.get(id) ?? id)
+              .join(", ")}`;
+
       return {
         id: node.id,
         index: idx,
         code: `N-${String(idx + 1).padStart(2, "0")}`,
         title: node.title,
-        subtitle: `Day ${node.dayIndex} · ${modeLabels.join(" · ")}`,
+        subtitle: `Day ${node.dayIndex} · ${prereqLabel}`,
         estimatedMinutes: node.estimatedMinutes,
         prerequisites: node.prerequisites,
         position: node.position,

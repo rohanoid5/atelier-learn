@@ -21,8 +21,8 @@
 
 .al-studio-popover {
   position: absolute;
-  top: calc(100% + 0.5rem);
-  right: 0;
+  top: calc(100% + 0.4rem);
+  right: 0.9rem;
   z-index: 160;
   width: min(760px, calc(100vw - 1.5rem));
   padding: 1rem;
@@ -253,17 +253,9 @@
 }
 
 .al-spatial__top-slot {
-  position: fixed;
-  top: 5.5rem;
-  left: 0.75rem;
-  z-index: 70;
-  max-width: min(840px, calc(100vw - 1.5rem));
-}
-
-@media (max-width: 960px) {
-  .al-spatial__top-slot {
-    top: 8.5rem;
-  }
+  width: 100%;
+  max-height: calc(100vh - 16rem);
+  overflow-y: auto;
 }
 
 .al-course-bar {
@@ -670,9 +662,17 @@
 .al-calibration__title {
   margin: 0.2rem 0 0.25rem;
   font-family: var(--font-display);
-  font-size: 1.2rem;
+  font-size: 1.12rem;
   font-weight: 500;
   color: var(--ink-primary);
+}
+
+.al-calibration__potential {
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-weight: 500;
+  font-variant-numeric: var(--tabular, tabular-nums);
+  color: var(--status-pass);
 }
 
 .al-calibration__sub {

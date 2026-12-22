@@ -97,6 +97,15 @@ describe("@atelier/player-app", () => {
     expect(
       screen.getByLabelText(/Expanded node sheet: Fault-Injection Retry Policy Sandbox/i),
     ).toBeInTheDocument();
+
+    // Spatial DAG cards replace raw (x, y) coordinates with mastery & prerequisite readiness
+    expect(screen.queryByText(/\(\d+,\s*\d+\)/)).not.toBeInTheDocument();
+
+    // Spatial filter chips narrow visible matches cleanly
+    fireEvent.click(screen.getByRole("button", { name: "Mastered" }));
+    expect(screen.getByText(/NODES 00\/04/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
+    expect(screen.getByText(/NODES 04\/04/)).toBeInTheDocument();
   });
 
   describe("study studio intake", () => {

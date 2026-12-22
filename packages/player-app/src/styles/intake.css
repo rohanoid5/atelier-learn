@@ -20,7 +20,7 @@
   gap: 2.5rem;
   max-width: 1440px;
   margin: 0 auto;
-  padding: 4.5rem 2rem 6rem;
+  padding: 2rem 2rem 6rem;
   font-family: var(--font-ui);
   color: var(--ink-primary);
 }
@@ -1297,7 +1297,7 @@ a.al-intake-badge:focus-visible {
 .al-home {
   max-width: 820px;
   margin: 0 auto;
-  padding: 5rem 2rem 6rem;
+  padding: 2rem 2rem 6rem;
   display: flex;
   flex-direction: column;
   gap: 2.5rem;
@@ -1356,7 +1356,7 @@ a.al-intake-badge:focus-visible {
 .al-studio-home {
   max-width: 1120px;
   margin: 0 auto;
-  padding: 4.75rem 2.25rem 6rem;
+  padding: 2rem 2.25rem 6rem;
   display: flex;
   flex-direction: column;
   gap: 2.5rem;
