@@ -23,7 +23,7 @@ All primitives in `packages/ui-primitives/` MUST consume semantic CSS custom pro
 - Do NOT wrap prose paragraphs inside nested bordered cards.
 - Enforce `font-variant-numeric: tabular-nums` on every numeric readout, slider, timer, axis, and badge.
 - Do NOT use arbitrary Tailwind hex classes (`bg-[#...]`, `text-[#...]`); lint against non-tokenized colors.
-- Generated widgets in `courses/<slug>/widgets/*.tsx` MUST compose `@atelier/ui-primitives` (`ScrubbableNumber`, `SimulationFrame`, `ParameterBar`, `ProvenancePopover`, `RetrievalGate`, `FaultSandbox`).
+- Generated widgets in `courses/<slug>/widgets/*.tsx` MUST compose `@atelier/ui-primitives` (`ScrubbableNumber`, `SimulationFrame`, `ParameterBar`, `ProvenancePopover`, `RetrievalGate`, `FaultSandbox`, `CodeSnippet`).
 
 ## Operational Boundaries
 - ALWAYS: Validate new/modified courses with `pnpm check` and run browser visual verification across all 3 `data-design` modes (`editorial`, `instrument`, `spatial`).

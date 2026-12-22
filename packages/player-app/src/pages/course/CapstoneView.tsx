@@ -1,4 +1,5 @@
 import React from "react";
+import { InlineFormattedText } from "@atelier/ui-primitives";
 import { useCourseRuntime } from "../../runtime/CourseRuntimeContext";
 
 export function CapstoneView() {
@@ -35,7 +36,9 @@ export function CapstoneView() {
         </div>
 
         <h1 className="al-capstone__title">{capstone.title}</h1>
-        <p className="al-capstone__brief">{capstone.brief}</p>
+        <div className="al-capstone__brief">
+          <InlineFormattedText text={capstone.brief} blockifyCode />
+        </div>
 
         <section className="al-capstone__section" aria-labelledby="capstone-rubric-h">
           <div className="al-capstone__section-head">
@@ -71,7 +74,9 @@ export function CapstoneView() {
                     <span className="al-capstone__criterion-idx">
                       R{String(idx + 1).padStart(2, "0")}
                     </span>
-                    <span>{criterion}</span>
+                    <span>
+                      <InlineFormattedText text={criterion} />
+                    </span>
                   </label>
                 </li>
               );

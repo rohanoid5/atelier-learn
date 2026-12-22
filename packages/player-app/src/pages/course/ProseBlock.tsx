@@ -1,8 +1,12 @@
 import React, { useMemo } from "react";
 import type { CourseManifest } from "@atelier/schema";
 import {
+  CodeSnippet,
+  InlineCode,
   ProvenancePopover,
   ScrubbableNumber,
+  renderSyntaxTokens,
+  tokenizeCode,
   type ProvenanceCitation,
 } from "@atelier/ui-primitives";
 import { useCourseRuntime } from "../../runtime/CourseRuntimeContext";
@@ -55,6 +59,90 @@ function humanizeParam(name: string): string {
 const INLINE_TOKEN_RE =
   /(\{\{scrub:([a-zA-Z0-9_.-]+)\}\}|`([^`]+)`|\*\*([^*]+)\*\*|\*([^*]+)\*)/g;
 
+const SCRUB_ONLY_RE = /\{\{scrub:([a-zA-Z0-9_.-]+)\}\}/g;
+
+function renderScrubToken(
+  scrubParam: string,
+  nodeId: string,
+  params: Record<string, number>,
+  initialParams: Record<string, number>,
+  setNodeParam: (nodeId: string, name: string, value: number) => void,
+  tokenKey: string,
+): React.ReactNode {
+  const initialVal = initialParams[scrubParam] ?? params[scrubParam] ?? 10;
+  const currentVal = params[scrubParam] ?? initialVal;
+  const meta = inferScrubMeta(initialVal);
+  return (
+    <ScrubbableNumber
+      key={tokenKey}
+      label={humanizeParam(scrubParam)}
+      value={currentVal}
+      min={meta.min}
+      max={meta.max}
+      step={meta.step}
+      precision={meta.precision}
+      onChange={(next) => setNodeParam(nodeId, scrubParam, next)}
+    />
+  );
+}
+
+function renderInlineCodeWithScrubs(
+  codeText: string,
+  nodeId: string,
+  params: Record<string, number>,
+  initialParams: Record<string, number>,
+  setNodeParam: (nodeId: string, name: string, value: number) => void,
+  tokenKey: string,
+): React.ReactNode {
+  if (!codeText.includes("{{scrub:")) {
+    return <InlineCode key={tokenKey} code={codeText} />;
+  }
+
+  const parts: React.ReactNode[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  const regex = new RegExp(SCRUB_ONLY_RE.source, "g");
+
+  while ((match = regex.exec(codeText)) !== null) {
+    if (match.index > lastIndex) {
+      const slice = codeText.slice(lastIndex, match.index);
+      parts.push(
+        ...renderSyntaxTokens(
+          tokenizeCode(slice),
+          `${tokenKey}-seg-${match.index}`,
+        ),
+      );
+    }
+    const scrubParam = match[1]!;
+    parts.push(
+      renderScrubToken(
+        scrubParam,
+        nodeId,
+        params,
+        initialParams,
+        setNodeParam,
+        `${tokenKey}-scrub-${match.index}`,
+      ),
+    );
+    lastIndex = match.index + match[0].length;
+  }
+
+  if (lastIndex < codeText.length) {
+    const tail = codeText.slice(lastIndex);
+    parts.push(...renderSyntaxTokens(tokenizeCode(tail), `${tokenKey}-tail`));
+  }
+
+  return (
+    <InlineCode
+      key={tokenKey}
+      code={codeText}
+      className="al-inline-code--scrub"
+    >
+      {parts}
+    </InlineCode>
+  );
+}
+
 function renderInlineTokens(
   text: string,
   nodeId: string,
@@ -80,23 +168,27 @@ function renderInlineTokens(
     const tokenKey = `${keyPrefix}-${match.index}`;
 
     if (scrubParam !== undefined) {
-      const initialVal = initialParams[scrubParam] ?? params[scrubParam] ?? 10;
-      const currentVal = params[scrubParam] ?? initialVal;
-      const meta = inferScrubMeta(initialVal);
       nodes.push(
-        <ScrubbableNumber
-          key={tokenKey}
-          label={humanizeParam(scrubParam)}
-          value={currentVal}
-          min={meta.min}
-          max={meta.max}
-          step={meta.step}
-          precision={meta.precision}
-          onChange={(next) => setNodeParam(nodeId, scrubParam, next)}
-        />,
+        renderScrubToken(
+          scrubParam,
+          nodeId,
+          params,
+          initialParams,
+          setNodeParam,
+          tokenKey,
+        ),
       );
     } else if (codeText !== undefined) {
-      nodes.push(<code key={tokenKey}>{codeText}</code>);
+      nodes.push(
+        renderInlineCodeWithScrubs(
+          codeText,
+          nodeId,
+          params,
+          initialParams,
+          setNodeParam,
+          tokenKey,
+        ),
+      );
     } else if (boldText !== undefined) {
       nodes.push(<strong key={tokenKey}>{boldText}</strong>);
     } else if (italicText !== undefined) {
@@ -298,9 +390,11 @@ export function ProseBlock({
 
         if (seg.type === "code") {
           return (
-            <pre key={key} className="al-course-prose__pre">
-              <code data-lang={seg.lang || undefined}>{seg.code}</code>
-            </pre>
+            <CodeSnippet
+              key={key}
+              code={seg.code}
+              language={seg.lang || undefined}
+            />
           );
         }
 

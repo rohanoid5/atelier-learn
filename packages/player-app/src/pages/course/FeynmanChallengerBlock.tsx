@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import type { CourseManifest } from "@atelier/schema";
+import { InlineFormattedText } from "@atelier/ui-primitives";
 import { getAiProviderAdapter, isDesktopRuntime } from "../../platform";
 import { useCourseRuntime } from "../../runtime/CourseRuntimeContext";
 import type { FeynmanTurnEntry } from "../../runtime/persistence";
@@ -219,7 +220,7 @@ export function FeynmanChallengerBlock({
       ) : null}
 
       <blockquote className="al-feynman__challenge">
-        “{block.openingChallenge}”
+        “<InlineFormattedText text={block.openingChallenge} />”
       </blockquote>
 
       <div className="al-feynman__field">
@@ -287,7 +288,9 @@ export function FeynmanChallengerBlock({
                       </span>
                     ) : null}
                   </div>
-                  <p className="al-feynman__turn-body">{entry.content}</p>
+                  <div className="al-feynman__turn-body">
+                    <InlineFormattedText text={entry.content} blockifyCode />
+                  </div>
                 </li>
               ))}
             </ol>
@@ -353,7 +356,9 @@ export function FeynmanChallengerBlock({
                 <span className="al-feynman__probe-num">
                   P{String(idx + 1).padStart(2, "0")}
                 </span>
-                <span>{probe}</span>
+                <span>
+                  <InlineFormattedText text={probe} />
+                </span>
               </div>
               <textarea
                 aria-label={`Response to probe ${idx + 1}`}
@@ -424,7 +429,9 @@ export function FeynmanChallengerBlock({
                     checked={checked}
                     onChange={() => toggleRubricPoint(idx)}
                   />
-                  <span>{point}</span>
+                  <span>
+                    <InlineFormattedText text={point} />
+                  </span>
                   {!desktopRuntime && selfCheckRun && scan ? (
                     <span
                       className="al-feynman__scan-tag"

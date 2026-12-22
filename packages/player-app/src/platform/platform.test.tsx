@@ -524,6 +524,12 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
     );
     expect(SharedUiPrimitives.RetrievalGate).toBe(UiPrimitives.RetrievalGate);
     expect(SharedUiPrimitives.FaultSandbox).toBe(UiPrimitives.FaultSandbox);
+    expect(SharedUiPrimitives.CodeSnippet).toBe(UiPrimitives.CodeSnippet);
+    expect(SharedUiPrimitives.InlineCode).toBe(UiPrimitives.InlineCode);
+    expect(SharedUiPrimitives.InlineFormattedText).toBe(
+      UiPrimitives.InlineFormattedText,
+    );
+    expect(SharedUiPrimitives.tokenizeCode).toBe(UiPrimitives.tokenizeCode);
 
     expect(buildSharedImportMap({ mode: "build", base: "./" })).toEqual({
       imports: {

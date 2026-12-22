@@ -41,6 +41,21 @@
   --stage-measure: 1080px;
   --body-size: 1.125rem;
   --body-leading: 1.72;
+
+  /* Semantic syntax tokens — Editorial Lab Light */
+  --syntax-surface: #F4F0EA;
+  --syntax-header-bg: #ECE7DF;
+  --syntax-keyword: #B83B1D;
+  --syntax-type: #1F5C6E;
+  --syntax-string: #2E6B3E;
+  --syntax-number: #9A4D0D;
+  --syntax-function: #354F7B;
+  --syntax-comment: #7B7770;
+  --syntax-property: #6B4C3B;
+  --syntax-operator: #575551;
+  --syntax-line-active: rgba(25, 25, 24, 0.045);
+  --syntax-line-highlight: rgba(217, 78, 40, 0.11);
+  --syntax-line-error: rgba(185, 28, 28, 0.11);
 }
 
 :root[data-design="editorial"][data-mode="dark"] {
@@ -56,6 +71,21 @@
   --provenance-bg: rgba(245, 158, 11, 0.12);
   --border-hairline: rgba(236, 233, 226, 0.10);
   --border-strong: rgba(236, 233, 226, 0.22);
+
+  /* Semantic syntax tokens — Editorial Lab Dark */
+  --syntax-surface: #1A1A18;
+  --syntax-header-bg: #22211E;
+  --syntax-keyword: #F07C56;
+  --syntax-type: #6BB7C9;
+  --syntax-string: #7DC28E;
+  --syntax-number: #E5A95C;
+  --syntax-function: #8FAAD9;
+  --syntax-comment: #858078;
+  --syntax-property: #D4A383;
+  --syntax-operator: #A6A29A;
+  --syntax-line-active: rgba(236, 233, 226, 0.05);
+  --syntax-line-highlight: rgba(235, 104, 65, 0.16);
+  --syntax-line-error: rgba(220, 38, 38, 0.18);
 }
 
 /* ==========================================================================
@@ -91,6 +121,21 @@
   --stage-measure: 100%;
   --body-size: 0.9375rem;
   --body-leading: 1.6;
+
+  /* Semantic syntax tokens — Precision Instrument Light */
+  --syntax-surface: #F7F8FA;
+  --syntax-header-bg: #EFF1F4;
+  --syntax-keyword: #1D4ED8;
+  --syntax-type: #0369A1;
+  --syntax-string: #047857;
+  --syntax-number: #B45309;
+  --syntax-function: #BE123C;
+  --syntax-comment: #64748B;
+  --syntax-property: #334155;
+  --syntax-operator: #525866;
+  --syntax-line-active: rgba(15, 16, 18, 0.04);
+  --syntax-line-highlight: rgba(29, 78, 216, 0.09);
+  --syntax-line-error: rgba(220, 38, 38, 0.10);
 }
 
 :root[data-design="instrument"][data-mode="dark"] {
@@ -106,6 +151,21 @@
   --provenance-bg: rgba(245, 158, 11, 0.14);
   --border-hairline: rgba(255, 255, 255, 0.07);
   --border-strong: rgba(255, 255, 255, 0.16);
+
+  /* Semantic syntax tokens — Precision Instrument Dark */
+  --syntax-surface: #101216;
+  --syntax-header-bg: #16191F;
+  --syntax-keyword: #60A5FA;
+  --syntax-type: #38BDF8;
+  --syntax-string: #34D399;
+  --syntax-number: #FBBF24;
+  --syntax-function: #FB7185;
+  --syntax-comment: #6B7280;
+  --syntax-property: #CBD5E1;
+  --syntax-operator: #9BA1AB;
+  --syntax-line-active: rgba(255, 255, 255, 0.045);
+  --syntax-line-highlight: rgba(96, 165, 250, 0.14);
+  --syntax-line-error: rgba(248, 113, 113, 0.16);
 }
 
 /* ==========================================================================
@@ -142,6 +202,21 @@
   --body-size: 0.96875rem;
   --body-leading: 1.65;
   --canvas-dot: rgba(20, 22, 26, 0.14);
+
+  /* Semantic syntax tokens — Spatial Studio Light */
+  --syntax-surface: #F5F7FA;
+  --syntax-header-bg: #EBEEF3;
+  --syntax-keyword: #0F766E;
+  --syntax-type: #1E4E79;
+  --syntax-string: #2F6F4E;
+  --syntax-number: #B45309;
+  --syntax-function: #9A3412;
+  --syntax-comment: #6E7785;
+  --syntax-property: #374151;
+  --syntax-operator: #4E5562;
+  --syntax-line-active: rgba(20, 22, 26, 0.04);
+  --syntax-line-highlight: rgba(15, 118, 110, 0.10);
+  --syntax-line-error: rgba(185, 28, 28, 0.10);
 }
 
 :root[data-design="spatial"][data-mode="dark"] {
@@ -158,4 +233,19 @@
   --border-hairline: rgba(255, 255, 255, 0.08);
   --border-strong: rgba(255, 255, 255, 0.18);
   --canvas-dot: rgba(255, 255, 255, 0.12);
+
+  /* Semantic syntax tokens — Spatial Studio Dark */
+  --syntax-surface: #14171C;
+  --syntax-header-bg: #1B1F26;
+  --syntax-keyword: #2DD4BF;
+  --syntax-type: #7DD3FC;
+  --syntax-string: #6EE7B7;
+  --syntax-number: #FDBA74;
+  --syntax-function: #F87171;
+  --syntax-comment: #768091;
+  --syntax-property: #CBD5E1;
+  --syntax-operator: #9CA3AF;
+  --syntax-line-active: rgba(255, 255, 255, 0.045);
+  --syntax-line-highlight: rgba(45, 212, 191, 0.14);
+  --syntax-line-error: rgba(248, 113, 113, 0.16);
 }

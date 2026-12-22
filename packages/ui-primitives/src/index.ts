@@ -24,3 +24,26 @@ export {
   type FaultSandboxRuntime,
   type FaultSandboxState,
 } from "./components/FaultSandbox";
+export {
+  CodeSnippet,
+  InlineCode,
+  renderSyntaxTokens,
+  type CodeSnippetProps,
+  type InlineCodeProps,
+} from "./components/CodeSnippet";
+export {
+  InlineFormattedText,
+  type InlineFormattedTextProps,
+} from "./components/InlineFormattedText";
+export {
+  SYNTAX_TOKEN_VAR,
+  detectLanguage,
+  formatCompactCodeBlock,
+  formatLanguageLabel,
+  normalizeLanguage,
+  tokenizeCode,
+  tokenizeCodeLines,
+  type CodeToken,
+  type SupportedLanguage,
+  type SyntaxTokenKind,
+} from "./syntax";

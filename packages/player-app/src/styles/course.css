@@ -682,13 +682,18 @@
   display: flex;
   align-items: flex-start;
   gap: 0.45rem;
-  padding: 0.38rem 0.5rem;
+  padding: 0.44rem 0.55rem;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-hairline);
-  font-size: 0.78rem;
-  line-height: 1.4;
+  font-size: 0.8rem;
+  line-height: 1.48;
   color: var(--ink-primary);
   cursor: pointer;
+}
+
+.al-calibration__option-label {
+  min-width: 0;
+  flex: 1;
 }
 
 .al-calibration__option input {

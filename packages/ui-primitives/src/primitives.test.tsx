@@ -2,12 +2,15 @@ import React, { useState } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import {
+  CodeSnippet,
   FaultSandbox,
+  InlineFormattedText,
   ParameterBar,
   ProvenancePopover,
   RetrievalGate,
   ScrubbableNumber,
   SimulationFrame,
+  tokenizeCode,
   type FaultSandboxState,
   type RetrievalGateState,
 } from "./index";
@@ -291,5 +294,184 @@ describe("@atelier/ui-primitives", () => {
       '{"retries": 2}',
     );
     expect(screen.getByText("Hint 1")).toBeInTheDocument();
+  });
+
+  it("tokenizes Rust lifetimes/macros, Java annotations/scientific notation, TypeScript, and JSON accurately", () => {
+    const rustTokens = tokenizeCode(
+      `fn first<'L1>(s: &'L1 str) { println!("hi"); }`,
+      "rust",
+    );
+    expect(rustTokens.some((t) => t.kind === "keyword" && t.value === "fn")).toBe(true);
+    expect(rustTokens.some((t) => t.kind === "type" && t.value === "'L1")).toBe(true);
+    expect(rustTokens.some((t) => t.kind === "function" && t.value === "println!")).toBe(true);
+    expect(rustTokens.some((t) => t.kind === "string" && t.value === '"hi"')).toBe(true);
+
+    const javaTokens = tokenizeCode(
+      `@Override public enum Planet { EARTH(5.976e24); }`,
+      "java",
+    );
+    expect(javaTokens.some((t) => t.kind === "type" && t.value === "@Override")).toBe(true);
+    expect(javaTokens.some((t) => t.kind === "keyword" && t.value === "enum")).toBe(true);
+    expect(javaTokens.some((t) => t.kind === "number" && t.value === "5.976e24")).toBe(true);
+
+    const jsonTokens = tokenizeCode(`{"maxRetries": 6, "ok": true}`, "json");
+    expect(jsonTokens.some((t) => t.kind === "property" && t.value === '"maxRetries"')).toBe(true);
+    expect(jsonTokens.some((t) => t.kind === "number" && t.value === "6")).toBe(true);
+    expect(jsonTokens.some((t) => t.kind === "keyword" && t.value === "true")).toBe(true);
+  });
+
+  it("CodeSnippet renders syntax tokens, custom startLine, highlight/error lines, and annotations", () => {
+    const { container } = render(
+      <CodeSnippet
+        language="rust"
+        title="NLL Borrow Check"
+        startLine={0}
+        highlightLines={[1]}
+        errorLines={[3]}
+        annotations={{ 3: "E0502 conflict" }}
+        code={[
+          'let mut s = String::from("hello");',
+          "let word = first_word(&s);",
+          "metrics.tick();",
+          "s.clear();",
+        ].join("\n")}
+      />,
+    );
+
+    expect(screen.getByText("RUST")).toBeInTheDocument();
+    expect(screen.getByText("NLL Borrow Check")).toBeInTheDocument();
+    expect(screen.getByText("E0502 conflict")).toBeInTheDocument();
+    expect(container.querySelectorAll(".al-tok--keyword").length).toBeGreaterThan(0);
+    expect(container.querySelector('.al-code__line[data-highlight="true"]')).not.toBeNull();
+    expect(container.querySelector('.al-code__line[data-error="true"]')).not.toBeNull();
+  });
+
+  it("InlineFormattedText strips raw backticks, formats multi-statement quiz prompts, and highlights unbackticked code safely", () => {
+    const { container, rerender } = render(
+      <InlineFormattedText
+        blockifyCode
+        text={
+          '`let mut s = String::with_capacity(16); s.push_str("hello world"); let world = &s[6..11];` What does `world` physically contain?'
+        }
+      />,
+    );
+
+    // No raw backticks leaked into rendered text
+    expect(container.textContent).not.toContain("`");
+    // Multi-statement leading snippet promoted into compact highlighted CodeSnippet
+    expect(container.querySelector(".al-code--compact")).not.toBeNull();
+    expect(container.querySelectorAll(".al-tok--keyword").length).toBeGreaterThan(0);
+    expect(container.querySelector("code.al-inline-code")?.textContent).toBe("world");
+
+    // Unbackticked Java calibration question + prose plural guard
+    rerender(
+      <InlineFormattedText
+        blockifyCode
+        text={
+          'enum Day { MONDAY, ..., FRIDAY }. Day d = Day.valueOf("FRIDAY"); which statement covers 2 node(s)?'
+        }
+      />,
+    );
+    expect(container.querySelector(".al-code--compact")).not.toBeNull();
+    // `node(s)` should NOT be highlighted as a function call
+    const inlineCodes = Array.from(container.querySelectorAll("code.al-inline-code")).map(
+      (el) => el.textContent,
+    );
+    expect(inlineCodes).not.toContain("node(s)");
+  });
+
+  it("FaultSandbox renders live syntax-highlighted backdrop synced with edits and formats assertion specs", () => {
+    const { container } = render(
+      <FaultSandbox
+        runtime="typescript"
+        scenarioTitle="Buffer view"
+        brokenCode={'export const x = 0x0a;\n// comment'}
+        hintLadder={["Check `this.buf.subarray(0, eol)`"]}
+        assertionsDescription='parseRequestLine() deep-equals { method: "GET", path: "/health" }'
+      />,
+    );
+
+    expect(screen.getByText("TYPESCRIPT")).toBeInTheDocument();
+    expect(container.querySelector(".al-sandbox__highlight .al-tok--keyword")?.textContent).toBe(
+      "export",
+    );
+    expect(container.querySelector(".al-sandbox__highlight .al-tok--comment")?.textContent).toBe(
+      "// comment",
+    );
+    expect(container.querySelectorAll(".al-sandbox__spec code.al-inline-code").length).toBeGreaterThanOrEqual(2);
+
+    const editor = screen.getByLabelText("Buffer view code editor");
+    fireEvent.change(editor, { target: { value: 'return "patched";' } });
+    expect(container.querySelector(".al-sandbox__highlight .al-tok--string")?.textContent).toBe(
+      '"patched"',
+    );
+  });
+
+  it("SimulationFrame automatically preserves indentation and syntax-highlights code inside SVG widgets without touching chart labels", () => {
+    const mono: React.CSSProperties = {
+      fontFamily: "var(--font-mono)",
+      fontVariantNumeric: "tabular-nums",
+    };
+
+    const { container } = render(
+      <SimulationFrame
+        title="Which Lifetimes Does `impl Trait` Capture?"
+        subtitle="JUPITER(1.9e+27, 7.1492e7) → this.mass, this.radius"
+      >
+        <svg viewBox="0 0 720 340" width="100%">
+          <g transform="translate(24,30)">
+            <rect width={330} height={286} rx={6} fill="var(--surface-elevated)" />
+            <text x={12} y={22} fontSize={11} fill="var(--ink-secondary)" style={mono}>
+              {"public enum Planet {"}
+            </text>
+            <text x={12} y={38} fontSize={11} fill="var(--accent-interactive)" style={mono}>
+              {"  JUPITER (1.9e+27, 7.1492e7),"}
+            </text>
+            <text x={12} y={54} fontSize={11} fill="var(--ink-secondary)" style={mono}>
+              {"    this.mass = mass;   // kg"}
+            </text>
+          </g>
+          <text x={380} y={30} fontSize={11} fill="var(--ink-muted)" style={mono}>
+            {"for (Planet p : Planet.values()) p.surfaceWeight(mass)"}
+          </text>
+          <text x={380} y={72} fontSize={11} fill="var(--ink-primary)" style={mono}>
+            {"MERCURY"}
+          </text>
+          <text x={460} y={72} fontSize={11} fill="var(--ink-secondary)" style={mono}>
+            {"2.53"}
+          </text>
+        </svg>
+      </SimulationFrame>,
+    );
+
+    // Title strips raw backticks and highlights `impl Trait`
+    expect(container.querySelector(".al-sim-frame__title")?.textContent).not.toContain("`");
+    expect(container.querySelector(".al-sim-frame__title code.al-inline-code")?.textContent).toBe(
+      "impl Trait",
+    );
+
+    const svgTexts = Array.from(container.querySelectorAll<SVGTextElement>("svg text"));
+    // Line 0 ("public enum Planet {") gets syntax <tspan>s and whiteSpace: pre
+    expect(svgTexts[0]?.style.whiteSpace).toBe("pre");
+    const line0Tspans = Array.from(svgTexts[0]?.querySelectorAll("tspan") ?? []);
+    expect(line0Tspans.some((t) => t.textContent === "public" && t.getAttribute("fill") === "var(--syntax-keyword)")).toBe(true);
+    expect(line0Tspans.some((t) => t.textContent === "Planet" && t.getAttribute("fill") === "var(--syntax-type)")).toBe(true);
+
+    // Line 1 (accent-highlighted JUPITER) preserves 2-space indentation AND keeps its accent fill
+    expect(svgTexts[1]?.style.whiteSpace).toBe("pre");
+    expect(svgTexts[1]?.getAttribute("fill")).toBe("var(--accent-interactive)");
+
+    // Line 2 ("    this.mass = mass;   // kg") preserves 4-space indentation + comment alignment and highlights comment
+    expect(svgTexts[2]?.style.whiteSpace).toBe("pre");
+    const line2Tspans = Array.from(svgTexts[2]?.querySelectorAll("tspan") ?? []);
+    expect(line2Tspans.some((t) => t.textContent === "// kg" && t.getAttribute("fill") === "var(--syntax-comment)")).toBe(true);
+
+    // Top-right `for (Planet p : ...)` is highlighted
+    const forTspans = Array.from(svgTexts[3]?.querySelectorAll("tspan") ?? []);
+    expect(forTspans.some((t) => t.textContent === "for" && t.getAttribute("fill") === "var(--syntax-keyword)")).toBe(true);
+
+    // Chart labels ("MERCURY", "2.53") are NOT tokenized as code
+    expect(svgTexts[4]?.querySelectorAll("tspan").length).toBe(0);
+    expect(svgTexts[5]?.querySelectorAll("tspan").length).toBe(0);
   });
 });

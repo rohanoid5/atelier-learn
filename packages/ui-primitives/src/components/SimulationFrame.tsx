@@ -1,4 +1,9 @@
-import React from "react";
+import React, { useLayoutEffect, useMemo, useRef } from "react";
+import { InlineFormattedText } from "./InlineFormattedText";
+import {
+  enhanceSvgCodeChildren,
+  fitOverflowingSvgTexts,
+} from "../svgCodeEnhance";
 
 export interface SimulationFrameProps {
   title: string;
@@ -44,6 +49,31 @@ export function SimulationFrame({
     stepIndex !== undefined ||
     readout !== undefined;
 
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const enhancedChildren = useMemo(
+    () => enhanceSvgCodeChildren(children),
+    [children],
+  );
+
+  useLayoutEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    fitOverflowingSvgTexts(el);
+
+    let cancelled = false;
+    const fonts = typeof document !== "undefined" ? document.fonts : undefined;
+    if (fonts?.ready) {
+      void fonts.ready.then(() => {
+        if (!cancelled && stageRef.current) {
+          fitOverflowingSvgTexts(stageRef.current);
+        }
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [enhancedChildren]);
+
   return (
     <figure
       className={`al-sim-frame${className ? ` ${className}` : ""}`}
@@ -52,8 +82,14 @@ export function SimulationFrame({
     >
       <div className="al-sim-frame__chrome">
         <div className="al-sim-frame__heading">
-          <h3 className="al-sim-frame__title">{title}</h3>
-          {subtitle ? <p className="al-sim-frame__subtitle">{subtitle}</p> : null}
+          <h3 className="al-sim-frame__title">
+            <InlineFormattedText text={title} />
+          </h3>
+          {subtitle ? (
+            <p className="al-sim-frame__subtitle">
+              <InlineFormattedText text={subtitle} />
+            </p>
+          ) : null}
         </div>
 
         {hasTransport ? (
@@ -110,11 +146,17 @@ export function SimulationFrame({
         ) : null}
       </div>
 
-      <div className="al-sim-frame__stage">{children}</div>
+      <div ref={stageRef} className="al-sim-frame__stage">
+        {enhancedChildren}
+      </div>
 
       {controls ? <div className="al-sim-frame__controls">{controls}</div> : null}
 
-      {caption ? <figcaption className="al-sim-frame__caption">{caption}</figcaption> : null}
+      {caption ? (
+        <figcaption className="al-sim-frame__caption">
+          <InlineFormattedText text={caption} />
+        </figcaption>
+      ) : null}
     </figure>
   );
 }

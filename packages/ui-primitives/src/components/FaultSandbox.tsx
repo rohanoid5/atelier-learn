@@ -1,4 +1,7 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
+import { formatLanguageLabel, tokenizeCodeLines } from "../syntax";
+import { renderSyntaxTokens } from "./CodeSnippet";
+import { InlineFormattedText } from "./InlineFormattedText";
 
 export type FaultSandboxRuntime =
   | "typescript"
@@ -125,6 +128,8 @@ export function FaultSandbox({
 
   const currentState = state ?? internalState;
   const { code, revealedHints, results, runCount } = currentState;
+  const [activeLine, setActiveLine] = useState<number | null>(null);
+  const [copied, setCopied] = useState(false);
 
   const updateState = (next: FaultSandboxState) => {
     if (state === undefined) {
@@ -133,11 +138,37 @@ export function FaultSandbox({
     onStateChange?.(next);
   };
 
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1600);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
   const clampedHints = useMemo(() => hintLadder.slice(0, 3), [hintLadder]);
+  const highlightedLines = useMemo(
+    () => tokenizeCodeLines(code.replace(/\r\n/g, "\n"), runtime),
+    [code, runtime],
+  );
+  const runtimeLabel = useMemo(() => formatLanguageLabel(runtime), [runtime]);
   const lineNumbers = useMemo(() => {
-    const count = Math.max(1, code.split("\n").length);
-    return Array.from({ length: count }, (_, idx) => String(idx + 1).padStart(2, "0"));
-  }, [code]);
+    const count = Math.max(1, highlightedLines.length);
+    const pad = Math.max(2, String(count).length);
+    return Array.from({ length: count }, (_, idx) => String(idx + 1).padStart(pad, "0"));
+  }, [highlightedLines.length]);
+
+  const syncActiveLine = (target: HTMLTextAreaElement) => {
+    const caret = target.selectionStart ?? 0;
+    const line = target.value.slice(0, caret).split("\n").length;
+    setActiveLine(line);
+  };
+
+  const handleCopyCode = () => {
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(code).then(() => setCopied(true));
+    } else {
+      setCopied(true);
+    }
+  };
 
   const passedCount = results ? results.filter((r) => r.passed).length : 0;
   const totalCount = results ? results.length : 0;
@@ -194,7 +225,9 @@ export function FaultSandbox({
     >
       <div className="al-sandbox__header">
         <div className="al-sandbox__title-wrap">
-          <span className="al-sandbox__runtime">{runtime}</span>
+          <span className="al-sandbox__runtime" data-runtime={runtime}>
+            {runtimeLabel}
+          </span>
           <h3 className="al-sandbox__title">{scenarioTitle}</h3>
         </div>
 
@@ -210,6 +243,13 @@ export function FaultSandbox({
           ) : (
             <span className="al-sandbox__score">READY</span>
           )}
+          <button
+            type="button"
+            className="al-sandbox__btn"
+            onClick={handleCopyCode}
+          >
+            {copied ? "Copied" : "Copy"}
+          </button>
           <button
             type="button"
             className="al-sandbox__btn"
@@ -229,22 +269,54 @@ export function FaultSandbox({
 
       <div className="al-sandbox__editor-wrap">
         <div className="al-sandbox__gutter" aria-hidden="true">
-          {lineNumbers.map((num) => (
-            <div key={num}>{num}</div>
+          {lineNumbers.map((num, idx) => (
+            <div
+              key={num}
+              className="al-sandbox__gutter-line"
+              data-active={activeLine === idx + 1 ? "true" : undefined}
+            >
+              {num}
+            </div>
           ))}
         </div>
-        <textarea
-          className="al-sandbox__textarea"
-          aria-label={`${scenarioTitle} code editor`}
-          spellCheck={false}
-          autoCapitalize="off"
-          autoCorrect="off"
-          value={code}
-          rows={Math.max(6, lineNumbers.length + 1)}
-          onFocus={() => onEditorFocus?.()}
-          onChange={(e) => updateState({ ...currentState, code: e.target.value })}
-          onKeyDown={handleEditorKeyDown}
-        />
+        <div className="al-sandbox__code-stage">
+          <pre className="al-sandbox__highlight" aria-hidden="true">
+            <code>
+              {highlightedLines.map((lineTokens, idx) => (
+                <div
+                  key={idx}
+                  className="al-sandbox__highlight-line"
+                  data-active={activeLine === idx + 1 ? "true" : undefined}
+                >
+                  {lineTokens.length > 0
+                    ? renderSyntaxTokens(lineTokens, `sb-${idx}`)
+                    : " "}
+                </div>
+              ))}
+            </code>
+          </pre>
+          <textarea
+            className="al-sandbox__textarea"
+            aria-label={`${scenarioTitle} code editor`}
+            spellCheck={false}
+            autoCapitalize="off"
+            autoCorrect="off"
+            value={code}
+            rows={Math.max(6, lineNumbers.length)}
+            onFocus={(e) => {
+              syncActiveLine(e.currentTarget);
+              onEditorFocus?.();
+            }}
+            onBlur={() => setActiveLine(null)}
+            onClick={(e) => syncActiveLine(e.currentTarget)}
+            onKeyUp={(e) => syncActiveLine(e.currentTarget)}
+            onChange={(e) => {
+              syncActiveLine(e.currentTarget);
+              updateState({ ...currentState, code: e.target.value });
+            }}
+            onKeyDown={handleEditorKeyDown}
+          />
+        </div>
       </div>
 
       <div className="al-sandbox__hints">
@@ -287,7 +359,9 @@ export function FaultSandbox({
                 <span className="al-sandbox__hint-rung">
                   {RUNG_NAMES[idx] ?? `0${idx + 1}`}
                 </span>
-                <span>{hint}</span>
+                <span>
+                  <InlineFormattedText text={hint} language={runtime} />
+                </span>
               </li>
             ))}
           </ol>
@@ -295,7 +369,9 @@ export function FaultSandbox({
       </div>
 
       <div className="al-sandbox__assertions">
-        <p className="al-sandbox__spec">{assertionsDescription}</p>
+        <div className="al-sandbox__spec">
+          <InlineFormattedText text={assertionsDescription} language={runtime} />
+        </div>
         {results ? (
           <ul className="al-sandbox__results" aria-live="polite">
             {results.map((item) => (

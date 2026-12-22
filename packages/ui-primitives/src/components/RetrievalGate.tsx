@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { InlineFormattedText } from "./InlineFormattedText";
 
 export interface RetrievalGateOption {
   id: string;
@@ -106,7 +107,9 @@ export function RetrievalGate({
         </span>
       </div>
 
-      <p className="al-gate__prompt">{prompt}</p>
+      <div className="al-gate__prompt">
+        <InlineFormattedText text={prompt} blockifyCode />
+      </div>
 
       <div className="al-gate__options" role="group" aria-label="Answer choices">
         {options.map((opt, index) => {
@@ -131,7 +134,9 @@ export function RetrievalGate({
               <span className="al-gate__option-key">
                 {OPTION_KEYS[index] ?? String(index + 1)}
               </span>
-              <span>{opt.label}</span>
+              <span className="al-gate__option-label">
+                <InlineFormattedText text={opt.label} />
+              </span>
             </button>
           );
         })}
@@ -153,7 +158,9 @@ export function RetrievalGate({
                   : "Diagnostic Feedback"}
             </span>
           </div>
-          <div>{activeFeedback.diagnosticFeedback}</div>
+          <div>
+            <InlineFormattedText text={activeFeedback.diagnosticFeedback} />
+          </div>
 
           <div className="al-gate__footer">
             {!isCorrect && !revealed ? (

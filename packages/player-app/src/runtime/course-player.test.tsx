@@ -699,4 +699,93 @@ describe("Multi-Studio Course Runtime Player (/course/:slug)", () => {
       screen.getByRole("img", { name: /Beta prior to posterior density curves/i }),
     ).toBeInTheDocument();
   });
+
+  it("renders syntax-highlighted code across CalibrationPanel, RetrievalGate, and ProseBlock including nested {{scrub}} inside inline code", async () => {
+    const manifest = buildTestManifest();
+    manifest.calibrationQuestions = [
+      {
+        id: "cal-code-1",
+        unlocksNodeId: "partitions-log",
+        question:
+          'enum Day { MONDAY, ..., FRIDAY }. Day d = Day.valueOf("FRIDAY"); which statement is true?',
+        options: [
+          "d == Day.FRIDAY is true",
+          'valueOf("friday") also works',
+        ],
+        correctIndex: 0,
+      },
+    ];
+    manifest.nodes = [
+      {
+        ...manifest.nodes[0]!,
+        blocks: [
+          {
+            kind: "retrieval-gate",
+            modeOrigin: "make-it-stick",
+            timing: "pre-test",
+            prompt:
+              '`let mut s = String::with_capacity(16); let world = &s[6..11];` What does `world` hold?',
+            options: [
+              {
+                id: "a",
+                label: "A reference to `s` plus length 5",
+                diagnosticFeedback: "Look at `s.as_ptr()` and `len`.",
+              },
+            ],
+            correctOptionId: "a",
+          },
+          {
+            kind: "prose",
+            markdown:
+              "Slice `&s[{{scrub:start}}..{{scrub:end}}]` points into `s.as_ptr()`.\n\n```rust\nlet word = first_word(&s);\n```",
+            citationIds: [],
+          },
+          {
+            kind: "interactive-widget",
+            modeOrigin: "explorable",
+            widgetComponent: "MockPartitionWidget",
+            caption: "Slice widget",
+            initialParams: { start: 6, end: 11 },
+          },
+        ],
+      },
+    ];
+
+    setCourseRegistrySource({
+      manifests: {
+        "../../../../courses/kafka-internals/manifest.json": manifest,
+      },
+      widgets: {
+        "../../../../courses/kafka-internals/widgets/MockPartitionWidget.tsx":
+          async () => ({ MockPartitionWidget }),
+      },
+    });
+
+    window.history.replaceState(null, "", "/course/kafka-internals");
+    const { container } = render(<App />);
+
+    // Calibration question promotes Java enum declaration to compact CodeSnippet and highlights options
+    const calPanel = screen.getByTestId("calibration-panel");
+    expect(calPanel.querySelector(".al-code--compact .al-tok--keyword")?.textContent).toBe(
+      "enum",
+    );
+    expect(calPanel.querySelectorAll(".al-calibration__option code.al-inline-code").length).toBeGreaterThanOrEqual(2);
+
+    // RetrievalGate renders without raw backticks and highlights code tokens
+    const gate = screen.getByLabelText("Pre-test retrieval check");
+    expect(gate.textContent).not.toContain("`");
+    expect(gate.querySelector(".al-code--compact .al-tok--keyword")?.textContent).toBe("let");
+
+    // ProseBlock resolves nested {{scrub:start}} and {{scrub:end}} inside backticked inline code
+    expect(container.textContent).not.toContain("{{scrub:start}}");
+    const startSpin = screen.getByRole("spinbutton", { name: "start" });
+    const endSpin = screen.getByRole("spinbutton", { name: "end" });
+    expect(startSpin).toHaveAttribute("aria-valuenow", "6");
+    expect(endSpin).toHaveAttribute("aria-valuenow", "11");
+    expect(startSpin.closest("code.al-inline-code--scrub")).not.toBeNull();
+
+    // Fenced code block in prose renders via CodeSnippet with language badge
+    expect(screen.getByText("RUST")).toBeInTheDocument();
+    await screen.findByTestId("mock-widget-readout");
+  });
 });

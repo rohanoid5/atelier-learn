@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { InlineFormattedText } from "@atelier/ui-primitives";
 import { useCourseRuntime } from "../../runtime/CourseRuntimeContext";
 
 export function CalibrationPanel() {
@@ -83,10 +84,12 @@ export function CalibrationPanel() {
                     Q{String(idx + 1).padStart(2, "0")}
                   </span>
                   <span className="al-calibration__q-unlocks">
-                    Unlocks: {unlocksTitle}
+                    Unlocks: <InlineFormattedText text={unlocksTitle} />
                   </span>
                 </div>
-                <p className="al-calibration__q-text">{q.question}</p>
+                <div className="al-calibration__q-text">
+                  <InlineFormattedText text={q.question} blockifyCode />
+                </div>
                 <div
                   className="al-calibration__options"
                   role="radiogroup"
@@ -120,7 +123,9 @@ export function CalibrationPanel() {
                             }))
                           }
                         />
-                        <span>{opt}</span>
+                        <span className="al-calibration__option-label">
+                          <InlineFormattedText text={opt} />
+                        </span>
                       </label>
                     );
                   })}
