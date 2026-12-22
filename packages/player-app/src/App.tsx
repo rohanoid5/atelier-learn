@@ -102,9 +102,16 @@ export function App() {
     );
   }
 
+  const isWorkshopRoute = Boolean(courseMatch?.[1]) || pathname === "/kitchen-sink";
+
   return (
-    <DesignSystemProvider>
-      <DesignSystemSwitcher />
+    <DesignSystemProvider modeHotkeys={isWorkshopRoute}>
+      <DesignSystemSwitcher
+        showModeControls={isWorkshopRoute}
+        pathname={pathname}
+        navigate={navigate}
+        authoringEnabled={authoringEnabled}
+      />
       {page}
       {authoringEnabled ? (
         <BackgroundCompilePill pathname={pathname} navigate={navigate} />

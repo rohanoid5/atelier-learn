@@ -122,5 +122,6 @@ atelier-learn/
 ## Documentation
 
 - [Complete Feature Reference (`docs/FEATURES.md`)](./docs/FEATURES.md)
+- [Brand & Design Style Guide (`STYLE_GUIDE.md`)](./STYLE_GUIDE.md)
 - [Changelog (`CHANGELOG.md`)](./CHANGELOG.md)
 - [Agent Constitution & Anti-Slop UI Rules (`AGENTS.md`)](./AGENTS.md)

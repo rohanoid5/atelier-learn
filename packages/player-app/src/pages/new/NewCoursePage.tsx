@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ParameterBar, ScrubbableNumber } from "@atelier/ui-primitives";
 import type { DesignStudio, LearningMode } from "@atelier/schema";
-import { isEditableTarget, useDesignSystem } from "../../design-system";
+import { useDesignSystem } from "../../design-system";
 import {
   MODE_IDS,
   MODE_META,
@@ -151,7 +151,7 @@ function Toggle({
 }
 
 export function NewCoursePage({ navigate }: { navigate: (path: string) => void }) {
-  const { design, mode, setDesign } = useDesignSystem();
+  const { mode } = useDesignSystem();
   const [draft, setDraft] = useState<IntakeDraft>(() => {
     const resumeSlug = getCurrentSearchParams().get("resume");
     if (resumeSlug) {
@@ -163,7 +163,9 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
     return loadDraft();
   });
   const [preview, setPreview] = useState<PreviewState>(initialPreviewState);
-  const [compare, setCompare] = useState<DesignStudio[]>(() => [design]);
+  const [compare, setCompare] = useState<DesignStudio[]>(() => [
+    draft.preferredStudio ?? "editorial",
+  ]);
   const [save, setSave] = useState<SaveState>({ status: "idle" });
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [touched, setTouched] = useState(false);
@@ -245,20 +247,14 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
 
   const pickStudio = (s: DesignStudio) => {
     lockStudio(s);
-    setDesign(s);
+    setCompare((prev) => (prev.length === 1 ? [s] : prev));
   };
-
-  // In single-pane mode the inline card renders with the page's own tokens, so it tracks the global studio.
-  useEffect(() => {
-    setCompare((prev) => (prev.length === 1 && prev[0] !== design ? [design] : prev));
-  }, [design]);
 
   const toggleCompare = (s: DesignStudio) => {
     const next = compare.includes(s) ? compare.filter((x) => x !== s) : [...compare, s];
     if (next.length === 0) return;
     const ordered = STUDIO_IDS.filter((id) => next.includes(id));
     setCompare(ordered);
-    if (ordered.length === 1) setDesign(ordered[0]!);
   };
 
   const postToFrames = useCallback(
@@ -313,22 +309,6 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, [lockStudio, postToFrames, stateMessage]);
-
-  // Precision Instrument is keyboard-first: J/K step between intake sections.
-  useEffect(() => {
-    if (design !== "instrument") return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey || isEditableTarget(event.target)) return;
-      if (event.key !== "j" && event.key !== "k") return;
-      const tops = STEPS.map((s) => document.getElementById(s.id)?.getBoundingClientRect().top ?? 0);
-      const current = tops.reduce((best, top, i) => (top <= 80 ? i : best), 0);
-      const target = event.key === "j" ? Math.min(current + 1, STEPS.length - 1) : Math.max(current - 1, 0);
-      event.preventDefault();
-      document.getElementById(STEPS[target]!.id)?.scrollIntoView({ behavior: "smooth", block: "start" });
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [design]);
 
   const submit = async (overwrite: boolean) => {
     setTouched(true);
@@ -417,7 +397,7 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
   const slugIssue = draft.slug.length > 0 ? validation.issues.find((i) => i.path === "slug") : issueFor("slug");
 
   return (
-    <div className="al-intake" data-design-view={design}>
+    <div className="al-intake">
       <nav className="al-intake__rail" aria-label="Intake steps">
         <a
           href={formatRouteHref("/")}
@@ -478,11 +458,6 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
               </button>
             ))}
           </div>
-        ) : null}
-        {design === "instrument" ? (
-          <p className="al-intake-hint">
-            <kbd className="al-instrument__kbd">J</kbd> / <kbd className="al-instrument__kbd">K</kbd> step
-          </p>
         ) : null}
       </nav>
 
@@ -910,11 +885,11 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
 
           {compare.length === 1 ? (
             <SampleLessonCard
-              studio={design}
+              studio={compare[0] ?? studio}
               state={previewState}
-              locked={studio === design}
+              locked={studio === (compare[0] ?? studio)}
               onChange={(patch) => setPreview((p) => ({ ...p, ...patch }))}
-              onLock={() => lockStudio(design)}
+              onLock={() => lockStudio(compare[0] ?? studio)}
             />
           ) : (
             <div className="al-intake-frames" data-count={compare.length}>

@@ -1,6 +1,8 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import { useDesignSystem, type DesignLanguage } from "../design-system";
+import { clearDraft } from "../intake/request";
 import { STUDIO_META } from "../intake/studios";
+import { formatRouteHref } from "../platform";
 
 const DESIGN_OPTIONS: Array<{
   id: DesignLanguage;
@@ -12,7 +14,44 @@ const DESIGN_OPTIONS: Array<{
   { id: "spatial", label: "Spatial", hotkey: "3" },
 ];
 
-export function DesignSystemSwitcher() {
+function AtelierLogoMark() {
+  return (
+    <svg
+      className="al-brand__mark"
+      width="20"
+      height="20"
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+    >
+      <rect
+        x="1"
+        y="1"
+        width="22"
+        height="22"
+        rx="5"
+        fill="var(--ink-primary)"
+      />
+      <path
+        d="M6.8 18.8L12 7.4l5.2 11.4h-2.3l-1.05-2.45h-3.7L9.1 18.8H6.8zm3.95-4.45h2.5L12 11.45l-1.25 2.9z"
+        fill="var(--surface-canvas)"
+      />
+      <circle cx="12" cy="5.6" r="1.25" fill="var(--accent-interactive)" />
+    </svg>
+  );
+}
+
+export function DesignSystemSwitcher({
+  showModeControls = true,
+  pathname = "/",
+  navigate,
+  authoringEnabled = true,
+}: {
+  showModeControls?: boolean;
+  pathname?: string;
+  navigate?: (path: string) => void;
+  authoringEnabled?: boolean;
+}) {
   const { design, mode, setDesign, toggleMode, courseStudio } = useDesignSystem();
   const [popoverOpen, setPopoverOpen] = useState(false);
   const rootRef = useRef<HTMLElement>(null);
@@ -21,6 +60,12 @@ export function DesignSystemSwitcher() {
   const studioLocked = Boolean(
     courseStudio && !courseStudio.allowDynamicStudioSwitch,
   );
+
+  useEffect(() => {
+    if (!showModeControls && popoverOpen) {
+      setPopoverOpen(false);
+    }
+  }, [popoverOpen, showModeControls]);
 
   useEffect(() => {
     if (!popoverOpen) return;
@@ -42,67 +87,151 @@ export function DesignSystemSwitcher() {
     };
   }, [popoverOpen]);
 
+  const isLibraryActive = pathname === "/";
+  const isNewActive = pathname === "/new";
+  const isSettingsActive =
+    pathname === "/settings" ||
+    pathname === "/settings/mcp" ||
+    pathname === "/settings/ai-provider";
+
   return (
     <nav
       ref={rootRef}
       className="al-switcher"
-      aria-label="Design system switcher"
+      data-surface={showModeControls ? "workshop" : "app-shell"}
+      aria-label={
+        showModeControls ? "Design system switcher" : "Atelier navigation"
+      }
       data-testid="design-system-switcher"
     >
-      <div className="al-switcher__brand" aria-hidden="true">
-        <span className="al-switcher__brand-mark">ATELIER</span>
-        <span className="al-switcher__brand-sep">//</span>
-        <span className="al-switcher__brand-studio">
-          {STUDIO_META[design].label}
-        </span>
+      <div className="al-switcher__left">
+        {navigate ? (
+          <a
+            href={formatRouteHref("/")}
+            className="al-brand"
+            onClick={(e) => {
+              e.preventDefault();
+              navigate("/");
+            }}
+          >
+            <AtelierLogoMark />
+            <span className="al-brand__name">Atelier Learn</span>
+          </a>
+        ) : (
+          <span className="al-brand">
+            <AtelierLogoMark />
+            <span className="al-brand__name">Atelier Learn</span>
+          </span>
+        )}
+
+        {showModeControls ? (
+          <span className="al-switcher__context" aria-hidden="true">
+            <span className="al-switcher__brand-sep">/</span>
+            <span className="al-switcher__brand-studio">
+              {STUDIO_META[design].label}
+            </span>
+          </span>
+        ) : navigate && authoringEnabled ? (
+          <div className="al-appnav" role="group" aria-label="Primary sections">
+            <a
+              href={formatRouteHref("/")}
+              className="al-appnav__link"
+              data-active={isLibraryActive ? "true" : "false"}
+              aria-current={isLibraryActive ? "page" : undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                navigate("/");
+              }}
+            >
+              Library
+            </a>
+            <a
+              href={formatRouteHref("/new")}
+              className="al-appnav__link"
+              data-active={isNewActive ? "true" : "false"}
+              aria-current={isNewActive ? "page" : undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                clearDraft();
+                navigate("/new");
+              }}
+            >
+              New Course
+            </a>
+            <a
+              href={formatRouteHref("/settings")}
+              className="al-appnav__link"
+              data-active={isSettingsActive ? "true" : "false"}
+              aria-current={isSettingsActive ? "page" : undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                navigate("/settings");
+              }}
+            >
+              Settings
+            </a>
+          </div>
+        ) : null}
       </div>
 
       <div className="al-switcher__controls">
-        <div className="al-switcher__group" role="group" aria-label="Design language">
-          {DESIGN_OPTIONS.map((opt) => {
-            const active = design === opt.id;
-            const disabled = studioLocked && !active;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                className="al-switcher__btn"
-                data-active={active ? "true" : "false"}
-                aria-pressed={active}
-                disabled={disabled}
-                title={
-                  disabled
-                    ? `Studio pinned to ${STUDIO_META[courseStudio!.preferredStudio].label} by course settings`
-                    : `Switch to ${opt.label} (Hotkey ${opt.hotkey})`
-                }
-                onClick={() => setDesign(opt.id)}
-              >
-                <kbd className="al-switcher__kbd">{opt.hotkey}</kbd>
-                <span>{opt.label}</span>
-              </button>
-            );
-          })}
-        </div>
+        {showModeControls ? (
+          <>
+            <div
+              className="al-switcher__group"
+              role="group"
+              aria-label="Design language"
+            >
+              {DESIGN_OPTIONS.map((opt) => {
+                const active = design === opt.id;
+                const disabled = studioLocked && !active;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className="al-switcher__btn"
+                    data-active={active ? "true" : "false"}
+                    aria-pressed={active}
+                    disabled={disabled}
+                    title={
+                      disabled
+                        ? `Studio pinned to ${STUDIO_META[courseStudio!.preferredStudio].label} by course settings`
+                        : `Switch to ${opt.label} (Hotkey ${opt.hotkey})`
+                    }
+                    onClick={() => setDesign(opt.id)}
+                  >
+                    <kbd className="al-switcher__kbd">{opt.hotkey}</kbd>
+                    <span>{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
 
-        <span className="al-switcher__divider" aria-hidden="true" />
+            <span className="al-switcher__divider" aria-hidden="true" />
 
-        <button
-          type="button"
-          className="al-switcher__btn al-switcher__btn--quiet"
-          data-active={popoverOpen ? "true" : "false"}
-          aria-expanded={popoverOpen}
-          aria-haspopup="dialog"
-          aria-controls={popoverId}
-          title="Compare studio pros, cons, and auto-adapt settings"
-          onClick={() => setPopoverOpen((prev) => !prev)}
-        >
-          <span>Pros/Cons</span>
-          {courseStudio?.allowDynamicStudioSwitch && courseStudio.autoAdaptStudio ? (
-            <span className="al-switcher__dot" aria-label="Auto-adapt enabled" />
-          ) : null}
-        </button>
+            <button
+              type="button"
+              className="al-switcher__btn al-switcher__btn--quiet"
+              data-active={popoverOpen ? "true" : "false"}
+              aria-expanded={popoverOpen}
+              aria-haspopup="dialog"
+              aria-controls={popoverId}
+              title="Compare studio pros, cons, and auto-adapt settings"
+              onClick={() => setPopoverOpen((prev) => !prev)}
+            >
+              <span>Pros/Cons</span>
+              {courseStudio?.allowDynamicStudioSwitch &&
+              courseStudio.autoAdaptStudio ? (
+                <span
+                  className="al-switcher__dot"
+                  aria-label="Auto-adapt enabled"
+                />
+              ) : null}
+            </button>
 
-        <span className="al-switcher__divider" aria-hidden="true" />
+            <span className="al-switcher__divider" aria-hidden="true" />
+          </>
+        ) : null}
 
         <button
           type="button"
@@ -117,7 +246,7 @@ export function DesignSystemSwitcher() {
         </button>
       </div>
 
-      {popoverOpen ? (
+      {showModeControls && popoverOpen ? (
         <div
           id={popoverId}
           role="dialog"

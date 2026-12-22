@@ -2589,201 +2589,20 @@ a.al-intake-badge:focus-visible {
 }
 
 /* --------------------------------------------------------------------------
-   Studio variants
+   Unified Non-Studio App Shell (Embedded Studio Preview Frames Only)
+   Non-studio screens (Library, Intake, Settings, Academy) always use the
+   single Warm Archival Atelier shell regardless of the last workshop mode.
+   Only the embedded /new preview iframes (.al-intake-frame) preview layout
+   ergonomics for Spatial and Instrument modes.
    -------------------------------------------------------------------------- */
-
-/* Editorial Lab: serif masthead, quiet rail, generous rhythm */
-:root[data-design="editorial"] .al-intake__step-idx,
-:root:not([data-design]) .al-intake__step-idx {
+.al-intake__step-idx {
   font-family: var(--font-display);
   font-style: italic;
 }
 
-/* Precision Instrument: dense hairline workbench, compact type */
-:root[data-design="instrument"] .al-intake {
-  gap: 0;
-  max-width: none;
-  padding: 0;
-  grid-template-columns: 220px minmax(0, 1fr);
-}
-
-:root[data-design="instrument"] .al-intake__rail {
-  top: 0;
-  height: 100vh;
-  padding: 1rem 0.85rem;
-  border-right: 1px solid var(--border-hairline);
-  background: var(--surface-elevated);
-  font-size: 0.76rem;
-}
-
-:root[data-design="instrument"] .al-intake__main {
-  --intake-measure: none;
-  gap: 0;
-  padding: 3.5rem 0 4rem;
-}
-
-:root[data-design="instrument"] .al-intake__masthead,
-:root[data-design="instrument"] .al-intake__section {
-  padding: 1.5rem 1.75rem;
-  border-bottom: 1px solid var(--border-hairline);
-}
-
-:root[data-design="instrument"] .al-intake__section {
-  gap: 1rem;
-  scroll-margin-top: 0;
-}
-
-:root[data-design="instrument"] .al-intake__title {
-  font-size: 1.6rem;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-}
-
-:root[data-design="instrument"] .al-intake__h2 {
-  font-size: 0.95rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-:root[data-design="instrument"] .al-intake__step[href] {
-  font-family: var(--font-mono);
-}
-
-:root[data-design="instrument"] .al-intake-preset,
-:root[data-design="instrument"] .al-intake-studio {
-  border-radius: var(--radius-sm);
-  padding: 0.55rem 0.7rem;
-}
-
-:root[data-design="instrument"] .al-intake-presets {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-
-:root[data-design="instrument"] .al-intake-mixer__row {
-  padding: 0.4rem 0;
-}
-
-/* Spatial Studio: dot-grid drafting canvas with sections as elevated sheets */
-:root[data-design="spatial"] .al-intake,
-:root[data-design="spatial"] .al-home,
-:root[data-design="spatial"] .al-studio-home,
-:root[data-design="spatial"] .al-academy,
 :root[data-design="spatial"] .al-intake-frame {
   background-image: radial-gradient(var(--canvas-dot) 1px, transparent 1px);
   background-size: 20px 20px;
-}
-
-:root[data-design="spatial"] .al-intake,
-:root[data-design="spatial"] .al-home,
-:root[data-design="spatial"] .al-studio-home,
-:root[data-design="spatial"] .al-academy {
-  max-width: none;
-  min-height: 100vh;
-}
-
-:root[data-design="spatial"] .al-studio-home > * {
-  max-width: 1120px;
-  width: 100%;
-  margin-left: auto;
-  margin-right: auto;
-}
-
-:root[data-design="spatial"] .al-studio-home__header,
-:root[data-design="spatial"] .al-studio-telemetry,
-:root[data-design="spatial"] .al-studio-preset {
-  background: var(--surface-elevated);
-  box-shadow: var(--shadow-sheet);
-}
-
-:root[data-design="spatial"] .al-studio-home__header {
-  padding: 1.5rem 1.65rem;
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--radius-md);
-}
-
-:root[data-design="instrument"] .al-studio-home {
-  max-width: 1220px;
-  padding: 4rem 1.75rem 4.5rem;
-  gap: 1.5rem;
-}
-
-:root[data-design="instrument"] .al-studio-card {
-  padding: 0.95rem 1.1rem;
-  border-radius: var(--radius-sm);
-  background: var(--surface-canvas);
-}
-
-:root[data-design="instrument"] .al-studio-card__title {
-  font-size: 1.05rem;
-  font-weight: 600;
-}
-
-:root[data-design="instrument"] .al-studio-telemetry {
-  border-radius: var(--radius-sm);
-}
-
-:root[data-design="instrument"] .al-studio-preset {
-  border-radius: var(--radius-sm);
-  padding: 0.7rem 0.85rem;
-}
-
-:root[data-design="instrument"] .al-bg-build,
-:root[data-design="instrument"] .al-bg-pill__btn {
-  border-radius: var(--radius-sm);
-}
-
-:root[data-design="spatial"] .al-academy > * {
-  max-width: 960px;
-  width: 100%;
-  margin-left: auto;
-  margin-right: auto;
-}
-
-:root[data-design="spatial"] .al-academy__row {
-  padding: 1.2rem 1.35rem;
-  margin-bottom: 0.85rem;
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--radius-md);
-  background: var(--surface-elevated);
-  box-shadow: var(--shadow-sheet);
-}
-
-:root[data-design="instrument"] .al-academy {
-  max-width: 1120px;
-  padding: 3.5rem 1.75rem 4rem;
-  gap: 1.25rem;
-}
-
-:root[data-design="instrument"] .al-academy__row {
-  padding: 0.85rem 0;
-}
-
-:root[data-design="instrument"] .al-academy__course-title {
-  font-size: 1.05rem;
-  font-weight: 600;
-}
-
-:root[data-design="spatial"] .al-intake__main {
-  --intake-measure: 820px;
-  gap: 1.5rem;
-}
-
-:root[data-design="spatial"] .al-intake__section,
-:root[data-design="spatial"] .al-home__cta {
-  padding: 1.5rem 1.6rem;
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--radius-md);
-  background: var(--surface-elevated);
-  box-shadow: var(--shadow-sheet);
-}
-
-:root[data-design="spatial"] .al-intake__rail {
-  padding: 0.85rem;
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--radius-md);
-  background: var(--surface-elevated);
-  box-shadow: var(--shadow-sheet);
 }
 
 :root[data-design="spatial"] .al-intake-sample {
@@ -2797,13 +2616,11 @@ a.al-intake-badge:focus-visible {
    Responsive
    -------------------------------------------------------------------------- */
 @media (max-width: 960px) {
-  .al-intake,
-  :root[data-design="instrument"] .al-intake {
+  .al-intake {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .al-intake__rail,
-  :root[data-design="instrument"] .al-intake__rail {
+  .al-intake__rail {
     position: static;
     height: auto;
   }
@@ -2815,8 +2632,7 @@ a.al-intake-badge:focus-visible {
 
   .al-intake-frames[data-count="3"],
   .al-intake-studios,
-  .al-studio-presets,
-  :root[data-design="instrument"] .al-intake-presets {
+  .al-studio-presets {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
@@ -2867,8 +2683,7 @@ a.al-intake-badge:focus-visible {
   .al-intake-presets,
   .al-intake-studios,
   .al-intake-frames[data-count="2"],
-  .al-intake-frames[data-count="3"],
-  :root[data-design="instrument"] .al-intake-presets {
+  .al-intake-frames[data-count="3"] {
     grid-template-columns: minmax(0, 1fr);
   }
 

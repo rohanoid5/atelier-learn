@@ -103,6 +103,7 @@ export function DesignSystemProvider({
   initialMode = "light",
   persist = true,
   hotkeys = true,
+  modeHotkeys = true,
   children,
 }: {
   initialDesign?: DesignLanguage;
@@ -110,6 +111,8 @@ export function DesignSystemProvider({
   /** When false, never read/write localStorage or the URL (used by embedded preview frames). */
   persist?: boolean;
   hotkeys?: boolean;
+  /** When false, disables 1/2/3 workshop layout hotkeys (used on non-studio app routes). */
+  modeHotkeys?: boolean;
   children: React.ReactNode;
 }) {
   const [design, setDesignState] = useState<DesignLanguage>(() =>
@@ -201,7 +204,9 @@ export function DesignSystemProvider({
       if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
       if (isEditableTarget(event.target)) return;
 
-      const studioLocked = Boolean(courseStudio && !courseStudio.allowDynamicStudioSwitch);
+      const studioLocked = Boolean(
+        !modeHotkeys || (courseStudio && !courseStudio.allowDynamicStudioSwitch),
+      );
       if (event.key === "1" && !studioLocked) {
         event.preventDefault();
         setDesign("editorial");
@@ -219,7 +224,7 @@ export function DesignSystemProvider({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [courseStudio, hotkeys, setDesign, toggleMode]);
+  }, [courseStudio, hotkeys, modeHotkeys, setDesign, toggleMode]);
 
   return (
     <DesignSystemContext.Provider

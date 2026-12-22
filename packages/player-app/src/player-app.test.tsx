@@ -118,6 +118,32 @@ describe("@atelier/player-app", () => {
       vi.unstubAllGlobals();
     });
 
+    it("renders unified non-studio Atelier App Shell without workshop mode switcher on /, /new, and /settings", async () => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response(JSON.stringify({ courses: [], servers: [] }), { status: 200 })),
+      );
+      window.history.replaceState(null, "", "/");
+      render(<App />);
+
+      const nav = screen.getByTestId("design-system-switcher");
+      expect(nav).toHaveAttribute("data-surface", "app-shell");
+      expect(screen.getByRole("link", { name: "Library" })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+      expect(screen.getByRole("link", { name: "New Course" })).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "Settings" })).toBeInTheDocument();
+      expect(screen.queryByRole("group", { name: "Design language" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Pros/Cons" })).not.toBeInTheDocument();
+
+      // 1/2/3 workshop hotkeys are inactive on non-studio routes, while D toggles dark mode
+      fireEvent.keyDown(window, { key: "2" });
+      expect(document.documentElement.dataset.design).toBe("editorial");
+      fireEvent.keyDown(window, { key: "d" });
+      expect(document.documentElement.dataset.mode).toBe("dark");
+    });
+
     it("shows the intake CTA on the home empty-state and navigates to /new", async () => {
       vi.stubGlobal(
         "fetch",
@@ -184,7 +210,8 @@ describe("@atelier/player-app", () => {
       const body = JSON.parse(String(init.body));
       expect(body.preferredStudio).toBe("spatial");
       expect(body.modeWeights["teach-back"]).toBe(60);
-      expect(document.documentElement.dataset.design).toBe("spatial");
+      // Selecting a course's default workshop mode must not mutate the unified non-studio App Shell
+      expect(document.documentElement.dataset.design).toBe("editorial");
     });
   });
 });

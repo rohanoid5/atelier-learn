@@ -718,16 +718,6 @@ function AuthoringHomePage({
             >
               Create new course
             </button>
-            <a
-              href={formatRouteHref("/settings")}
-              className="al-intake-btn"
-              onClick={(e) => {
-                e.preventDefault();
-                navigate("/settings");
-              }}
-            >
-              Settings
-            </a>
             {compiledCourses.length > 0 ? (
               <>
                 <button

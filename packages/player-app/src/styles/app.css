@@ -54,20 +54,54 @@ code {
   font-family: var(--font-ui);
 }
 
-.al-switcher__brand {
+.al-switcher__left {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+.al-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--ink-primary);
+  text-decoration: none;
+  font-family: var(--font-display);
+  font-size: 1rem;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+.al-brand__name {
+  display: inline-block;
+  line-height: 1;
+  /* Optically center Newsreader cap-height against the 20x20 square mark */
+  transform: translateY(0.08em);
+}
+
+.al-brand:hover .al-brand__name {
+  color: var(--accent-interactive);
+}
+
+.al-brand__mark {
+  display: block;
+  flex-shrink: 0;
+}
+
+.al-switcher__context {
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
   font-family: var(--font-mono);
-  font-size: 0.7rem;
-  letter-spacing: 0.08em;
+  font-size: 0.72rem;
+  line-height: 1;
+  letter-spacing: 0.05em;
   color: var(--ink-muted);
   user-select: none;
-}
-
-.al-switcher__brand-mark {
-  font-weight: 700;
-  color: var(--accent-interactive);
+  transform: translateY(0.04em);
 }
 
 .al-switcher__brand-sep {
@@ -78,8 +112,42 @@ code {
   color: var(--ink-secondary);
 }
 
+.al-appnav {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  margin-left: 0.35rem;
+  padding-left: 0.75rem;
+  border-left: 1px solid var(--border-hairline);
+}
+
+.al-appnav__link {
+  padding: 0.26rem 0.6rem;
+  border-radius: var(--radius-sm);
+  color: var(--ink-secondary);
+  font-family: var(--font-ui);
+  font-size: 0.8rem;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.al-appnav__link:hover {
+  color: var(--ink-primary);
+  background: var(--surface-canvas);
+}
+
+.al-appnav__link[data-active="true"] {
+  color: var(--accent-interactive);
+  background: var(--accent-subtle);
+}
+
 @media (max-width: 640px) {
-  .al-switcher__brand {
+  .al-switcher__context {
+    display: none;
+  }
+  .al-brand__name {
     display: none;
   }
 }

@@ -1,9 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { clearDraft } from "../../intake/request";
 import {
   CLI_AGENT_META,
   formatActiveProviderLabel,
-  formatRouteHref,
   getAiProviderAdapter,
   getAppTarget,
   getCompilerAdapter,
@@ -53,7 +51,7 @@ function probeBadgeMeta(probe: McpProbeResult | undefined, server: McpServerSumm
 }
 
 export function McpSettingsPage({
-  navigate,
+  navigate: _navigate,
   initialOpenProviderDrawer = false,
 }: {
   navigate: (path: string) => void;
@@ -179,40 +177,6 @@ export function McpSettingsPage({
 
   return (
     <main className="al-home" aria-labelledby="settings-title">
-      <div className="al-intake-actions">
-        <a
-          href={formatRouteHref("/")}
-          className="al-intake-btn"
-          data-variant="ghost"
-          onClick={(e) => {
-            e.preventDefault();
-            navigate("/");
-          }}
-        >
-          ← Studio
-        </a>
-        <a
-          href={formatRouteHref("/new")}
-          className="al-intake-btn"
-          data-variant="ghost"
-          onClick={(e) => {
-            e.preventDefault();
-            clearDraft();
-            navigate("/new");
-          }}
-        >
-          Create new course
-        </a>
-        <button
-          type="button"
-          className="al-intake-btn"
-          data-variant="primary"
-          onClick={() => setDrawerOpen(true)}
-        >
-          AI Provider
-        </button>
-      </div>
-
       <header className="al-intake__masthead">
         <span className="al-intake__kicker">Atelier Learn · Studio Settings</span>
         <h1 id="settings-title" className="al-intake__title">
@@ -220,8 +184,8 @@ export function McpSettingsPage({
         </h1>
         <p className="al-intake__lede">
           Configure your AI compiler integration (GitHub Copilot, Claude Code,
-          OpenCode, Codex, or BYOK), inspect runtime adapters, and review
-          strictly read-only MCP source policies.
+          OpenCode, Codex, or BYOK), inspect runtime adapters, and manage
+          strictly read-only MCP servers.
         </p>
       </header>
 
