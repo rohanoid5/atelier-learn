@@ -122,6 +122,7 @@ atelier-learn/
 ## Documentation
 
 - [Complete Feature Reference (`docs/FEATURES.md`)](./docs/FEATURES.md)
+- [Interactive Book & Multi-Week Track Plan (`docs/INTERACTIVE_BOOK_PLAN.md`)](./docs/INTERACTIVE_BOOK_PLAN.md)
 - [Brand & Design Style Guide (`STYLE_GUIDE.md`)](./STYLE_GUIDE.md)
 - [Changelog (`CHANGELOG.md`)](./CHANGELOG.md)
 - [Agent Constitution & Anti-Slop UI Rules (`AGENTS.md`)](./AGENTS.md)

@@ -1,5 +1,7 @@
 import {
   CourseRequestSchema,
+  MAX_BUDGET_DAYS,
+  type CourseFormat,
   type CourseRequest,
   type DesignStudio,
 } from "@atelier/schema";
@@ -23,13 +25,15 @@ export const PRIOR_OPTIONS: ReadonlyArray<{ id: PriorKnowledge; label: string }>
 ];
 
 export const BUDGET_LIMITS = {
-  days: { min: 1, max: 60 },
+  days: { min: 1, max: MAX_BUDGET_DAYS.sprint },
+  bookDays: { min: 7, max: MAX_BUDGET_DAYS.book },
   minutesPerDay: { min: 15, max: 360 },
 } as const;
 
 export const DEFAULT_LOCAL_PATH = "./local-sources";
 
 export interface IntakeDraft {
+  format: CourseFormat;
   topic: string;
   slug: string;
   slugEdited: boolean;
@@ -51,6 +55,7 @@ export interface IntakeDraft {
 }
 
 export const EMPTY_DRAFT: IntakeDraft = {
+  format: "sprint",
   topic: "",
   slug: "",
   slugEdited: false,
@@ -75,6 +80,19 @@ export function withTopic(draft: IntakeDraft, topic: string): IntakeDraft {
   return draft.slugEdited ? { ...draft, topic } : { ...draft, topic, slug: slugify(topic) };
 }
 
+const DEFAULT_DAYS: Record<CourseFormat, number> = { sprint: 5, book: 28 };
+
+/** Switches format, resetting the day budget when it falls outside the new format's range. */
+export function withFormat(draft: IntakeDraft, format: CourseFormat): IntakeDraft {
+  if (draft.format === format) return draft;
+  const limits = format === "book" ? BUDGET_LIMITS.bookDays : BUDGET_LIMITS.days;
+  const inRange =
+    draft.days >= limits.min &&
+    draft.days <= limits.max &&
+    draft.days !== DEFAULT_DAYS[draft.format];
+  return { ...draft, format, days: inRange ? draft.days : DEFAULT_DAYS[format] };
+}
+
 export function formatStudyTime(totalMinutes: number): string {
   const h = Math.floor(totalMinutes / 60);
   const m = totalMinutes % 60;
@@ -85,6 +103,7 @@ export function formatStudyTime(totalMinutes: number): string {
 export function buildCourseRequest(draft: IntakeDraft): CourseRequest {
   return {
     slug: draft.slug,
+    format: draft.format,
     topic: draft.topic.trim(),
     goal: draft.goal,
     timeBudget: { days: draft.days, minutesPerDay: draft.minutesPerDay },
@@ -107,6 +126,7 @@ export function buildCourseRequest(draft: IntakeDraft): CourseRequest {
 
 export function draftFromCourseRequest(req: CourseRequest): IntakeDraft {
   return {
+    format: req.format ?? "sprint",
     topic: req.topic,
     slug: req.slug,
     slugEdited: true,
@@ -165,6 +185,14 @@ export function validateCourseRequest(raw: unknown): RequestValidation {
 
 export function compileCommandFor(slug: string): string {
   return `@curriculum-compiler Compile courses/${slug}/request.json`;
+}
+
+export function blueprintCommandFor(slug: string): string {
+  return `@curriculum-compiler Draft the book syllabus courses/${slug}/book.json from courses/${slug}/request.json`;
+}
+
+export function chapterCommandFor(slug: string, chapterId: string): string {
+  return `@curriculum-compiler Compile chapter ${chapterId} of courses/${slug}/book.json`;
 }
 
 const DRAFT_STORAGE_KEY = "atelier.intakeDraft";

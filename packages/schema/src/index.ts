@@ -15,8 +15,19 @@ export const LearningModeId = z.enum([
   "bloom-2sigma", // Benjamin Bloom: Adaptive Calibration & Mastery Gates
 ]);
 
+export const CourseFormatId = z.enum([
+  "sprint", // Single-manifest Study Sprint (courses/<slug>/manifest.json)
+  "book", // Multi-chapter Interactive Book (courses/<slug>/book.json + chapters/*)
+]);
+
+export const MAX_BUDGET_DAYS: Record<z.infer<typeof CourseFormatId>, number> = {
+  sprint: 60,
+  book: 84,
+};
+
 export const CourseRequestSchema = z.object({
   slug: z.string().regex(/^[a-z0-9-]+$/),
+  format: CourseFormatId.default("sprint"),
   topic: z.string().min(3),
   goal: z.enum([
     "conceptual-fluency",
@@ -25,7 +36,7 @@ export const CourseRequestSchema = z.object({
     "exam-mastery",
   ]),
   timeBudget: z.object({
-    days: z.number().int().min(1).max(60),
+    days: z.number().int().min(1).max(MAX_BUDGET_DAYS.book),
     minutesPerDay: z.number().int().min(15).max(360),
   }),
   priorKnowledge: z.enum(["novice", "intermediate", "senior-adjacent"]),
@@ -43,6 +54,15 @@ export const CourseRequestSchema = z.object({
   preferredStudio: DesignStudioId.default("editorial"),
   // When false, the player pins the learner to preferredStudio
   allowDynamicStudioSwitch: z.boolean().default(true),
+}).superRefine((request, ctx) => {
+  const maxDays = MAX_BUDGET_DAYS[request.format];
+  if (request.timeBudget.days > maxDays) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["timeBudget", "days"],
+      message: `must be at most ${maxDays} days for format "${request.format}"`,
+    });
+  }
 });
 
 export const ProvenanceCitationSchema = z.object({
@@ -172,20 +192,20 @@ export const ConceptNodeSchema = z.object({
   blocks: z.array(LessonBlockSchema),
 });
 
+export const CalibrationQuestionSchema = z.object({
+  id: z.string(),
+  unlocksNodeId: z.string(), // Passing this pre-masters the node (Bloom 2-Sigma)
+  question: z.string(),
+  options: z.array(z.string()),
+  correctIndex: z.number().int(),
+});
+
 export const CourseManifestSchema = z.object({
   version: z.literal("1.0"),
   compiledAt: z.string(),
   request: CourseRequestSchema,
   citations: z.array(ProvenanceCitationSchema),
-  calibrationQuestions: z.array(
-    z.object({
-      id: z.string(),
-      unlocksNodeId: z.string(), // Passing this pre-masters the node (Bloom 2-Sigma)
-      question: z.string(),
-      options: z.array(z.string()),
-      correctIndex: z.number().int(),
-    }),
-  ),
+  calibrationQuestions: z.array(CalibrationQuestionSchema),
   nodes: z.array(ConceptNodeSchema),
   capstone: z.object({
     title: z.string(),
@@ -195,6 +215,215 @@ export const CourseManifestSchema = z.object({
   }),
 });
 
+// ---------------------------------------------------------------------------
+// Interactive Books (courses/<slug>/book.json + chapters/<chapterId>/manifest.json)
+// ---------------------------------------------------------------------------
+
+/** Kebab-case id that is safe as both a folder name and a URL parameter. */
+export const BookEntityIdSchema = z
+  .string()
+  .max(80)
+  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "must be lowercase kebab-case");
+
+export const LessonOutlineSchema = z.object({
+  id: BookEntityIdSchema, // Becomes the ConceptNode id in the compiled chapter
+  title: z.string().trim().min(1),
+  objective: z.string().default(""),
+  estimatedMinutes: z.number().int().min(5),
+});
+
+export const ChapterStatusId = z.enum(["planned", "compiling", "ready"]);
+
+/** Read-only sources scoped to one chapter, added to the book-level request.sources. */
+export const ChapterSourcesSchema = z.object({
+  confluenceSpaces: z.array(z.string()).default([]),
+  jiraProjects: z.array(z.string()).default([]),
+  slackChannels: z.array(z.string()).default([]),
+  githubRepos: z.array(z.string()).default([]),
+  localPaths: z.array(z.string()).default([]),
+});
+
+export const BookChapterSchema = z.object({
+  id: BookEntityIdSchema,
+  order: z.number().int().min(1),
+  title: z.string().trim().min(1),
+  summary: z.string(),
+  estimatedMinutes: z.number().int().min(5),
+  prerequisites: z.array(BookEntityIdSchema), // Earlier chapter ids
+  status: ChapterStatusId.default("planned"),
+  lessonOutlines: z.array(LessonOutlineSchema).min(1),
+  plannedVisualizers: z.array(z.string()).default([]),
+  chapterSources: ChapterSourcesSchema.optional(),
+});
+
+export const ProjectMilestoneSchema = z.object({
+  id: BookEntityIdSchema,
+  title: z.string().trim().min(1),
+  brief: z.string(),
+  acceptanceChecks: z.array(z.string()).default([]),
+  rubric: z.array(z.string()).default([]),
+});
+
+export const MilestoneProjectSchema = z.object({
+  id: BookEntityIdSchema,
+  title: z.string().trim().min(1),
+  unlocksAfterChapterId: BookEntityIdSchema,
+  estimatedMinutes: z.number().int().min(5),
+  brief: z.string(),
+  supportsLocalWorkspace: z.boolean().default(false),
+  milestones: z.array(ProjectMilestoneSchema).min(1),
+});
+
+export const BookBlueprintSchema = z.object({
+  version: z.literal("1.0"),
+  compiledAt: z.string(),
+  request: CourseRequestSchema,
+  chapters: z.array(BookChapterSchema).min(1),
+  projects: z.array(MilestoneProjectSchema).default([]),
+});
+
+/** One compiled chapter. Node dayIndex is chapter-relative, starting at 1. */
+export const ChapterManifestSchema = z.object({
+  version: z.literal("1.0"),
+  compiledAt: z.string(),
+  bookSlug: z.string().regex(/^[a-z0-9-]+$/),
+  chapterId: BookEntityIdSchema,
+  citations: z.array(ProvenanceCitationSchema),
+  calibrationQuestions: z.array(CalibrationQuestionSchema),
+  nodes: z.array(ConceptNodeSchema).min(1),
+});
+
+export interface SchemaIssue {
+  path: string;
+  message: string;
+}
+
+function findDuplicates(ids: string[]): string[] {
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const id of ids) {
+    if (seen.has(id)) duplicates.add(id);
+    seen.add(id);
+  }
+  return [...duplicates];
+}
+
+/** Cross-field book.json rules that the structural schema cannot express. */
+export function validateBookBlueprintSemantics(
+  book: BookBlueprint,
+  expectedSlug?: string,
+): SchemaIssue[] {
+  const issues: SchemaIssue[] = [];
+  const { request, chapters, projects } = book;
+
+  if (request.format !== "book") {
+    issues.push({ path: "request.format", message: 'must be "book" in book.json' });
+  }
+  if (expectedSlug !== undefined && request.slug !== expectedSlug) {
+    issues.push({
+      path: "request.slug",
+      message: `"${request.slug}" does not match folder name "${expectedSlug}"`,
+    });
+  }
+  const weightTotal = Object.values(request.modeWeights).reduce((a, b) => a + b, 0);
+  if (weightTotal !== 100) {
+    issues.push({
+      path: "request.modeWeights",
+      message: `modeWeights must sum to 100 (got ${weightTotal})`,
+    });
+  }
+
+  for (const id of findDuplicates(chapters.map((c) => c.id))) {
+    issues.push({ path: "chapters", message: `Duplicate chapter id "${id}"` });
+  }
+
+  const earlierIds = new Set<string>();
+  chapters.forEach((chapter, index) => {
+    const path = `chapters.${index}`;
+    if (chapter.order !== index + 1) {
+      issues.push({
+        path: `${path}.order`,
+        message: `Chapter "${chapter.id}" order must be ${index + 1} (got ${chapter.order})`,
+      });
+    }
+    for (const prereq of chapter.prerequisites) {
+      if (!earlierIds.has(prereq)) {
+        issues.push({
+          path: `${path}.prerequisites`,
+          message: `Chapter "${chapter.id}" prerequisite "${prereq}" must be an earlier chapter`,
+        });
+      }
+    }
+    for (const id of findDuplicates(chapter.lessonOutlines.map((l) => l.id))) {
+      issues.push({
+        path: `${path}.lessonOutlines`,
+        message: `Chapter "${chapter.id}" has duplicate lesson id "${id}"`,
+      });
+    }
+    const lessonMinutes = chapter.lessonOutlines.reduce(
+      (sum, lesson) => sum + lesson.estimatedMinutes,
+      0,
+    );
+    if (lessonMinutes > chapter.estimatedMinutes) {
+      issues.push({
+        path: `${path}.estimatedMinutes`,
+        message: `Chapter "${chapter.id}" lessons total ${lessonMinutes}m but the chapter allows ${chapter.estimatedMinutes}m`,
+      });
+    }
+    earlierIds.add(chapter.id);
+  });
+
+  for (const id of findDuplicates(projects.map((p) => p.id))) {
+    issues.push({ path: "projects", message: `Duplicate project id "${id}"` });
+  }
+  projects.forEach((project, index) => {
+    if (!earlierIds.has(project.unlocksAfterChapterId)) {
+      issues.push({
+        path: `projects.${index}.unlocksAfterChapterId`,
+        message: `Project "${project.id}" unlocks after unknown chapter "${project.unlocksAfterChapterId}"`,
+      });
+    }
+    for (const id of findDuplicates(project.milestones.map((m) => m.id))) {
+      issues.push({
+        path: `projects.${index}.milestones`,
+        message: `Project "${project.id}" has duplicate milestone id "${id}"`,
+      });
+    }
+  });
+
+  const plannedMinutes = totalBookMinutes(book);
+  const budgetMinutes = request.timeBudget.days * request.timeBudget.minutesPerDay;
+  if (plannedMinutes > budgetMinutes) {
+    issues.push({
+      path: "request.timeBudget",
+      message: `Book minutes (${plannedMinutes}m) exceed time budget (${budgetMinutes}m)`,
+    });
+  }
+
+  return issues;
+}
+
+/**
+ * True when compiled nodes still cover every planned lesson. A syllabus edit that
+ * adds or renames a lesson makes the compiled chapter stale until it is recompiled.
+ */
+export function chapterCoversOutline(
+  chapter: Pick<BookChapter, "lessonOutlines">,
+  nodes: ReadonlyArray<{ id: string }>,
+): boolean {
+  const nodeIds = new Set(nodes.map((node) => node.id));
+  return chapter.lessonOutlines.every((lesson) => nodeIds.has(lesson.id));
+}
+
+export function totalBookMinutes(
+  book: Pick<BookBlueprint, "chapters" | "projects">,
+): number {
+  return [...book.chapters, ...book.projects].reduce(
+    (sum, item) => sum + item.estimatedMinutes,
+    0,
+  );
+}
+
 export type DesignStudio = z.infer<typeof DesignStudioId>;
 export type LearningMode = z.infer<typeof LearningModeId>;
 export type CourseRequest = z.infer<typeof CourseRequestSchema>;
@@ -202,3 +431,11 @@ export type CourseRequestInput = z.input<typeof CourseRequestSchema>;
 export type CourseManifest = z.infer<typeof CourseManifestSchema>;
 export type FaultAssertionSpec = z.infer<typeof FaultAssertionSpecSchema>;
 export type WidgetParamSpec = z.infer<typeof WidgetParamSpecSchema>;
+export type CourseFormat = z.infer<typeof CourseFormatId>;
+export type LessonBlock = z.infer<typeof LessonBlockSchema>;
+export type LessonOutline = z.infer<typeof LessonOutlineSchema>;
+export type ChapterSources = z.infer<typeof ChapterSourcesSchema>;
+export type BookChapter = z.infer<typeof BookChapterSchema>;
+export type MilestoneProject = z.infer<typeof MilestoneProjectSchema>;
+export type BookBlueprint = z.infer<typeof BookBlueprintSchema>;
+export type ChapterManifest = z.infer<typeof ChapterManifestSchema>;

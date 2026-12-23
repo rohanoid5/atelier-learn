@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { CourseRequest } from "@atelier/schema";
 import { clearDraft, loadDraft } from "../intake/request";
+import type { LearnerContext } from "./bookRuntime";
 import {
   getCompilerAdapter,
   type CompileEvent,
@@ -14,8 +15,15 @@ export type CompileJobStatus =
   | "failed"
   | "cancelled";
 
+/** What a job produces. Each course runs at most one job at a time. */
+export type CompileTarget =
+  | { kind: "course" }
+  | { kind: "blueprint" }
+  | { kind: "chapter"; chapterId: string; title: string; learnerContext: LearnerContext };
+
 export interface CompileJob {
   slug: string;
+  target: CompileTarget;
   request: CourseRequest;
   status: CompileJobStatus;
   phase: CompilePhase;
@@ -157,12 +165,25 @@ function applyCompileEvent(job: CompileJob, event: CompileEvent): CompileJob {
   }
 }
 
+/** Human-readable name of what a job is compiling. */
+export function describeCompileTarget(
+  request: CourseRequest,
+  target: CompileTarget,
+): string {
+  if (target.kind === "blueprint") return `${request.topic} syllabus`;
+  if (target.kind === "chapter") return `${request.topic}: ${target.title}`;
+  return request.topic;
+}
+
 /**
  * Starts a course compilation in the background so navigating away from `/new`
  * never interrupts it. If the same slug is already compiling, attaches to the
  * running job instead of restarting from scratch.
  */
-export function startBackgroundCompile(request: CourseRequest): CompileJob {
+export function startBackgroundCompile(
+  request: CourseRequest,
+  target: CompileTarget = { kind: "course" },
+): CompileJob {
   const existing = jobsMap.get(request.slug);
   if (existing && existing.status === "running") {
     return existing;
@@ -170,11 +191,12 @@ export function startBackgroundCompile(request: CourseRequest): CompileJob {
 
   const initialJob: CompileJob = {
     slug: request.slug,
+    target,
     request,
     status: "running",
     phase: "DiscoveringSources",
     percent: 5,
-    latestMessage: `Starting background compile for "${request.topic}"…`,
+    latestMessage: `Starting background compile for "${describeCompileTarget(request, target)}"…`,
     events: [],
     startedAt: Date.now(),
   };
@@ -182,7 +204,7 @@ export function startBackgroundCompile(request: CourseRequest): CompileJob {
   jobsMap.set(request.slug, initialJob);
   emitChange();
 
-  const handle = getCompilerAdapter().startCourseCompile(request, (event) => {
+  const onEvent = (event: CompileEvent) => {
     const current = jobsMap.get(request.slug);
     if (!current) return;
     // Ignore trailing non-terminal events if the user already cancelled this run.
@@ -200,7 +222,7 @@ export function startBackgroundCompile(request: CourseRequest): CompileJob {
     if (event.kind === "completed") {
       completedVersion += 1;
       try {
-        if (loadDraft().slug === request.slug) {
+        if (target.kind !== "blueprint" && loadDraft().slug === request.slug) {
           clearDraft();
         }
       } catch {
@@ -209,7 +231,22 @@ export function startBackgroundCompile(request: CourseRequest): CompileJob {
     }
 
     emitChange();
-  });
+  };
+
+  const adapter = getCompilerAdapter();
+  const handle =
+    target.kind === "blueprint"
+      ? adapter.startBlueprintCompile(request, onEvent)
+      : target.kind === "chapter"
+        ? adapter.startChapterCompile(
+            {
+              slug: request.slug,
+              chapterId: target.chapterId,
+              learnerContext: target.learnerContext,
+            },
+            onEvent,
+          )
+        : adapter.startCourseCompile(request, onEvent);
 
   handlesMap.set(request.slug, handle);
 

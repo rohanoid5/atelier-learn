@@ -43,14 +43,30 @@ function formatSessionClock(totalSeconds: number): string {
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
+/** What differs in the toolbar when the open manifest is one chapter of a book. */
+export interface BookToolbarActions {
+  /** False on projects and the book map, where chapter-scoped controls do not apply. */
+  lessonOpen: boolean;
+  /** Replaces the chapter mastery count on the book map. */
+  bookProgress?: { mastered: number; total: number };
+  /** Planned chapters have no prose, sources, or simulations to act on yet. */
+  chapterReady: boolean;
+  lessonTitles: ReadonlyMap<string, string>;
+  recompileCommand: string;
+  recompileChapter: () => void;
+}
+
 export function CourseToolbar({
   navigate,
+  book,
 }: {
   navigate: (path: string) => void;
+  book?: BookToolbarActions;
 }) {
   const { design, setDesign } = useDesignSystem();
   const {
     manifest,
+    calibration,
     state,
     visibleNodes,
     availableDays,
@@ -224,9 +240,18 @@ export function CourseToolbar({
   };
 
   const nodeTitleById = useMemo(
-    () => new Map(manifest.nodes.map((n) => [n.id, n.title])),
-    [manifest.nodes],
+    () =>
+      new Map([
+        ...(book?.lessonTitles ?? []),
+        ...manifest.nodes.map((n) => [n.id, n.title] as const),
+      ]),
+    [book?.lessonTitles, manifest.nodes],
   );
+  const recompileCommand = (nodeIds: string[]) =>
+    book?.recompileCommand ??
+    buildIncrementalRecompileCommand(manifest.request.slug, nodeIds);
+  const lessonOpen = book?.lessonOpen ?? true;
+  const hasLessonContent = lessonOpen && (book?.chapterReady ?? true);
 
   const masteredCount = useMemo(
     () =>
@@ -276,7 +301,7 @@ export function CourseToolbar({
   };
 
   const copyRecompileCommand = (nodeIds: string[] = []) => {
-    const cmd = buildIncrementalRecompileCommand(manifest.request.slug, nodeIds);
+    const cmd = recompileCommand(nodeIds);
     if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
       void navigator.clipboard.writeText(cmd);
     }
@@ -311,11 +336,12 @@ export function CourseToolbar({
           ) : null}
 
           <span className="al-course-bar__metric">
-            MASTERY {String(masteredCount).padStart(2, "0")}/
-            {String(visibleNodes.length).padStart(2, "0")}
+            MASTERY{" "}
+            {String(book?.bookProgress?.mastered ?? masteredCount).padStart(2, "0")}/
+            {String(book?.bookProgress?.total ?? visibleNodes.length).padStart(2, "0")}
           </span>
 
-          {availableDays.length > 1 ? (
+          {availableDays.length > 1 && lessonOpen ? (
             <div
               className="al-day-switcher"
               role="group"
@@ -388,18 +414,18 @@ export function CourseToolbar({
         </div>
 
         <div className="al-course-bar__group">
-          {manifest.calibrationQuestions.length > 0 ? (
+          {manifest.calibrationQuestions.length > 0 && lessonOpen ? (
             <button
               type="button"
               className="al-course-btn"
               data-active={calibrationOpen ? "true" : "false"}
               onClick={() => setCalibrationOpen(!calibrationOpen)}
             >
-              {state.calibration.completed ? "Calibration ✓" : "Calibration"}
+              {calibration.completed ? "Calibration ✓" : "Calibration"}
             </button>
           ) : null}
 
-          {prunedCount > 0 ? (
+          {prunedCount > 0 && lessonOpen ? (
             <label className="al-course-toggle">
               <input
                 type="checkbox"
@@ -435,17 +461,19 @@ export function CourseToolbar({
             {dueReviewCount > 0 ? ` · ${dueReviewCount} due` : ""})
           </button>
 
-          <button
-            type="button"
-            className="al-course-btn"
-            data-active={openDrawer === "tutor" ? "true" : "false"}
-            aria-expanded={openDrawer === "tutor"}
-            onClick={toggleTutorDrawer}
-          >
-            Ask Tutor
-          </button>
+          {hasLessonContent ? (
+            <button
+              type="button"
+              className="al-course-btn"
+              data-active={openDrawer === "tutor" ? "true" : "false"}
+              aria-expanded={openDrawer === "tutor"}
+              onClick={toggleTutorDrawer}
+            >
+              Ask Tutor
+            </button>
+          ) : null}
 
-          {authoringEnabled ? (
+          {authoringEnabled && hasLessonContent ? (
             <button
               type="button"
               className="al-course-btn"
@@ -460,18 +488,20 @@ export function CourseToolbar({
             </button>
           ) : null}
 
-          <button
-            type="button"
-            className="al-course-btn"
-            data-active={activeView === "capstone" ? "true" : "false"}
-            onClick={() =>
-              setActiveView(activeView === "capstone" ? "nodes" : "capstone")
-            }
-          >
-            Capstone Rubric
-          </button>
+          {!book ? (
+            <button
+              type="button"
+              className="al-course-btn"
+              data-active={activeView === "capstone" ? "true" : "false"}
+              onClick={() =>
+                setActiveView(activeView === "capstone" ? "nodes" : "capstone")
+              }
+            >
+              Capstone Rubric
+            </button>
+          ) : null}
 
-          {desktopRuntime ? (
+          {desktopRuntime && !book ? (
             <button
               type="button"
               className="al-course-btn"
@@ -868,7 +898,7 @@ export function CourseToolbar({
       ) : null}
 
       {/* Citation-Grounded "Ask About This Node" Tutor Drawer */}
-      {openDrawer === "tutor" ? (
+      {openDrawer === "tutor" && hasLessonContent ? (
         <section
           className="al-course-drawer al-tutor"
           aria-label="Citation-Grounded Node Tutor"
@@ -1010,7 +1040,7 @@ export function CourseToolbar({
       ) : null}
 
       {/* Source Freshness & Incremental Recompile Drawer */}
-      {openDrawer === "freshness" ? (
+      {openDrawer === "freshness" && hasLessonContent ? (
         <section
           className="al-course-drawer al-freshness"
           aria-label="Source Freshness & Drift Detection"
@@ -1125,10 +1155,7 @@ export function CourseToolbar({
 
           <div className="al-freshness__foot">
             <code className="al-freshness__cmd">
-              {buildIncrementalRecompileCommand(
-                manifest.request.slug,
-                freshnessReport?.affectedNodeIds ?? [],
-              )}
+              {recompileCommand(freshnessReport?.affectedNodeIds ?? [])}
             </code>
             <div className="al-course-bar__group">
               <button
@@ -1144,11 +1171,12 @@ export function CourseToolbar({
                 type="button"
                 className="al-course-btn al-course-btn--primary"
                 onClick={() => {
-                  startBackgroundCompile(manifest.request);
+                  if (book) book.recompileChapter();
+                  else startBackgroundCompile(manifest.request);
                   setOpenDrawer("none");
                 }}
               >
-                Recompile Course
+                {book ? "Recompile Chapter" : "Recompile Course"}
               </button>
             </div>
           </div>

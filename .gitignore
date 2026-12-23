@@ -4,3 +4,6 @@ src-tauri/target/
 src-tauri/gen/
 src-tauri/resources/player-template/
 
+
+# Per-learner compile inputs written by the dev bridge
+courses/*/chapters/*/learner-context.json

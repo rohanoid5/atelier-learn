@@ -82,10 +82,29 @@ pub struct CourseSources {
     pub local_paths: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CourseFormat {
+    #[default]
+    Sprint,
+    Book,
+}
+
+impl CourseFormat {
+    pub fn max_budget_days(self) -> u32 {
+        match self {
+            Self::Sprint => 60,
+            Self::Book => 84,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CourseRequest {
     pub slug: String,
+    #[serde(default)]
+    pub format: CourseFormat,
     pub topic: String,
     pub goal: CourseGoal,
     pub time_budget: TimeBudget,
@@ -330,6 +349,128 @@ pub struct CourseManifest {
     pub capstone: Capstone,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LessonOutline {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub objective: String,
+    pub estimated_minutes: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ChapterStatus {
+    #[default]
+    Planned,
+    Compiling,
+    Ready,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChapterSources {
+    #[serde(default)]
+    pub confluence_spaces: Vec<String>,
+    #[serde(default)]
+    pub jira_projects: Vec<String>,
+    #[serde(default)]
+    pub slack_channels: Vec<String>,
+    #[serde(default)]
+    pub github_repos: Vec<String>,
+    #[serde(default)]
+    pub local_paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BookChapter {
+    pub id: String,
+    pub order: u32,
+    pub title: String,
+    pub summary: String,
+    pub estimated_minutes: u32,
+    pub prerequisites: Vec<String>,
+    #[serde(default)]
+    pub status: ChapterStatus,
+    pub lesson_outlines: Vec<LessonOutline>,
+    #[serde(default)]
+    pub planned_visualizers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chapter_sources: Option<ChapterSources>,
+}
+
+impl BookChapter {
+    /// True when compiled nodes still cover every planned lesson.
+    pub fn is_covered_by(&self, nodes: &[ConceptNode]) -> bool {
+        self.lesson_outlines
+            .iter()
+            .all(|lesson| nodes.iter().any(|node| node.id == lesson.id))
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectMilestone {
+    pub id: String,
+    pub title: String,
+    pub brief: String,
+    #[serde(default)]
+    pub acceptance_checks: Vec<String>,
+    #[serde(default)]
+    pub rubric: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MilestoneProject {
+    pub id: String,
+    pub title: String,
+    pub unlocks_after_chapter_id: String,
+    pub estimated_minutes: u32,
+    pub brief: String,
+    #[serde(default)]
+    pub supports_local_workspace: bool,
+    pub milestones: Vec<ProjectMilestone>,
+}
+
+/// Strict Rust `serde` mirror of `BookBlueprintSchema` in `packages/schema/src/index.ts`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BookBlueprint {
+    pub version: String,
+    pub compiled_at: String,
+    pub request: CourseRequest,
+    pub chapters: Vec<BookChapter>,
+    #[serde(default)]
+    pub projects: Vec<MilestoneProject>,
+}
+
+/// Strict Rust `serde` mirror of `ChapterManifestSchema` in `packages/schema/src/index.ts`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChapterManifest {
+    pub version: String,
+    pub compiled_at: String,
+    pub book_slug: String,
+    pub chapter_id: String,
+    pub citations: Vec<ProvenanceCitation>,
+    pub calibration_questions: Vec<CalibrationQuestion>,
+    pub nodes: Vec<ConceptNode>,
+}
+
+/// Kebab-case id that is safe as a folder name under `chapters/`.
+pub fn is_valid_book_entity_id(id: &str) -> bool {
+    id.len() <= 80
+        && id.split('-').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        })
+}
+
 fn is_valid_slug(slug: &str) -> bool {
     !slug.is_empty()
         && slug
@@ -397,6 +538,221 @@ fn detect_prerequisite_cycle(nodes: &[ConceptNode]) -> Option<Vec<String>> {
     None
 }
 
+/// Validates node ids, the prerequisite DAG, citations, block rules, and calibration
+/// links. `label` names the manifest file in every diagnostic.
+fn validate_nodes(
+    label: &str,
+    nodes: &[ConceptNode],
+    citations: &[ProvenanceCitation],
+    calibration_questions: &[CalibrationQuestion],
+) -> Vec<String> {
+    let mut errors = Vec::new();
+
+    if nodes.is_empty() {
+        errors.push(format!("{label}: nodes must contain at least 1 ConceptNode"));
+    }
+
+    let mut node_ids = HashSet::new();
+    for node in nodes {
+        if !node_ids.insert(node.id.as_str()) {
+            errors.push(format!("{label}: duplicate node id \"{}\"", node.id));
+        }
+        if node.day_index < 1 {
+            errors.push(format!(
+                "{label}: node \"{}\" dayIndex must be >= 1",
+                node.id
+            ));
+        }
+        if node.estimated_minutes < 5 {
+            errors.push(format!(
+                "{label}: node \"{}\" estimatedMinutes must be >= 5",
+                node.id
+            ));
+        }
+    }
+
+    for node in nodes {
+        for prereq in &node.prerequisites {
+            if !node_ids.contains(prereq.as_str()) {
+                errors.push(format!(
+                    "{label}: node \"{}\" references unknown prerequisite \"{prereq}\"",
+                    node.id
+                ));
+            }
+        }
+    }
+
+    if let Some(cycle) = detect_prerequisite_cycle(nodes) {
+        errors.push(format!(
+            "{label}: prerequisite DAG cycle detected: {}",
+            cycle.join(" -> ")
+        ));
+    }
+
+    let citation_ids: HashSet<&str> = citations.iter().map(|c| c.id.as_str()).collect();
+    for node in nodes {
+        for (idx, block) in node.blocks.iter().enumerate() {
+            match block {
+                LessonBlock::Prose { citation_ids: refs, .. } => {
+                    for cid in refs {
+                        if !citation_ids.contains(cid.as_str()) {
+                            errors.push(format!(
+                                "{label}: node \"{}\" block[{idx}] references unknown citationId \"{cid}\"",
+                                node.id
+                            ));
+                        }
+                    }
+                }
+                LessonBlock::RetrievalGate {
+                    mode_origin,
+                    options,
+                    correct_option_id,
+                    ..
+                } => {
+                    if *mode_origin != LearningModeId::MakeItStick {
+                        errors.push(format!(
+                            "{label}: node \"{}\" block[{idx}] retrieval-gate modeOrigin must be \"make-it-stick\"",
+                            node.id
+                        ));
+                    }
+                    if !options.iter().any(|o| o.id == *correct_option_id) {
+                        errors.push(format!(
+                            "{label}: node \"{}\" block[{idx}] retrieval-gate correctOptionId \"{correct_option_id}\" not found in options",
+                            node.id
+                        ));
+                    }
+                }
+                LessonBlock::InteractiveWidget {
+                    mode_origin,
+                    widget_component,
+                    ..
+                } => {
+                    if !matches!(
+                        mode_origin,
+                        LearningModeId::Explorable | LearningModeId::Ultralearning
+                    ) {
+                        errors.push(format!(
+                            "{label}: node \"{}\" block[{idx}] interactive-widget modeOrigin must be \"explorable\" or \"ultralearning\"",
+                            node.id
+                        ));
+                    }
+                    if !is_valid_widget_ident(widget_component) {
+                        errors.push(format!(
+                            "{label}: node \"{}\" block[{idx}] invalid widgetComponent identifier \"{widget_component}\"",
+                            node.id
+                        ));
+                    }
+                }
+                LessonBlock::FaultSandbox {
+                    mode_origin,
+                    hint_ladder,
+                    ..
+                } => {
+                    if !matches!(
+                        mode_origin,
+                        LearningModeId::DeliberatePractice | LearningModeId::Ultralearning
+                    ) {
+                        errors.push(format!(
+                            "{label}: node \"{}\" block[{idx}] fault-sandbox modeOrigin must be \"deliberate-practice\" or \"ultralearning\"",
+                            node.id
+                        ));
+                    }
+                    if !(1..=3).contains(&hint_ladder.len()) {
+                        errors.push(format!(
+                            "{label}: node \"{}\" block[{idx}] fault-sandbox hintLadder must have 1..=3 items",
+                            node.id
+                        ));
+                    }
+                }
+                LessonBlock::FeynmanChallenger {
+                    mode_origin,
+                    edge_case_probes,
+                    rubric_key_points,
+                    ..
+                } => {
+                    if *mode_origin != LearningModeId::TeachBack {
+                        errors.push(format!(
+                            "{label}: node \"{}\" block[{idx}] feynman-challenger modeOrigin must be \"teach-back\"",
+                            node.id
+                        ));
+                    }
+                    if edge_case_probes.len() < 2 {
+                        errors.push(format!(
+                            "{label}: node \"{}\" block[{idx}] feynman-challenger must have at least 2 edgeCaseProbes",
+                            node.id
+                        ));
+                    }
+                    if rubric_key_points.len() < 2 {
+                        errors.push(format!(
+                            "{label}: node \"{}\" block[{idx}] feynman-challenger must have at least 2 rubricKeyPoints",
+                            node.id
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    for q in calibration_questions {
+        if !node_ids.contains(q.unlocks_node_id.as_str()) {
+            errors.push(format!(
+                "{label}: calibrationQuestion \"{}\" references unknown unlocksNodeId \"{}\"",
+                q.id, q.unlocks_node_id
+            ));
+        }
+        if q.correct_index >= q.options.len() {
+            errors.push(format!(
+                "{label}: calibrationQuestion \"{}\" correctIndex {} out of bounds for {} options",
+                q.id,
+                q.correct_index,
+                q.options.len()
+            ));
+        }
+    }
+
+    errors
+}
+
+/// Validates request fields shared by `manifest.json` and `book.json`.
+fn validate_request(label: &str, request: &CourseRequest, expected_slug: &str) -> Vec<String> {
+    let mut errors = Vec::new();
+    if !is_valid_slug(&request.slug) {
+        errors.push(format!(
+            "{label}: request.slug \"{}\" must match ^[a-z0-9-]+$",
+            request.slug
+        ));
+    }
+    if request.slug != expected_slug {
+        errors.push(format!(
+            "{label}: request.slug \"{}\" does not match target course slug \"{expected_slug}\"",
+            request.slug
+        ));
+    }
+    if request.topic.trim().len() < 3 {
+        errors.push(format!("{label}: request.topic must be at least 3 characters"));
+    }
+    let max_days = request.format.max_budget_days();
+    if !(1..=max_days).contains(&request.time_budget.days) {
+        errors.push(format!(
+            "{label}: request.timeBudget.days must be between 1 and {max_days} (got {})",
+            request.time_budget.days
+        ));
+    }
+    if !(15..=360).contains(&request.time_budget.minutes_per_day) {
+        errors.push(format!(
+            "{label}: request.timeBudget.minutesPerDay must be between 15 and 360 (got {})",
+            request.time_budget.minutes_per_day
+        ));
+    }
+    let weight_sum: f64 = request.mode_weights.values().sum();
+    if (weight_sum - 100.0).abs() > 0.01 {
+        errors.push(format!(
+            "{label}: request.modeWeights must sum to 100 (got {weight_sum})"
+        ));
+    }
+    errors
+}
+
 /// Validates a parsed `CourseManifest` against all structural, DAG, citation,
 /// modeOrigin, and time-budget invariants.
 pub fn validate_manifest_semantics(
@@ -412,202 +768,20 @@ pub fn validate_manifest_semantics(
         ));
     }
 
-    if !is_valid_slug(&manifest.request.slug) {
-        errors.push(format!(
-            "manifest.json: request.slug \"{}\" must match ^[a-z0-9-]+$",
-            manifest.request.slug
-        ));
-    }
-    if manifest.request.slug != expected_slug {
-        errors.push(format!(
-            "manifest.json: request.slug \"{}\" does not match target course slug \"{expected_slug}\"",
-            manifest.request.slug
-        ));
-    }
-    if manifest.request.topic.trim().len() < 3 {
-        errors.push("manifest.json: request.topic must be at least 3 characters".to_string());
-    }
-    if !(1..=60).contains(&manifest.request.time_budget.days) {
-        errors.push(format!(
-            "manifest.json: request.timeBudget.days must be between 1 and 60 (got {})",
-            manifest.request.time_budget.days
-        ));
-    }
-    if !(15..=360).contains(&manifest.request.time_budget.minutes_per_day) {
-        errors.push(format!(
-            "manifest.json: request.timeBudget.minutesPerDay must be between 15 and 360 (got {})",
-            manifest.request.time_budget.minutes_per_day
-        ));
+    errors.extend(validate_request("manifest.json", &manifest.request, expected_slug));
+    if manifest.request.format == CourseFormat::Book {
+        errors.push(
+            "manifest.json: format \"book\" courses must use book.json, not manifest.json"
+                .to_string(),
+        );
     }
 
-    let weight_sum: f64 = manifest.request.mode_weights.values().sum();
-    if (weight_sum - 100.0).abs() > 0.01 {
-        errors.push(format!(
-            "manifest.json: request.modeWeights must sum to 100 (got {weight_sum})"
-        ));
-    }
-
-    if manifest.nodes.is_empty() {
-        errors.push("manifest.json: nodes must contain at least 1 ConceptNode".to_string());
-    }
-
-    let mut node_ids = HashSet::new();
-    for node in &manifest.nodes {
-        if !node_ids.insert(node.id.as_str()) {
-            errors.push(format!("manifest.json: duplicate node id \"{}\"", node.id));
-        }
-        if node.day_index < 1 {
-            errors.push(format!(
-                "manifest.json: node \"{}\" dayIndex must be >= 1",
-                node.id
-            ));
-        }
-        if node.estimated_minutes < 5 {
-            errors.push(format!(
-                "manifest.json: node \"{}\" estimatedMinutes must be >= 5",
-                node.id
-            ));
-        }
-    }
-
-    for node in &manifest.nodes {
-        for prereq in &node.prerequisites {
-            if !node_ids.contains(prereq.as_str()) {
-                errors.push(format!(
-                    "manifest.json: node \"{}\" references unknown prerequisite \"{prereq}\"",
-                    node.id
-                ));
-            }
-        }
-    }
-
-    if let Some(cycle) = detect_prerequisite_cycle(&manifest.nodes) {
-        errors.push(format!(
-            "manifest.json: prerequisite DAG cycle detected: {}",
-            cycle.join(" -> ")
-        ));
-    }
-
-    let citation_ids: HashSet<&str> = manifest.citations.iter().map(|c| c.id.as_str()).collect();
-    for node in &manifest.nodes {
-        for (idx, block) in node.blocks.iter().enumerate() {
-            match block {
-                LessonBlock::Prose { citation_ids: refs, .. } => {
-                    for cid in refs {
-                        if !citation_ids.contains(cid.as_str()) {
-                            errors.push(format!(
-                                "manifest.json: node \"{}\" block[{idx}] references unknown citationId \"{cid}\"",
-                                node.id
-                            ));
-                        }
-                    }
-                }
-                LessonBlock::RetrievalGate {
-                    mode_origin,
-                    options,
-                    correct_option_id,
-                    ..
-                } => {
-                    if *mode_origin != LearningModeId::MakeItStick {
-                        errors.push(format!(
-                            "manifest.json: node \"{}\" block[{idx}] retrieval-gate modeOrigin must be \"make-it-stick\"",
-                            node.id
-                        ));
-                    }
-                    if !options.iter().any(|o| o.id == *correct_option_id) {
-                        errors.push(format!(
-                            "manifest.json: node \"{}\" block[{idx}] retrieval-gate correctOptionId \"{correct_option_id}\" not found in options",
-                            node.id
-                        ));
-                    }
-                }
-                LessonBlock::InteractiveWidget {
-                    mode_origin,
-                    widget_component,
-                    ..
-                } => {
-                    if !matches!(
-                        mode_origin,
-                        LearningModeId::Explorable | LearningModeId::Ultralearning
-                    ) {
-                        errors.push(format!(
-                            "manifest.json: node \"{}\" block[{idx}] interactive-widget modeOrigin must be \"explorable\" or \"ultralearning\"",
-                            node.id
-                        ));
-                    }
-                    if !is_valid_widget_ident(widget_component) {
-                        errors.push(format!(
-                            "manifest.json: node \"{}\" block[{idx}] invalid widgetComponent identifier \"{widget_component}\"",
-                            node.id
-                        ));
-                    }
-                }
-                LessonBlock::FaultSandbox {
-                    mode_origin,
-                    hint_ladder,
-                    ..
-                } => {
-                    if !matches!(
-                        mode_origin,
-                        LearningModeId::DeliberatePractice | LearningModeId::Ultralearning
-                    ) {
-                        errors.push(format!(
-                            "manifest.json: node \"{}\" block[{idx}] fault-sandbox modeOrigin must be \"deliberate-practice\" or \"ultralearning\"",
-                            node.id
-                        ));
-                    }
-                    if !(1..=3).contains(&hint_ladder.len()) {
-                        errors.push(format!(
-                            "manifest.json: node \"{}\" block[{idx}] fault-sandbox hintLadder must have 1..=3 items",
-                            node.id
-                        ));
-                    }
-                }
-                LessonBlock::FeynmanChallenger {
-                    mode_origin,
-                    edge_case_probes,
-                    rubric_key_points,
-                    ..
-                } => {
-                    if *mode_origin != LearningModeId::TeachBack {
-                        errors.push(format!(
-                            "manifest.json: node \"{}\" block[{idx}] feynman-challenger modeOrigin must be \"teach-back\"",
-                            node.id
-                        ));
-                    }
-                    if edge_case_probes.len() < 2 {
-                        errors.push(format!(
-                            "manifest.json: node \"{}\" block[{idx}] feynman-challenger must have at least 2 edgeCaseProbes",
-                            node.id
-                        ));
-                    }
-                    if rubric_key_points.len() < 2 {
-                        errors.push(format!(
-                            "manifest.json: node \"{}\" block[{idx}] feynman-challenger must have at least 2 rubricKeyPoints",
-                            node.id
-                        ));
-                    }
-                }
-            }
-        }
-    }
-
-    for q in &manifest.calibration_questions {
-        if !node_ids.contains(q.unlocks_node_id.as_str()) {
-            errors.push(format!(
-                "manifest.json: calibrationQuestion \"{}\" references unknown unlocksNodeId \"{}\"",
-                q.id, q.unlocks_node_id
-            ));
-        }
-        if q.correct_index >= q.options.len() {
-            errors.push(format!(
-                "manifest.json: calibrationQuestion \"{}\" correctIndex {} out of bounds for {} options",
-                q.id,
-                q.correct_index,
-                q.options.len()
-            ));
-        }
-    }
+    errors.extend(validate_nodes(
+        "manifest.json",
+        &manifest.nodes,
+        &manifest.citations,
+        &manifest.calibration_questions,
+    ));
 
     let budget_minutes = manifest
         .request
@@ -630,41 +804,15 @@ pub fn validate_manifest_semantics(
     errors
 }
 
-/// Validates `$APPDATA/courses/<slug>/manifest.json` against the strict Rust
-/// `CourseManifest` schema AND runs `oxc` (`compile_tsx_widget`) on every
-/// referenced `.tsx` widget file in `widgets/`.
-pub fn validate_course_artifacts(
-    course_dir: &Path,
-    expected_slug: &str,
-) -> Result<CourseManifest, Vec<String>> {
-    let manifest_path = course_dir.join("manifest.json");
-    let raw = match fs::read_to_string(&manifest_path) {
-        Ok(content) => content,
-        Err(err) => {
-            return Err(vec![format!(
-                "manifest.json: failed to read file at {}: {err}",
-                manifest_path.display()
-            )]);
-        }
-    };
-
-    let manifest: CourseManifest = match serde_json::from_str(&raw) {
-        Ok(parsed) => parsed,
-        Err(err) => {
-            return Err(vec![format!(
-                "manifest.json:{}:{}: schema error: {err}",
-                err.line(),
-                err.column()
-            )]);
-        }
-    };
-
-    let mut diagnostics = validate_manifest_semantics(&manifest, expected_slug);
+/// Compiles every widget referenced by `nodes` from `base_dir/widgets/` with `oxc`.
+/// `prefix` is the path of `base_dir` relative to the course, for diagnostics.
+fn validate_widgets(base_dir: &Path, prefix: &str, nodes: &[ConceptNode]) -> Vec<String> {
+    let mut diagnostics = Vec::new();
 
     // Collect every unique widget component referenced in manifest nodes.
     let mut referenced_widgets = Vec::<String>::new();
     let mut seen_widgets = HashSet::<String>::new();
-    for node in &manifest.nodes {
+    for node in nodes {
         for block in &node.blocks {
             if let LessonBlock::InteractiveWidget {
                 widget_component, ..
@@ -679,22 +827,22 @@ pub fn validate_course_artifacts(
         }
     }
 
-    let canonical_course_dir = fs::canonicalize(course_dir).ok();
+    let canonical_base_dir = fs::canonicalize(base_dir).ok();
     for widget_name in referenced_widgets {
         let filename = format!("{widget_name}.tsx");
-        let widget_path = course_dir.join("widgets").join(&filename);
+        let widget_path = base_dir.join("widgets").join(&filename);
         if !widget_path.exists() {
             diagnostics.push(format!(
-                "widgets/{filename}: referenced by manifest.json but file does not exist"
+                "{prefix}widgets/{filename}: referenced by manifest.json but file does not exist"
             ));
             continue;
         }
         if let (Some(ref root), Ok(canon_widget)) =
-            (&canonical_course_dir, fs::canonicalize(&widget_path))
+            (&canonical_base_dir, fs::canonicalize(&widget_path))
         {
             if !canon_widget.starts_with(root) {
                 diagnostics.push(format!(
-                    "widgets/{filename}: path escapes course directory"
+                    "{prefix}widgets/{filename}: path escapes course directory"
                 ));
                 continue;
             }
@@ -705,15 +853,285 @@ pub fn validate_course_artifacts(
                     diagnostics.extend(
                         oxc_errors
                             .into_iter()
-                            .map(|e| format!("widgets/{e}")),
+                            .map(|e| format!("{prefix}widgets/{e}")),
                     );
                 }
             }
             Err(err) => {
-                diagnostics.push(format!("widgets/{filename}: failed to read file: {err}"));
+                diagnostics.push(format!("{prefix}widgets/{filename}: failed to read file: {err}"));
             }
         }
     }
+
+    diagnostics
+}
+
+/// Validates a parsed `book.json`. Mirrors `validateBookBlueprintSemantics` in
+/// `packages/schema/src/index.ts`, plus the id and length rules Zod enforces there.
+pub fn validate_blueprint_semantics(book: &BookBlueprint, expected_slug: &str) -> Vec<String> {
+    const LABEL: &str = "book.json";
+    let mut errors = validate_request(LABEL, &book.request, expected_slug);
+
+    if book.version != "1.0" {
+        errors.push(format!(
+            "{LABEL}: version must be \"1.0\" (got \"{}\")",
+            book.version
+        ));
+    }
+    if book.request.format != CourseFormat::Book {
+        errors.push(format!("{LABEL}: request.format must be \"book\""));
+    }
+    if book.chapters.is_empty() {
+        errors.push(format!("{LABEL}: chapters must contain at least 1 chapter"));
+    }
+
+    let mut check_entity = |kind: &str, id: &str, title: &str| {
+        if !is_valid_book_entity_id(id) {
+            errors.push(format!("{LABEL}: {kind} id \"{id}\" must be lowercase kebab-case"));
+        }
+        if title.trim().is_empty() {
+            errors.push(format!("{LABEL}: {kind} \"{id}\" needs a title"));
+        }
+    };
+    for chapter in &book.chapters {
+        check_entity("chapter", &chapter.id, &chapter.title);
+        for lesson in &chapter.lesson_outlines {
+            check_entity("lesson", &lesson.id, &lesson.title);
+        }
+    }
+    for project in &book.projects {
+        check_entity("project", &project.id, &project.title);
+        for milestone in &project.milestones {
+            check_entity("milestone", &milestone.id, &milestone.title);
+        }
+    }
+
+    let mut earlier_ids = HashSet::<&str>::new();
+    for (index, chapter) in book.chapters.iter().enumerate() {
+        let id = chapter.id.as_str();
+        let expected_order = index as u32 + 1;
+        if chapter.order != expected_order {
+            errors.push(format!(
+                "{LABEL}: chapter \"{id}\" order must be {expected_order} (got {})",
+                chapter.order
+            ));
+        }
+        for prereq in &chapter.prerequisites {
+            if !earlier_ids.contains(prereq.as_str()) {
+                errors.push(format!(
+                    "{LABEL}: chapter \"{id}\" prerequisite \"{prereq}\" must be an earlier chapter"
+                ));
+            }
+        }
+        if chapter.lesson_outlines.is_empty() {
+            errors.push(format!("{LABEL}: chapter \"{id}\" needs at least 1 lesson"));
+        }
+        let mut lesson_ids = HashSet::new();
+        let mut lesson_minutes = 0u32;
+        for lesson in &chapter.lesson_outlines {
+            if !lesson_ids.insert(lesson.id.as_str()) {
+                errors.push(format!(
+                    "{LABEL}: chapter \"{id}\" has duplicate lesson id \"{}\"",
+                    lesson.id
+                ));
+            }
+            if lesson.estimated_minutes < 5 {
+                errors.push(format!(
+                    "{LABEL}: lesson \"{}\" estimatedMinutes must be >= 5",
+                    lesson.id
+                ));
+            }
+            lesson_minutes = lesson_minutes.saturating_add(lesson.estimated_minutes);
+        }
+        if chapter.estimated_minutes < 5 {
+            errors.push(format!(
+                "{LABEL}: chapter \"{id}\" estimatedMinutes must be >= 5"
+            ));
+        }
+        if lesson_minutes > chapter.estimated_minutes {
+            errors.push(format!(
+                "{LABEL}: chapter \"{id}\" lessons total {lesson_minutes}m but the chapter allows {}m",
+                chapter.estimated_minutes
+            ));
+        }
+        if !earlier_ids.insert(id) {
+            errors.push(format!("{LABEL}: duplicate chapter id \"{id}\""));
+        }
+    }
+
+    let mut project_ids = HashSet::new();
+    for project in &book.projects {
+        let id = project.id.as_str();
+        if !project_ids.insert(id) {
+            errors.push(format!("{LABEL}: duplicate project id \"{id}\""));
+        }
+        if !earlier_ids.contains(project.unlocks_after_chapter_id.as_str()) {
+            errors.push(format!(
+                "{LABEL}: project \"{id}\" unlocks after unknown chapter \"{}\"",
+                project.unlocks_after_chapter_id
+            ));
+        }
+        if project.estimated_minutes < 5 {
+            errors.push(format!(
+                "{LABEL}: project \"{id}\" estimatedMinutes must be >= 5"
+            ));
+        }
+        if project.milestones.is_empty() {
+            errors.push(format!("{LABEL}: project \"{id}\" needs at least 1 milestone"));
+        }
+        let mut milestone_ids = HashSet::new();
+        for milestone in &project.milestones {
+            if !milestone_ids.insert(milestone.id.as_str()) {
+                errors.push(format!(
+                    "{LABEL}: project \"{id}\" has duplicate milestone id \"{}\"",
+                    milestone.id
+                ));
+            }
+        }
+    }
+
+    let budget = book
+        .request
+        .time_budget
+        .days
+        .saturating_mul(book.request.time_budget.minutes_per_day);
+    let planned = book
+        .chapters
+        .iter()
+        .map(|c| c.estimated_minutes)
+        .chain(book.projects.iter().map(|p| p.estimated_minutes))
+        .fold(0u32, u32::saturating_add);
+    if planned > budget {
+        errors.push(format!(
+            "{LABEL}: book minutes ({planned}m) exceed timeBudget ({budget}m)"
+        ));
+    }
+
+    errors
+}
+
+fn read_strict_json<T: serde::de::DeserializeOwned>(
+    path: &Path,
+    label: &str,
+) -> Result<T, Vec<String>> {
+    let raw = fs::read_to_string(path).map_err(|err| {
+        vec![format!(
+            "{label}: failed to read file at {}: {err}",
+            path.display()
+        )]
+    })?;
+    serde_json::from_str(&raw).map_err(|err| {
+        vec![format!(
+            "{label}:{}:{}: schema error: {err}",
+            err.line(),
+            err.column()
+        )]
+    })
+}
+
+/// Reads and validates `<course_dir>/book.json`. Does not inspect compiled chapters.
+pub fn validate_blueprint_file(
+    course_dir: &Path,
+    expected_slug: &str,
+) -> Result<BookBlueprint, Vec<String>> {
+    let book: BookBlueprint = read_strict_json(&course_dir.join("book.json"), "book.json")?;
+    let errors = validate_blueprint_semantics(&book, expected_slug);
+    if errors.is_empty() {
+        Ok(book)
+    } else {
+        Err(errors)
+    }
+}
+
+/// Validates `<course_dir>/chapters/<chapter.id>/` against its planned outline,
+/// including `oxc` compilation of its widgets.
+pub fn validate_chapter_artifacts(
+    course_dir: &Path,
+    book_slug: &str,
+    chapter: &BookChapter,
+) -> Result<ChapterManifest, Vec<String>> {
+    if !is_valid_book_entity_id(&chapter.id) {
+        return Err(vec![format!("Invalid chapter id \"{}\"", chapter.id)]);
+    }
+    let prefix = format!("chapters/{}/", chapter.id);
+    let label = format!("{prefix}manifest.json");
+    let chapter_dir = course_dir.join("chapters").join(&chapter.id);
+    let manifest: ChapterManifest =
+        read_strict_json(&chapter_dir.join("manifest.json"), &label)?;
+
+    let mut errors = validate_nodes(
+        &label,
+        &manifest.nodes,
+        &manifest.citations,
+        &manifest.calibration_questions,
+    );
+    if manifest.version != "1.0" {
+        errors.push(format!(
+            "{label}: version must be \"1.0\" (got \"{}\")",
+            manifest.version
+        ));
+    }
+    if manifest.book_slug != book_slug {
+        errors.push(format!("{label}: bookSlug must be \"{book_slug}\""));
+    }
+    if manifest.chapter_id != chapter.id {
+        errors.push(format!("{label}: chapterId must be \"{}\"", chapter.id));
+    }
+    for node in &manifest.nodes {
+        if node.id.contains("::") {
+            errors.push(format!(
+                "{label}: node id \"{}\" must not contain \"::\"",
+                node.id
+            ));
+        }
+    }
+    for lesson in &chapter.lesson_outlines {
+        match manifest.nodes.iter().find(|node| node.id == lesson.id) {
+            None => errors.push(format!(
+                "{label}: missing node for planned lesson \"{}\"",
+                lesson.id
+            )),
+            Some(node) if node.pruned_by_time_budget => errors.push(format!(
+                "{label}: planned lesson \"{}\" must not be pruned",
+                lesson.id
+            )),
+            Some(_) => {}
+        }
+    }
+    let active_minutes = manifest
+        .nodes
+        .iter()
+        .filter(|node| !node.pruned_by_time_budget)
+        .map(|node| node.estimated_minutes)
+        .fold(0u32, u32::saturating_add);
+    if active_minutes > chapter.estimated_minutes {
+        errors.push(format!(
+            "{label}: active chapter minutes ({active_minutes}m) exceed the planned {}m",
+            chapter.estimated_minutes
+        ));
+    }
+    errors.extend(validate_widgets(&chapter_dir, &prefix, &manifest.nodes));
+
+    if errors.is_empty() {
+        Ok(manifest)
+    } else {
+        Err(errors)
+    }
+}
+
+/// Validates `$APPDATA/courses/<slug>/manifest.json` against the strict Rust
+/// `CourseManifest` schema AND runs `oxc` (`compile_tsx_widget`) on every
+/// referenced `.tsx` widget file in `widgets/`.
+pub fn validate_course_artifacts(
+    course_dir: &Path,
+    expected_slug: &str,
+) -> Result<CourseManifest, Vec<String>> {
+    let manifest: CourseManifest =
+        read_strict_json(&course_dir.join("manifest.json"), "manifest.json")?;
+
+    let mut diagnostics = validate_manifest_semantics(&manifest, expected_slug);
+
+    diagnostics.extend(validate_widgets(course_dir, "", &manifest.nodes));
 
     if diagnostics.is_empty() {
         Ok(manifest)
@@ -753,5 +1171,50 @@ mod tests {
             checked += 1;
         }
         assert!(checked >= 2, "expected at least 2 compiled seed courses");
+    }
+
+    fn book_fixture_dir() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("workspace parent")
+            .join("packages/schema/fixtures/retrieval-foundations")
+    }
+
+    #[test]
+    fn validates_shared_book_fixture_with_compiled_chapter() {
+        let dir = book_fixture_dir();
+        let book = validate_blueprint_file(&dir, "retrieval-foundations")
+            .unwrap_or_else(|errs| panic!("book fixture failed: {errs:?}"));
+        assert_eq!(book.chapters.len(), 3);
+
+        let chapter = validate_chapter_artifacts(&dir, "retrieval-foundations", &book.chapters[0])
+            .unwrap_or_else(|errs| panic!("chapter fixture failed: {errs:?}"));
+        assert!(book.chapters[0].is_covered_by(&chapter.nodes));
+        assert!(!book.chapters[1].is_covered_by(&chapter.nodes));
+    }
+
+    #[test]
+    fn reports_blueprint_and_chapter_rule_violations() {
+        let dir = book_fixture_dir();
+        let mut book = validate_blueprint_file(&dir, "retrieval-foundations").unwrap();
+
+        let mut chapter = book.chapters[0].clone();
+        chapter.lesson_outlines[0].id = "stemming".to_string();
+        let errors = validate_chapter_artifacts(&dir, "retrieval-foundations", &chapter)
+            .unwrap_err()
+            .join("\n");
+        assert!(errors.contains("missing node for planned lesson \"stemming\""));
+
+        book.request.time_budget.days = 85;
+        book.chapters[1].order = 7;
+        book.chapters[0].prerequisites = vec!["ch-03-hybrid-ranking".to_string()];
+        book.chapters[2].id = "../escape".to_string();
+        book.projects[0].unlocks_after_chapter_id = "ch-99".to_string();
+        let errors = validate_blueprint_semantics(&book, "retrieval-foundations").join("\n");
+        assert!(errors.contains("between 1 and 84 (got 85)"));
+        assert!(errors.contains("order must be 2 (got 7)"));
+        assert!(errors.contains("\"ch-03-hybrid-ranking\" must be an earlier chapter"));
+        assert!(errors.contains("\"../escape\" must be lowercase kebab-case"));
+        assert!(errors.contains("unknown chapter \"ch-99\""));
     }
 }

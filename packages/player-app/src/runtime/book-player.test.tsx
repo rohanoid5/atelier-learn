@@ -1,0 +1,204 @@
+import React from "react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import bookFixture from "../../../schema/fixtures/retrieval-foundations/book.json";
+import chapterFixture from "../../../schema/fixtures/retrieval-foundations/chapters/ch-01-lexical-search/manifest.json";
+import { App } from "../App";
+import {
+  setCompilerAdapterForTest,
+  type ChapterCompileRequest,
+  type CompileEvent,
+  type CompilerAdapter,
+} from "../platform/compiler";
+import { resetCompileManagerForTest } from "./compileManager";
+import { setCourseRegistrySource } from "./courseRegistry";
+import { loadCourseStateSync } from "./persistence";
+
+const SLUG = "retrieval-foundations";
+const ROOT = `../../../../courses/${SLUG}`;
+const CH2 = "ch-02-dense-retrieval";
+
+const chapterTwo = {
+  ...chapterFixture,
+  chapterId: CH2,
+  citations: [],
+  calibrationQuestions: [],
+  nodes: ["embedding-geometry", "ann-indexes"].map((id, i) => ({
+    id,
+    title: i === 0 ? "Embedding Geometry" : "Approximate Nearest Neighbors",
+    dayIndex: 1,
+    estimatedMinutes: 40,
+    prerequisites: [],
+    activeModes: [],
+    position: { x: i * 300, y: 0 },
+    blocks: [{ kind: "prose", markdown: `Compiled prose for ${id}.` }],
+  })),
+};
+
+function publish(chapterTwoReady = false) {
+  setCourseRegistrySource({
+    manifests: {},
+    widgets: {},
+    books: { [`${ROOT}/book.json`]: bookFixture },
+    chapters: {
+      [`${ROOT}/chapters/ch-01-lexical-search/manifest.json`]: async () => chapterFixture,
+      ...(chapterTwoReady
+        ? { [`${ROOT}/chapters/${CH2}/manifest.json`]: async () => chapterTwo }
+        : {}),
+    },
+  });
+}
+
+let compiled: ChapterCompileRequest[] = [];
+
+const compiler: CompilerAdapter = {
+  mode: "tauri",
+  canCompile: true,
+  saveCourseRequest: vi.fn(),
+  startCourseCompile: vi.fn(),
+  startBlueprintCompile: vi.fn(),
+  loadBookBlueprint: vi.fn(async () => null),
+  saveBookBlueprint: vi.fn(),
+  startChapterCompile(request, onEvent: (event: CompileEvent) => void) {
+    compiled.push(request);
+    publish(true);
+    onEvent({
+      kind: "completed",
+      slug: request.slug,
+      manifestPath: "manifest.json",
+      message: "Chapter compiled.",
+      timestamp: "",
+    });
+    return { cancel: () => undefined, done: Promise.resolve() };
+  },
+};
+
+async function openBook(search = "") {
+  window.history.replaceState(null, "", `/course/${SLUG}${search}`);
+  render(<App />);
+  await screen.findByRole("heading", { level: 1, name: /./ });
+}
+
+const heading = (name: string) => screen.findByRole("heading", { level: 1, name });
+
+describe("Interactive Book player", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    compiled = [];
+    document.documentElement.dataset.design = "editorial";
+    window.innerWidth = 1440;
+    window.scrollTo = vi.fn() as unknown as typeof window.scrollTo;
+    publish();
+    setCompilerAdapterForTest(compiler);
+  });
+
+  afterEach(() => {
+    cleanup();
+    resetCompileManagerForTest();
+    setCompilerAdapterForTest(null);
+    setCourseRegistrySource(null);
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("pages one lesson at a time through lessons, projects, and planned chapters", async () => {
+    await openBook();
+    await heading("The Inverted Index");
+    expect(screen.queryByText(/BM25 rewards repeated terms/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Next · 1.2/ }));
+    await heading("BM25 Scoring");
+    fireEvent.click(screen.getByRole("button", { name: /Next · P1/ }));
+    await heading("Retrieval Eval Harness");
+    expect(screen.getByText(/Best started after you finish “Lexical Search”/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Next · 2.1/ }));
+    await heading("Embedding Geometry");
+    expect(screen.getByRole("button", { name: "Compile Chapter" })).toBeInTheDocument();
+    expect(window.location.search).toContain(encodeURIComponent(`${CH2}::embedding-geometry`));
+  });
+
+  it("compiles a planned chapter with learner results and opens it when done", async () => {
+    await openBook("?node=ch-01-lexical-search::inverted-index");
+    fireEvent.click(await screen.findByRole("button", { name: /Every document, but faster/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Only documents in the two/ }));
+    await waitFor(() =>
+      expect(loadCourseStateSync(SLUG).mastery["ch-01-lexical-search::inverted-index"]).toBe(
+        "mastered",
+      ),
+    );
+    expect(screen.queryByTestId("next-chapter-offer")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Next · 1.2/ }));
+    await heading("BM25 Scoring");
+    fireEvent.click(screen.getByRole("button", { name: "Mark node mastered" }));
+    const offer = await screen.findByTestId("next-chapter-offer");
+    fireEvent.click(within(offer).getByRole("button", { name: "Compile in background" }));
+
+    expect(compiled).toHaveLength(1);
+    expect(compiled[0]).toMatchObject({
+      slug: SLUG,
+      chapterId: CH2,
+      learnerContext: {
+        priorChapters: [
+          {
+            masteryPercent: 100,
+            weakSpots: [
+              { lesson: "The Inverted Index", reason: "Took 2 attempts on a recall question" },
+            ],
+          },
+        ],
+      },
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: /Next · P1/ }));
+    await heading("Retrieval Eval Harness");
+    fireEvent.click(screen.getByRole("button", { name: /Next · 2.1/ }));
+    expect(await screen.findByText("Compiled prose for embedding-geometry.")).toBeInTheDocument();
+  });
+
+  it("keeps calibration and mastery separate for each chapter", async () => {
+    publish(true);
+    await openBook("?node=ch-01-lexical-search::inverted-index");
+    fireEvent.click(await screen.findByRole("button", { name: "Skip calibration" }));
+    await waitFor(() =>
+      expect(loadCourseStateSync(SLUG).chapterCalibration).toEqual({
+        "ch-01-lexical-search": { completed: false, skipped: true, answers: {} },
+      }),
+    );
+    expect(loadCourseStateSync(SLUG).activeChapterId).toBe("ch-01-lexical-search");
+    expect(loadCourseStateSync(SLUG).calibration.skipped).toBe(false);
+  });
+
+  it("filters the Instrument tree to unsolved lessons and steps across chapters with J", async () => {
+    await openBook("?studio=instrument&node=ch-01-lexical-search::bm25-scoring");
+    await heading("BM25 Scoring");
+    fireEvent.click(screen.getByRole("button", { name: "Mark node mastered" }));
+    fireEvent.click(screen.getByRole("button", { name: "Unsolved / Weak Spots" }));
+    const tree = screen.getByRole("navigation", { name: "Chapters and lessons" });
+    expect(within(tree).getByText("The Inverted Index")).toBeInTheDocument();
+    expect(within(tree).queryByText("BM25 Scoring")).not.toBeInTheDocument();
+    expect(within(tree).queryByText("Dense Retrieval")).not.toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: "j" });
+    await heading("Retrieval Eval Harness");
+    fireEvent.keyDown(window, { key: "j" });
+    await heading("Embedding Geometry");
+  });
+
+  it("moves between the Spatial book map and a chapter without losing the lesson", async () => {
+    await openBook("?studio=spatial");
+    const crumbs = await screen.findByRole("navigation", { name: "Book level" });
+    expect(within(crumbs).getByRole("button", { name: "Book Overview" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    fireEvent.click(screen.getByRole("button", { name: /CH 01.*Lexical Search/ }));
+    expect(await within(crumbs).findByText("CH 01 Lexical Search")).toBeInTheDocument();
+    const sheet = await screen.findByRole("article", { name: /The Inverted Index/ });
+    expect(sheet).toBeInTheDocument();
+
+    act(() => {
+      fireEvent.keyDown(window, { key: "1" });
+    });
+    await heading("The Inverted Index");
+  });
+});

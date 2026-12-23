@@ -1,4 +1,5 @@
 pub mod atelier_archive;
+pub mod books;
 pub mod compiler;
 pub mod manifest_schema;
 pub mod mcp_config;
@@ -12,11 +13,14 @@ use atelier_archive::{
 };
 use compiler::{
     list_available_models, load_bundled_skills, now_timestamp, probe_copilot_sdk_auth,
-    resolve_active_backend, run_course_compile_pipeline, run_feynman_turn, run_node_tutor_turn,
-    CompileCancelRegistry, CompileEvent, FeynmanTurnRequest, FeynmanTurnResponse,
-    ListModelsRequest, NodeTutorRequest, NodeTutorResponse, ProviderModelOption,
+    resolve_active_backend, run_blueprint_compile_pipeline, run_chapter_compile_pipeline,
+    run_course_compile_pipeline, run_feynman_turn, run_node_tutor_turn, BundledSkillSet,
+    CompileCancelRegistry, CompilerAgentBackend, CompileEvent, FeynmanTurnRequest,
+    FeynmanTurnResponse, LearnerContext, ListModelsRequest, NodeTutorRequest, NodeTutorResponse, ProviderModelOption,
 };
-use manifest_schema::CourseRequest;
+use manifest_schema::{
+    is_valid_book_entity_id, BookBlueprint, ChapterManifest, CourseFormat, CourseRequest,
+};
 use mcp_config::{
     list_mcp_servers_from_path, probe_mcp_server_from_path, remove_mcp_server_from_path,
     save_mcp_server_to_path, McpProbeResult, McpServerInput, McpServerSummary,
@@ -41,6 +45,7 @@ use vault::{
 };
 
 const INIT_MIGRATION_SQL: &str = include_str!("../migrations/0001_init.sql");
+const BOOKS_MIGRATION_SQL: &str = include_str!("../migrations/0002_books.sql");
 
 const PRODUCTION_WEBVIEW_ORIGINS: &[&str] = &[
     "tauri://localhost",
@@ -65,6 +70,7 @@ pub struct DesktopCourseSummary {
     pub slug: String,
     pub has_request: bool,
     pub has_manifest: bool,
+    pub has_book: bool,
     pub widget_count: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
@@ -123,6 +129,8 @@ pub fn scan_courses_directory(courses_root: &std::path::Path) -> Vec<DesktopCour
         let manifest_path = dir.join("manifest.json");
         let has_request = request_path.is_file();
         let has_manifest = manifest_path.is_file();
+        let book_path = dir.join("book.json");
+        let has_book = book_path.is_file();
 
         let widgets_dir = dir.join("widgets");
         let mut widget_count = 0usize;
@@ -145,6 +153,9 @@ pub fn scan_courses_directory(courses_root: &std::path::Path) -> Vec<DesktopCour
                 }
             }
         }
+        if let Ok(m) = fs::metadata(&book_path).and_then(|meta| meta.modified()) {
+            latest_mtime = latest_mtime.max(m);
+        }
         if let Ok(widget_entries) = fs::read_dir(&widgets_dir) {
             for w in widget_entries.flatten() {
                 let p = w.path();
@@ -159,7 +170,7 @@ pub fn scan_courses_directory(courses_root: &std::path::Path) -> Vec<DesktopCour
             }
         }
 
-        if !has_request && !has_manifest && widget_count == 0 {
+        if !has_request && !has_manifest && !has_book && widget_count == 0 {
             continue;
         }
 
@@ -205,6 +216,7 @@ pub fn scan_courses_directory(courses_root: &std::path::Path) -> Vec<DesktopCour
             slug,
             has_request,
             has_manifest,
+            has_book,
             widget_count,
             topic,
             preferred_studio,
@@ -330,35 +342,16 @@ async fn start_course_compile(
     request: CourseRequest,
     on_event: Channel<CompileEvent>,
 ) -> Result<(), String> {
-    if !is_valid_slug(&request.slug) {
-        return Err(format!("Unsafe or invalid course slug: {}", request.slug));
+    if request.format == CourseFormat::Book {
+        return Err("Interactive Books compile one chapter at a time".to_string());
     }
-
-    let slug = request.slug.clone();
-    let app_data_dir = resolve_app_data_dir(&app)?;
-    let course_dir = app_data_dir.join("courses").join(&slug);
-    let skills = load_bundled_skills(&collect_skill_roots(&app));
-    let store = OsKeyringStore;
-
-    let (_settings, backend) = match resolve_active_backend(&app_data_dir, &store) {
-        Ok(resolved) => resolved,
-        Err(err) => {
-            let _ = on_event.send(CompileEvent::Failed {
-                slug,
-                error: err.clone(),
-                timestamp: now_timestamp(),
-            });
-            return Err(err);
-        }
-    };
-
-    let (cancel_rx, _cancel_guard) = cancel_registry.register(&slug)?;
-
+    let setup = prepare_compile(&app, &request.slug, &on_event)?;
+    let (cancel_rx, _cancel_guard) = cancel_registry.register(&request.slug)?;
     run_course_compile_pipeline(
         request,
-        course_dir,
-        skills,
-        backend.as_ref(),
+        setup.course_dir,
+        setup.skills,
+        setup.backend.as_ref(),
         cancel_rx,
         |ev| {
             let _ = on_event.send(ev);
@@ -366,6 +359,122 @@ async fn start_course_compile(
     )
     .await
     .map(|_| ())
+}
+
+struct CompileSetup {
+    course_dir: PathBuf,
+    skills: BundledSkillSet,
+    backend: Box<dyn CompilerAgentBackend>,
+}
+
+fn prepare_compile(
+    app: &tauri::AppHandle,
+    slug: &str,
+    on_event: &Channel<CompileEvent>,
+) -> Result<CompileSetup, String> {
+    if !is_valid_slug(slug) {
+        return Err(format!("Unsafe or invalid course slug: {slug}"));
+    }
+    let app_data_dir = resolve_app_data_dir(app)?;
+    let (_settings, backend) =
+        resolve_active_backend(&app_data_dir, &OsKeyringStore).map_err(|err| {
+            let _ = on_event.send(CompileEvent::Failed {
+                slug: slug.to_string(),
+                error: err.clone(),
+                timestamp: now_timestamp(),
+            });
+            err
+        })?;
+    Ok(CompileSetup {
+        course_dir: app_data_dir.join("courses").join(slug),
+        skills: load_bundled_skills(&collect_skill_roots(app)),
+        backend,
+    })
+}
+
+#[tauri::command]
+async fn compile_book_blueprint(
+    app: tauri::AppHandle,
+    cancel_registry: State<'_, CompileCancelRegistry>,
+    request: CourseRequest,
+    on_event: Channel<CompileEvent>,
+) -> Result<(), String> {
+    let setup = prepare_compile(&app, &request.slug, &on_event)?;
+    let (cancel_rx, _cancel_guard) = cancel_registry.register(&request.slug)?;
+    run_blueprint_compile_pipeline(
+        request,
+        setup.course_dir,
+        setup.skills,
+        setup.backend.as_ref(),
+        cancel_rx,
+        |ev| {
+            let _ = on_event.send(ev);
+        },
+    )
+    .await
+    .map(|_| ())
+}
+
+#[tauri::command]
+async fn compile_book_chapter(
+    app: tauri::AppHandle,
+    cancel_registry: State<'_, CompileCancelRegistry>,
+    slug: String,
+    chapter_id: String,
+    learner_context: LearnerContext,
+    on_event: Channel<CompileEvent>,
+) -> Result<(), String> {
+    let setup = prepare_compile(&app, &slug, &on_event)?;
+    let (cancel_rx, _cancel_guard) = cancel_registry.register(&slug)?;
+    run_chapter_compile_pipeline(
+        &slug,
+        &chapter_id,
+        &learner_context,
+        setup.course_dir,
+        setup.skills,
+        setup.backend.as_ref(),
+        cancel_rx,
+        |ev| {
+            let _ = on_event.send(ev);
+        },
+    )
+    .await
+    .map(|_| ())
+}
+
+#[tauri::command]
+async fn read_appdata_book(
+    app: tauri::AppHandle,
+    slug: String,
+) -> Result<Option<BookBlueprint>, String> {
+    if !is_valid_slug(&slug) {
+        return Err(format!("Unsafe or invalid course slug: {slug}"));
+    }
+    books::read_book(&resolve_app_data_dir(&app)?.join("courses"), &slug)
+}
+
+#[tauri::command]
+async fn read_appdata_chapter(
+    app: tauri::AppHandle,
+    slug: String,
+    chapter_id: String,
+) -> Result<Option<ChapterManifest>, String> {
+    if !is_valid_slug(&slug) {
+        return Err(format!("Unsafe or invalid course slug: {slug}"));
+    }
+    books::read_chapter(
+        &resolve_app_data_dir(&app)?.join("courses"),
+        &slug,
+        &chapter_id,
+    )
+}
+
+#[tauri::command]
+async fn save_book_blueprint(
+    app: tauri::AppHandle,
+    book: BookBlueprint,
+) -> Result<BookBlueprint, String> {
+    books::save_blueprint(&resolve_app_data_dir(&app)?.join("courses"), book)
 }
 
 #[tauri::command]
@@ -895,8 +1004,29 @@ fn is_valid_atelier_host(host: Option<&str>) -> bool {
     matches!(host, Some("localhost") | Some("atelier.localhost"))
 }
 
-/// Parses `/courses/<slug>/widgets/<WidgetName>.js` strictly without path traversal.
-pub fn parse_widget_request_path(raw_path: &str) -> Result<(String, String), String> {
+/// A widget module inside a sprint course, or inside one chapter of a book.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WidgetRequest {
+    pub slug: String,
+    pub chapter_id: Option<String>,
+    pub widget_name: String,
+}
+
+impl WidgetRequest {
+    /// Path of the TSX source relative to a courses root.
+    fn source_path(&self) -> PathBuf {
+        let mut path = PathBuf::from(&self.slug);
+        if let Some(chapter_id) = &self.chapter_id {
+            path.push("chapters");
+            path.push(chapter_id);
+        }
+        path.join("widgets").join(format!("{}.tsx", self.widget_name))
+    }
+}
+
+/// Strictly parses `/courses/<slug>/widgets/<WidgetName>.js` or
+/// `/courses/<slug>/chapters/<chapterId>/widgets/<WidgetName>.js`.
+pub fn parse_widget_request_path(raw_path: &str) -> Result<WidgetRequest, String> {
     let lower = raw_path.to_ascii_lowercase();
     if raw_path.contains("..")
         || raw_path.contains('\\')
@@ -910,38 +1040,46 @@ pub fn parse_widget_request_path(raw_path: &str) -> Result<(String, String), Str
 
     let trimmed = raw_path.strip_prefix('/').unwrap_or(raw_path);
     let segments: Vec<&str> = trimmed.split('/').collect();
-    if segments.len() != 4 || segments[0] != "courses" || segments[2] != "widgets" {
-        return Err(
-            "Expected path format /courses/<slug>/widgets/<WidgetName>.js".to_string(),
-        );
-    }
+    let (slug, chapter_id, file) = match segments.as_slice() {
+        ["courses", slug, "widgets", file] => (*slug, None, *file),
+        ["courses", slug, "chapters", chapter_id, "widgets", file] => {
+            (*slug, Some(*chapter_id), *file)
+        }
+        _ => {
+            return Err(
+                "Expected path format /courses/<slug>/[chapters/<chapterId>/]widgets/<WidgetName>.js"
+                    .to_string(),
+            )
+        }
+    };
 
-    let slug = segments[1];
     if !is_valid_slug(slug) {
         return Err(format!("Invalid course slug: {slug}"));
     }
-
-    let Some(widget_name) = segments[3].strip_suffix(".js") else {
+    if let Some(id) = chapter_id.filter(|id| !is_valid_book_entity_id(id)) {
+        return Err(format!("Invalid chapter id: {id}"));
+    }
+    let Some(widget_name) = file.strip_suffix(".js") else {
         return Err("Widget requests must target a .js module path".to_string());
     };
     if !is_valid_widget_name(widget_name) {
         return Err(format!("Invalid widget component name: {widget_name}"));
     }
 
-    Ok((slug.to_string(), widget_name.to_string()))
+    Ok(WidgetRequest {
+        slug: slug.to_string(),
+        chapter_id: chapter_id.map(ToString::to_string),
+        widget_name: widget_name.to_string(),
+    })
 }
 
-/// Resolves `<slug>/widgets/<WidgetName>.tsx` inside the first allowed courses root,
+/// Resolves the widget TSX source inside the first allowed courses root,
 /// verifying via `fs::canonicalize` that the resolved path remains strictly confined
 /// within that canonicalized root (preventing symlink escapes).
 pub fn resolve_confined_widget_tsx(
     roots: &[PathBuf],
-    slug: &str,
-    widget_name: &str,
+    widget: &WidgetRequest,
 ) -> Result<Option<PathBuf>, String> {
-    if !is_valid_slug(slug) || !is_valid_widget_name(widget_name) {
-        return Err("Invalid slug or widget name".to_string());
-    }
 
     for root in roots {
         if !root.exists() {
@@ -949,10 +1087,7 @@ pub fn resolve_confined_widget_tsx(
         }
         let canonical_root = fs::canonicalize(root)
             .map_err(|e| format!("Failed to canonicalize courses root: {e}"))?;
-        let candidate = canonical_root
-            .join(slug)
-            .join("widgets")
-            .join(format!("{widget_name}.tsx"));
+        let candidate = canonical_root.join(widget.source_path());
 
         match fs::symlink_metadata(&candidate) {
             Err(err) if err.kind() == ErrorKind::NotFound => continue,
@@ -1065,7 +1200,7 @@ pub fn handle_atelier_protocol_request_with_roots(
         );
     }
 
-    let (slug, widget_name) = match parse_widget_request_path(request.uri().path()) {
+    let widget = match parse_widget_request_path(request.uri().path()) {
         Ok(parsed) => parsed,
         Err(msg) => {
             return build_text_response(
@@ -1077,14 +1212,14 @@ pub fn handle_atelier_protocol_request_with_roots(
         }
     };
 
-    let tsx_path = match resolve_confined_widget_tsx(course_roots, &slug, &widget_name) {
+    let tsx_path = match resolve_confined_widget_tsx(course_roots, &widget) {
         Ok(Some(path)) => path,
         Ok(None) => {
             return build_text_response(
                 StatusCode::NOT_FOUND,
                 "text/plain; charset=utf-8",
                 Some(allowed_origin),
-                format!("Widget not found: courses/{slug}/widgets/{widget_name}.tsx").into_bytes(),
+                format!("Widget not found: courses/{}", widget.source_path().display()).into_bytes(),
             );
         }
         Err(msg) => {
@@ -1109,7 +1244,7 @@ pub fn handle_atelier_protocol_request_with_roots(
         }
     };
 
-    let filename = format!("{widget_name}.tsx");
+    let filename = format!("{}.tsx", widget.widget_name);
     match widget_compiler::compile_tsx_widget(&source_tsx, &filename) {
         Ok(esm_js) => build_text_response(
             StatusCode::OK,
@@ -1133,12 +1268,20 @@ pub fn handle_atelier_protocol_request_with_roots(
 }
 
 fn sqlite_migrations() -> Vec<Migration> {
-    vec![Migration {
-        version: 1,
-        description: "create_atelier_core_tables",
-        sql: INIT_MIGRATION_SQL,
-        kind: MigrationKind::Up,
-    }]
+    vec![
+        Migration {
+            version: 1,
+            description: "create_atelier_core_tables",
+            sql: INIT_MIGRATION_SQL,
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 2,
+            description: "create_book_progress",
+            sql: BOOKS_MIGRATION_SQL,
+            kind: MigrationKind::Up,
+        },
+    ]
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1166,6 +1309,11 @@ pub fn run() {
             save_course_request,
             start_course_compile,
             cancel_course_compile,
+            compile_book_blueprint,
+            compile_book_chapter,
+            read_appdata_book,
+            read_appdata_chapter,
+            save_book_blueprint,
             get_ai_provider_status,
             save_ai_provider_config,
             delete_ai_provider_secret,
@@ -1283,9 +1431,13 @@ mod tests {
     }
 
     #[test]
-    fn registers_initial_sqlite_schema_tables() {
+    fn registers_sqlite_schema_migrations_in_order() {
         let migrations = sqlite_migrations();
-        assert_eq!(migrations.len(), 1);
+        assert_eq!(
+            migrations.iter().map(|m| m.version).collect::<Vec<_>>(),
+            vec![1, 2]
+        );
+        assert!(migrations[1].sql.contains("CREATE TABLE IF NOT EXISTS book_progress"));
         let sql = migrations[0].sql;
         assert!(sql.contains("CREATE TABLE IF NOT EXISTS courses"));
         assert!(sql.contains("CREATE TABLE IF NOT EXISTS mastery_progress"));
@@ -1367,6 +1519,37 @@ export function DemoSim({ caption }: { caption: string }) {
         let body = String::from_utf8(ok_res.into_body()).unwrap();
         assert!(body.contains("react/jsx-runtime"));
         assert!(body.contains("export function DemoSim"));
+
+        // 1b. Chapter widgets resolve under chapters/<chapterId>/widgets/
+        let chapter_widgets = appdata_courses.join("demo-course/chapters/ch-01/widgets");
+        fs::create_dir_all(&chapter_widgets).unwrap();
+        fs::write(
+            chapter_widgets.join("ChapterSim.tsx"),
+            "export const ChapterSim = () => <i>chapter</i>;",
+        )
+        .unwrap();
+        let chapter_status = |path: &str| {
+            let req = Request::builder()
+                .method(Method::GET)
+                .uri(format!("atelier://localhost/courses/demo-course/{path}"))
+                .header(header::ORIGIN, "tauri://localhost")
+                .body(Vec::new())
+                .unwrap();
+            handle_atelier_protocol_request_with_roots(&req, std::slice::from_ref(&appdata_courses))
+                .status()
+        };
+        assert_eq!(
+            chapter_status("chapters/ch-01/widgets/ChapterSim.js"),
+            StatusCode::OK
+        );
+        assert_eq!(
+            chapter_status("chapters/Ch_01/widgets/ChapterSim.js"),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            chapter_status("widgets/ChapterSim.js"),
+            StatusCode::NOT_FOUND
+        );
 
         // 2. Untrusted origin -> 403 without Access-Control-Allow-Origin
         let bad_origin_req = Request::builder()

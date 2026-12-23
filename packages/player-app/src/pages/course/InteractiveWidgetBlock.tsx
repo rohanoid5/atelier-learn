@@ -153,7 +153,7 @@ export function InteractiveWidgetBlock({
   nodeId: string;
   block: InteractiveWidgetBlockData;
 }) {
-  const { manifest, getNodeParams, setNodeParam, resetNodeParams } =
+  const { manifest, chapterId, getNodeParams, setNodeParam, resetNodeParams } =
     useCourseRuntime();
   const slug = manifest.request.slug;
   const params = getNodeParams(nodeId);
@@ -168,7 +168,7 @@ export function InteractiveWidgetBlock({
   useEffect(() => {
     let cancelled = false;
     setLoadState({ status: "loading" });
-    void loadCourseWidget(slug, block.widgetComponent)
+    void loadCourseWidget(slug, block.widgetComponent, chapterId)
       .then((Component) => {
         if (cancelled) return;
         if (Component) {
@@ -188,7 +188,7 @@ export function InteractiveWidgetBlock({
     return () => {
       cancelled = true;
     };
-  }, [slug, block.widgetComponent]);
+  }, [slug, chapterId, block.widgetComponent]);
 
   const setParam = (name: string, value: number) =>
     setNodeParam(nodeId, name, value);

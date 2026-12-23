@@ -7,6 +7,7 @@ export interface DesktopCourseSummary {
   slug: string;
   hasRequest: boolean;
   hasManifest: boolean;
+  hasBook?: boolean;
   widgetCount: number;
   topic?: string;
   preferredStudio?: string;
@@ -17,6 +18,9 @@ export interface DesktopCourseSummary {
 export interface DesktopCoursesAdapter {
   listCourses(): Promise<DesktopCourseSummary[]>;
   readManifest(slug: string): Promise<unknown | null>;
+  /** Reads book.json with each chapter status reconciled against disk. */
+  readBook(slug: string): Promise<unknown | null>;
+  readChapter(slug: string, chapterId: string): Promise<unknown | null>;
 }
 
 export class TauriDesktopCoursesAdapter implements DesktopCoursesAdapter {
@@ -35,6 +39,17 @@ export class TauriDesktopCoursesAdapter implements DesktopCoursesAdapter {
       slug,
     });
   }
+
+  readBook(slug: string): Promise<unknown | null> {
+    return this.invokeFn<unknown | null>("read_appdata_book", { slug });
+  }
+
+  readChapter(slug: string, chapterId: string): Promise<unknown | null> {
+    return this.invokeFn<unknown | null>("read_appdata_chapter", {
+      slug,
+      chapterId,
+    });
+  }
 }
 
 class NoopDesktopCoursesAdapter implements DesktopCoursesAdapter {
@@ -43,6 +58,14 @@ class NoopDesktopCoursesAdapter implements DesktopCoursesAdapter {
   }
 
   async readManifest(_slug: string): Promise<unknown | null> {
+    return null;
+  }
+
+  async readBook(_slug: string): Promise<unknown | null> {
+    return null;
+  }
+
+  async readChapter(_slug: string, _chapterId: string): Promise<unknown | null> {
     return null;
   }
 }

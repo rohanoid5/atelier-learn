@@ -2695,3 +2695,182 @@ a.al-intake-badge:focus-visible {
     grid-column: 2 / -1;
   }
 }
+
+/* --------------------------------------------------------------------------
+   Syllabus editor (Interactive Books)
+   -------------------------------------------------------------------------- */
+.al-syllabus {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.al-syllabus__h3 {
+  margin: 0.75rem 0 0;
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+  font-weight: 500;
+}
+
+.al-syllabus__list,
+.al-syllabus__lessons {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.al-syllabus__item {
+  padding: 0.85rem 0;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.al-syllabus__item:last-child {
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.al-syllabus__row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.al-syllabus__idx,
+.al-syllabus__minutes {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-secondary);
+}
+
+.al-syllabus__idx {
+  width: 1.75rem;
+}
+
+.al-syllabus__title {
+  flex: 1;
+  font-family: var(--font-display);
+  font-size: 1.1rem;
+}
+
+.al-syllabus__meta {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  margin: 0.45rem 0 0 2.5rem;
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-secondary);
+}
+
+.al-syllabus__toggle {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-interactive);
+  font: inherit;
+  cursor: pointer;
+}
+
+.al-syllabus__toggle:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.al-syllabus__actions {
+  display: flex;
+  flex: none;
+}
+
+.al-syllabus__icon-btn {
+  width: 1.9rem;
+  height: 1.9rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink-secondary);
+  font-family: var(--font-ui);
+  font-size: 0.95rem;
+  cursor: pointer;
+}
+
+.al-syllabus__icon-btn:hover:not(:disabled) {
+  background: var(--surface-elevated);
+  color: var(--ink-primary);
+}
+
+.al-syllabus__icon-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.al-syllabus__icon-btn:focus-visible,
+.al-syllabus__toggle:focus-visible {
+  outline: 2px solid var(--accent-interactive);
+  outline-offset: 2px;
+}
+
+.al-syllabus__detail {
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+  margin: 0.9rem 0 0.5rem 2.5rem;
+}
+
+.al-syllabus__detail textarea {
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.al-syllabus__lesson {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.55rem 0;
+}
+
+.al-syllabus__lesson + .al-syllabus__lesson {
+  border-top: 1px solid var(--border-hairline);
+}
+
+.al-syllabus__lesson-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.al-syllabus__add {
+  align-self: flex-start;
+}
+
+.al-syllabus__prereqs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.1rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.al-syllabus__prereqs legend {
+  margin-bottom: 0.4rem;
+}
+
+@media (max-width: 720px) {
+  .al-syllabus__row,
+  .al-syllabus__lesson {
+    flex-wrap: wrap;
+  }
+
+  .al-syllabus__title,
+  .al-syllabus__lesson-text {
+    flex-basis: 70%;
+  }
+
+  .al-syllabus__meta,
+  .al-syllabus__detail {
+    margin-left: 0;
+  }
+}

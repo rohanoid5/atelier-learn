@@ -8,7 +8,9 @@ import {
   handleDeleteCourse,
   handleDuplicateCourse,
   handleProbeMcpServer,
+  handleReadBook,
   handleRemoveMcpServer,
+  handleSaveBook,
   handleSaveMcpServer,
   handleSaveRequest,
   handleUploadLocalSource,
@@ -151,5 +153,34 @@ describe("courseBridge", () => {
     expect((await listCourses(coursesDir)).map((c) => c.slug)).toEqual([
       "raft-consensus",
     ]);
+  });
+
+  it("saves books with statuses derived from disk, and refuses to shadow a sprint", async () => {
+    const fixtures = path.resolve(__dirname, "../../../schema/fixtures");
+    const slug = "retrieval-foundations";
+    const book = JSON.parse(
+      await fs.readFile(path.join(fixtures, slug, "book.json"), "utf8"),
+    );
+
+    // Nothing is compiled in this root, so a claimed "ready" chapter becomes planned.
+    const saved = await handleSaveBook(book, root);
+    expect(saved.status).toBe(200);
+    expect(saved.body.book).toMatchObject({ chapters: [{ status: "planned" }, {}, {}] });
+
+    await fs.cp(path.join(fixtures, slug, "chapters"), path.join(root, slug, "chapters"), {
+      recursive: true,
+    });
+    const read = await handleReadBook(slug, root);
+    expect(read.body.book).toMatchObject({
+      chapters: [{ status: "ready" }, { status: "planned" }, { status: "planned" }],
+    });
+    expect((await listCourses(root))[0]).toMatchObject({ slug, hasBook: true, hasManifest: false });
+
+    expect((await handleReadBook("not-a-book", root)).body).toEqual({ book: null });
+    const reordered = { ...book, chapters: [...book.chapters].reverse() };
+    expect((await handleSaveBook(reordered, root)).status).toBe(400);
+
+    await fs.writeFile(path.join(root, slug, "manifest.json"), "{}");
+    expect((await handleSaveBook(book, root)).status).toBe(409);
   });
 });

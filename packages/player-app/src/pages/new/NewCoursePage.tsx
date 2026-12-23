@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ParameterBar, ScrubbableNumber } from "@atelier/ui-primitives";
-import type { DesignStudio, LearningMode } from "@atelier/schema";
+import type { CourseFormat, DesignStudio, LearningMode } from "@atelier/schema";
 import { useDesignSystem } from "../../design-system";
 import {
   MODE_IDS,
@@ -24,6 +24,7 @@ import {
   loadDraft,
   saveDraft,
   validateCourseRequest,
+  withFormat,
   withTopic,
   type IntakeDraft,
 } from "../../intake/request";
@@ -34,7 +35,6 @@ import {
   getCompilerAdapter,
   getCourseLifecycleAdapter,
   getCurrentSearchParams,
-  type CompilePhase,
 } from "../../platform";
 import {
   COMPILE_PHASE_LABELS,
@@ -45,6 +45,7 @@ import {
   startBackgroundCompile,
   useCompileManager,
 } from "../../runtime/compileManager";
+import { CompileJobPanel } from "./CompileJobPanel";
 import {
   initialPreviewState,
   isPreviewMessage,
@@ -52,6 +53,7 @@ import {
   type PreviewMessage,
 } from "./PreviewFramePage";
 import { SampleLessonCard, type PreviewState } from "./SampleLessonCard";
+import { SyllabusStep } from "./SyllabusStep";
 import { TokenListInput } from "./TokenListInput";
 
 const STEPS = [
@@ -62,13 +64,13 @@ const STEPS = [
   { id: "intake-save", label: "Save Request" },
 ] as const;
 
-const COMPILE_PHASES: ReadonlyArray<{ id: CompilePhase; short: string }> = [
-  { id: "DiscoveringSources", short: "Discover" },
-  { id: "ReconcilingStaleness", short: "Reconcile" },
-  { id: "PlanningDAG", short: "DAG" },
-  { id: "SynthesizingWidgets", short: "Widgets" },
-  { id: "ValidatingArtifacts", short: "Validate" },
-  { id: "Completed", short: "Done" },
+const FORMAT_OPTIONS: ReadonlyArray<{ id: CourseFormat; label: string; hint: string }> = [
+  { id: "sprint", label: "Study Sprint", hint: "4–9 lessons over 1–60 days, compiled at once" },
+  {
+    id: "book",
+    label: "Interactive Book",
+    hint: "Chapters and projects over 1–12 weeks, compiled as you go",
+  },
 ];
 
 type SaveState =
@@ -177,7 +179,6 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
   const [uploadingFiles, setUploadingFiles] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const frameRefs = useRef<Partial<Record<DesignStudio, HTMLIFrameElement | null>>>({});
-  const compileLogRef = useRef<HTMLUListElement | null>(null);
   const { jobs, jobsBySlug } = useCompileManager();
 
   useEffect(() => {
@@ -213,7 +214,6 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
   );
   const activeJob = request.slug ? jobsBySlug[request.slug] : undefined;
   const compiling = activeJob?.status === "running";
-  const compileEvents = activeJob?.events ?? [];
   const otherRunningJobs = useMemo(
     () => jobs.filter((j) => j.status === "running" && j.slug !== request.slug),
     [jobs, request.slug],
@@ -228,13 +228,8 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
     return () => window.clearInterval(id);
   }, [compiling, otherRunningJobs.length]);
 
-  useEffect(() => {
-    const el = compileLogRef.current;
-    if (el) {
-      el.scrollTop = el.scrollHeight;
-    }
-  }, [compileEvents.length]);
   const validation = useMemo(() => validateCourseRequest(request), [request]);
+  const isBook = draft.format === "book";
   const totalMinutes = draft.days * draft.minutesPerDay;
   const activePreset = matchPreset(draft.weights);
   const weightTotal = sumWeights(draft.weights);
@@ -414,7 +409,9 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
             <li key={step.id}>
               <a href={`#${step.id}`} className="al-intake__step">
                 <span className="al-intake__step-idx">{String(i + 1).padStart(2, "0")}</span>
-                <span>{step.label}</span>
+                <span>
+                  {step.id === "intake-save" && isBook ? "Syllabus" : step.label}
+                </span>
               </a>
             </li>
           ))}
@@ -466,8 +463,10 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
           <span className="al-intake__kicker">New study studio</span>
           <h1 className="al-intake__title">Compile a course request</h1>
           <p className="al-intake__lede">
-            Describe what you need to learn and how. This writes <code>courses/&lt;slug&gt;/request.json</code>{" "}
-            for the Curriculum Compiler — nothing is fetched from your sources until you run it.
+            Describe what you need to learn and how. This writes{" "}
+            <code>courses/&lt;slug&gt;/request.json</code>
+            {isBook ? " and an editable book.json syllabus" : ""} for the Curriculum Compiler — nothing
+            is fetched from your sources until you run it.
           </p>
         </header>
 
@@ -476,6 +475,16 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
           <h2 id="intake-scope-h" className="al-intake__h2">
             <span className="al-intake__h2-idx">01</span> Topic, time budget & source scope
           </h2>
+
+          <Segmented
+            label="Format"
+            options={FORMAT_OPTIONS}
+            value={draft.format}
+            onChange={(format) => {
+              setDraft((d) => withFormat(d, format));
+              setSave({ status: "idle" });
+            }}
+          />
 
           <div className="al-intake-field">
             <label className="al-intake-label" htmlFor="intake-topic">
@@ -546,7 +555,7 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
                   label: "Days",
                   value: draft.days,
                   onChange: (days) => update({ days }),
-                  ...BUDGET_LIMITS.days,
+                  ...(isBook ? BUDGET_LIMITS.bookDays : BUDGET_LIMITS.days),
                   step: 1,
                   showSlider: true,
                 },
@@ -917,8 +926,18 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
         {/* 5 — Save */}
         <section id="intake-save" className="al-intake__section" aria-labelledby="intake-save-h">
           <h2 id="intake-save-h" className="al-intake__h2">
-            <span className="al-intake__h2-idx">05</span> Save request
+            <span className="al-intake__h2-idx">05</span> {isBook ? "Syllabus" : "Save request"}
           </h2>
+          {isBook ? (
+            <SyllabusStep
+              request={request}
+              issues={validation.issues}
+              job={activeJob}
+              nowMs={nowMs}
+              navigate={navigate}
+            />
+          ) : (
+            <>
           <pre className="al-intake-json" aria-label="request.json preview">
             {JSON.stringify(request, null, 2)}
           </pre>
@@ -980,174 +999,25 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
             </button>
           </div>
 
-          {activeJob ? (() => {
-            const lastEvent = compileEvents[compileEvents.length - 1];
-            const hasFailed = activeJob.status === "failed";
-            const hasCancelled = activeJob.status === "cancelled";
-            const hasCompleted = activeJob.status === "completed";
-            const pct = hasCompleted ? 100 : activeJob.percent;
-            const activePhase = hasCompleted ? "Completed" : activeJob.phase;
-            const activePhaseIdx = COMPILE_PHASES.findIndex((p) => p.id === activePhase);
-            const panelState = hasFailed
-              ? "error"
-              : hasCancelled
-                ? "cancelled"
-                : hasCompleted
-                  ? "done"
-                  : "running";
-
-            return (
-              <section
-                className="al-compile-panel"
-                data-state={panelState}
-                aria-label="Compiler progress"
-                aria-live="polite"
-              >
-                <div className="al-compile-panel__head">
-                  <div className="al-compile-panel__status">
-                    <span
-                      className="al-compile-panel__beacon"
-                      data-state={panelState}
-                      aria-hidden="true"
-                    />
-                    <span className="al-compile-panel__label">
-                      {panelState === "running"
-                        ? "LIVE · COMPILING IN BACKGROUND"
-                        : panelState === "done"
-                          ? "VERIFIED · COMPILE COMPLETE"
-                          : panelState === "cancelled"
-                            ? "CANCELLED"
-                            : "COMPILE FAILED"}
-                    </span>
-                  </div>
-                  <div className="al-compile-panel__metrics">
-                    <span>
-                      {formatCompileElapsed(
-                        activeJob.startedAt,
-                        activeJob.finishedAt ?? nowMs,
-                      )}
-                    </span>
-                    <span>{String(pct).padStart(2, "0")}%</span>
-                  </div>
-                </div>
-
-                {panelState === "running" ? (
-                  <p className="al-intake-hint">
-                    Continues running in the background if you navigate back to Studio or open another course.
-                  </p>
-                ) : null}
-
-                <div
-                  className="al-compile-progress"
-                  role="progressbar"
-                  aria-valuenow={pct}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
+          {activeJob?.target.kind === "course" ? (
+            <CompileJobPanel
+              job={activeJob}
+              nowMs={nowMs}
+              doneAction={
+                <a
+                  href={formatRouteHref(`/course/${request.slug}`)}
+                  className="al-intake-btn"
+                  data-variant="primary"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigate(`/course/${request.slug}`);
+                  }}
                 >
-                  <div
-                    className="al-compile-progress__fill"
-                    data-state={panelState}
-                    style={{ width: `${pct}%` }}
-                  />
-                  {panelState === "running" ? (
-                    <span className="al-compile-progress__shuttle" aria-hidden="true" />
-                  ) : null}
-                </div>
-
-                <ol className="al-compile-phases" aria-label="Compilation phases">
-                  {COMPILE_PHASES.map((step, idx) => {
-                    const done =
-                      hasCompleted || (activePhaseIdx > idx && !hasFailed);
-                    const current =
-                      !hasCompleted && activePhaseIdx === idx && !hasFailed;
-                    const stepState = done
-                      ? "done"
-                      : current
-                        ? "active"
-                        : "pending";
-                    return (
-                      <li
-                        key={step.id}
-                        className="al-compile-phases__item"
-                        data-step-state={stepState}
-                      >
-                        <span className="al-compile-phases__dot" aria-hidden="true">
-                          {done ? "✓" : String(idx + 1)}
-                        </span>
-                        <span>{step.short}</span>
-                      </li>
-                    );
-                  })}
-                </ol>
-
-                {panelState === "running" ? (
-                  <div className="al-compile-panel__current">
-                    {lastEvent
-                      ? "message" in lastEvent
-                        ? lastEvent.message
-                        : lastEvent.error
-                      : activeJob.latestMessage}
-                  </div>
-                ) : null}
-
-                <ul
-                  ref={compileLogRef}
-                  className="al-compile-log"
-                  aria-label="Compiler stream events"
-                  data-testid="compiler-stream-log"
-                >
-                  {compileEvents.map((ev, idx) => {
-                    const tone =
-                      ev.kind === "failed"
-                        ? "fail"
-                        : ev.kind === "self-healing-attempt" || ev.kind === "cancelled"
-                          ? "warn"
-                          : ev.kind === "log"
-                            ? "info"
-                            : "pass";
-                    return (
-                      <li key={`${ev.kind}-${idx}`} className="al-compile-log__item" data-tone={tone}>
-                        <code className="al-compile-log__tag" data-tone={tone}>
-                          {ev.kind === "progress" && ev.phase
-                            ? `${ev.phase} · ${String(ev.percent).padStart(2, "0")}%`
-                            : ev.kind === "self-healing-attempt"
-                              ? `SelfHealing ${ev.attempt}/${ev.maxAttempts}`
-                              : ev.kind}
-                        </code>
-                        <span className="al-compile-log__msg">
-                          {"message" in ev ? ev.message : ev.error}
-                        </span>
-                        {ev.kind === "self-healing-attempt" && ev.diagnostics.length > 0 ? (
-                          <ul className="al-compile-diags">
-                            {ev.diagnostics.map((d, dIdx) => (
-                              <li key={`${idx}-d-${dIdx}`}>
-                                <code>{d}</code>
-                              </li>
-                            ))}
-                          </ul>
-                        ) : null}
-                      </li>
-                    );
-                  })}
-                </ul>
-                {panelState === "done" ? (
-                  <div className="al-intake-actions">
-                    <a
-                      href={formatRouteHref(`/course/${request.slug}`)}
-                      className="al-intake-btn"
-                      data-variant="primary"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        navigate(`/course/${request.slug}`);
-                      }}
-                    >
-                      Open compiled studio →
-                    </a>
-                  </div>
-                ) : null}
-              </section>
-            );
-          })() : null}
+                  Open compiled studio →
+                </a>
+              }
+            />
+          ) : null}
 
           <div aria-live="polite">
             {save.status === "conflict" ? (
@@ -1197,6 +1067,8 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
               </div>
             ) : null}
           </div>
+            </>
+          )}
         </section>
       </main>
     </div>

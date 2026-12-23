@@ -1,5 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { CourseRequest, LearningMode } from "@atelier/schema";
+import {
+  totalBookMinutes,
+  type CourseRequest,
+  type LearningMode,
+} from "@atelier/schema";
 import { MODE_IDS, MODE_PRESETS } from "../intake/modes";
 import {
   EMPTY_DRAFT,
@@ -24,14 +28,20 @@ import {
 import {
   COMPILE_PHASE_LABELS,
   cancelBackgroundCompile,
+  describeCompileTarget,
   dismissCompileJob,
   formatCompileElapsed,
   useCompileManager,
   type CompileJob,
 } from "../runtime/compileManager";
+import { isMastered, lessonKey } from "../runtime/bookRuntime";
 import {
+  getBook,
   getCompiledCourse,
+  listBooks,
   listCompiledCourses,
+  loadBook,
+  useRegistryVersion,
 } from "../runtime/courseRegistry";
 import {
   buildProgressBackupBundle,
@@ -64,16 +74,67 @@ interface CourseProgressSummary {
 }
 
 interface UpNextSession {
-  slug: string;
   courseTitle: string;
-  dayIndex: number;
-  nodeId: string;
+  /** "Day 2" for sprints, "Chapter 2" for books. */
+  unitLabel: string;
+  href: string;
   nodeTitle: string;
   nodeMinutes: number;
-  remainingDayNodes: number;
+  remainingNodes: number;
   remainingMinutes: number;
   minutesPerDay: number;
   isContinuation: boolean;
+}
+
+interface TrackNode {
+  id: string;
+  title: string;
+  estimatedMinutes: number;
+  unitLabel: string;
+  href: string;
+}
+
+/** Every lesson the learner can open now, in study order. */
+function studyTrack(slug: string): { nodes: TrackNode[]; minutesPerDay: number } | null {
+  const base = `/course/${encodeURIComponent(slug)}`;
+  const { book } = getBook(slug);
+  if (book) {
+    return {
+      minutesPerDay: book.request.timeBudget.minutesPerDay,
+      nodes: book.chapters
+        .filter((chapter) => chapter.status === "ready")
+        .flatMap((chapter) =>
+          chapter.lessonOutlines.map((lesson) => {
+            const id = lessonKey(chapter.id, lesson.id);
+            return {
+              id,
+              title: lesson.title,
+              estimatedMinutes: lesson.estimatedMinutes,
+              unitLabel: `Chapter ${chapter.order}`,
+              href: `${base}?node=${encodeURIComponent(id)}`,
+            };
+          }),
+        ),
+    };
+  }
+  const { manifest } = getCompiledCourse(slug);
+  if (!manifest) return null;
+  return {
+    minutesPerDay: manifest.request.timeBudget.minutesPerDay,
+    nodes: manifest.nodes
+      .filter((node) => !node.prunedByTimeBudget)
+      .map((node) => ({
+        id: node.id,
+        title: node.title,
+        estimatedMinutes: node.estimatedMinutes,
+        unitLabel: `Day ${node.dayIndex}`,
+        href: `${base}?day=${node.dayIndex}&node=${encodeURIComponent(node.id)}`,
+      })),
+  };
+}
+
+function isOpenable(course: Pick<HomeCourseEntry, "hasManifest" | "hasBook">): boolean {
+  return course.hasManifest || Boolean(course.hasBook);
 }
 
 type LibraryFilter = "all" | "ready" | "drafts";
@@ -166,6 +227,7 @@ function AuthoringHomePage({
     () => compileJobs.filter((job) => job.status === "running"),
     [compileJobs],
   );
+  const registryVersion = useRegistryVersion();
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -204,7 +266,9 @@ function AuthoringHomePage({
       merged.set(disk.slug, {
         slug: disk.slug,
         hasRequest: disk.hasRequest || Boolean(prev?.hasRequest),
-        hasManifest: disk.hasManifest || Boolean(prev?.hasManifest),
+        hasManifest:
+          disk.hasManifest || (!disk.hasBook && Boolean(prev?.hasManifest)),
+        hasBook: disk.hasBook,
         widgetCount: disk.widgetCount,
         topic: disk.topic ?? prev?.topic,
         preferredStudio: disk.preferredStudio ?? prev?.preferredStudio,
@@ -215,6 +279,9 @@ function AuthoringHomePage({
         request: req,
       });
     }
+    await Promise.all(
+      appdataCourses.filter((c) => c.hasBook).map((c) => loadBook(c.slug)),
+    );
     setState({
       status: "ready",
       courses: [...merged.values()],
@@ -262,7 +329,13 @@ function AuthoringHomePage({
     return () => {
       cancelled = true;
     };
-  }, [desktopRuntime, refreshDesktopCourses, completedVersion, refreshTick]);
+  }, [
+    desktopRuntime,
+    refreshDesktopCourses,
+    completedVersion,
+    refreshTick,
+    registryVersion,
+  ]);
 
   const startWithPreset = (presetId?: string) => {
     const preset = MODE_PRESETS.find((p) => p.id === presetId);
@@ -311,6 +384,22 @@ function AuthoringHomePage({
         request: entry.manifest.request,
       });
     }
+    for (const { slug, book } of listBooks()) {
+      bySlug.set(slug, {
+        slug,
+        hasRequest: true,
+        hasManifest: false,
+        hasBook: true,
+        topic: book.request.topic,
+        preferredStudio: book.request.preferredStudio,
+        updatedAt: book.compiledAt,
+        nodeCount: book.chapters.reduce((sum, c) => sum + c.lessonOutlines.length, 0),
+        totalMinutes: totalBookMinutes(book),
+        goal: book.request.goal,
+        modeWeights: book.request.modeWeights,
+        request: book.request,
+      });
+    }
     if (state.status === "ready") {
       for (const summary of state.courses) {
         const existing = bySlug.get(summary.slug);
@@ -318,6 +407,7 @@ function AuthoringHomePage({
           ...existing,
           ...summary,
           hasManifest: summary.hasManifest || Boolean(existing?.hasManifest),
+          hasBook: summary.hasBook || Boolean(existing?.hasBook),
           topic: summary.topic ?? existing?.topic,
           preferredStudio: summary.preferredStudio ?? existing?.preferredStudio,
           nodeCount: summary.nodeCount ?? existing?.nodeCount,
@@ -338,7 +428,8 @@ function AuthoringHomePage({
         slug: job.slug,
         hasRequest: true,
         hasManifest:
-          Boolean(existing?.hasManifest) || job.status === "completed",
+          Boolean(existing?.hasManifest) ||
+          (job.target.kind === "course" && job.status === "completed"),
         topic: job.request.topic || existing?.topic,
         preferredStudio:
           job.request.preferredStudio ?? existing?.preferredStudio,
@@ -359,14 +450,14 @@ function AuthoringHomePage({
         if (!aRunning && bRunning) return 1;
         return (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "");
       });
-  }, [state, compileJobs, compileJobsBySlug, deletedSlugs]);
+  }, [state, compileJobs, compileJobsBySlug, deletedSlugs, registryVersion]);
 
   const compiledCourses = useMemo(
-    () => courses.filter((c) => c.hasManifest),
+    () => courses.filter(isOpenable),
     [courses],
   );
   const draftCourses = useMemo(
-    () => courses.filter((c) => !c.hasManifest),
+    () => courses.filter((c) => !isOpenable(c)),
     [courses],
   );
 
@@ -399,43 +490,28 @@ function AuthoringHomePage({
         const percent =
           nodeCount > 0 ? Math.round((masteredCount / nodeCount) * 100) : 0;
 
-        const lookup = getCompiledCourse(course.slug);
-        const manifestNodes = lookup.manifest?.nodes ?? [];
+        const track = studyTrack(course.slug);
         const nodeTitleById = new Map(
-          manifestNodes.map((n) => [n.id, n.title]),
+          (getCompiledCourse(course.slug).manifest?.nodes ?? track?.nodes ?? []).map(
+            (n) => [n.id, n.title],
+          ),
         );
-        const courseTitle =
-          course.topic ??
-          lookup.manifest?.request.topic ??
-          fallbackTitleFromSlug(course.slug);
+        const courseTitle = course.topic ?? fallbackTitleFromSlug(course.slug);
 
-        const activeTrackNodes = manifestNodes.filter(
-          (n) => !n.prunedByTimeBudget,
-        );
-        const nextNode = activeTrackNodes.find((n) => {
-          const st = masteryMap[n.id];
-          return st !== "mastered" && st !== "pre-mastered";
-        });
+        const pending = (track?.nodes ?? []).filter((n) => !isMastered(masteryMap[n.id]));
+        const nextNode = pending[0];
         let candidateSession: UpNextSession | null = null;
-        if (nextNode && lookup.manifest) {
-          const remainingOnDay = activeTrackNodes.filter((n) => {
-            if (n.dayIndex !== nextNode.dayIndex) return false;
-            const st = masteryMap[n.id];
-            return st !== "mastered" && st !== "pre-mastered";
-          });
+        if (nextNode && track) {
+          const remaining = pending.filter((n) => n.unitLabel === nextNode.unitLabel);
           candidateSession = {
-            slug: course.slug,
             courseTitle,
-            dayIndex: nextNode.dayIndex,
-            nodeId: nextNode.id,
+            unitLabel: nextNode.unitLabel,
+            href: nextNode.href,
             nodeTitle: nextNode.title,
             nodeMinutes: nextNode.estimatedMinutes,
-            remainingDayNodes: remainingOnDay.length,
-            remainingMinutes: remainingOnDay.reduce(
-              (sum, n) => sum + n.estimatedMinutes,
-              0,
-            ),
-            minutesPerDay: lookup.manifest.request.timeBudget.minutesPerDay,
+            remainingNodes: remaining.length,
+            remainingMinutes: remaining.reduce((sum, n) => sum + n.estimatedMinutes, 0),
+            minutesPerDay: track.minutesPerDay,
             isContinuation: masteredCount > 0 || inProgressCount > 0,
           };
         }
@@ -484,8 +560,8 @@ function AuthoringHomePage({
   const filteredCourses = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return courses.filter((c) => {
-      if (libraryFilter === "ready" && !c.hasManifest) return false;
-      if (libraryFilter === "drafts" && c.hasManifest) return false;
+      if (libraryFilter === "ready" && !isOpenable(c)) return false;
+      if (libraryFilter === "drafts" && isOpenable(c)) return false;
       if (!q) return true;
       const studioLabel =
         c.preferredStudio && c.preferredStudio in STUDIO_META
@@ -767,7 +843,7 @@ function AuthoringHomePage({
                   type="button"
                   className="al-intake-btn"
                   data-variant="ghost"
-                  disabled={compiledCourses.length === 0}
+                  disabled={!compiledCourses.some((c) => c.hasManifest)}
                   onClick={() => setExportModalOpen(true)}
                 >
                   Export Static Website
@@ -856,7 +932,7 @@ function AuthoringHomePage({
         >
           <div className="al-home-upnext__main">
             <span className="al-intake__kicker">
-              UP NEXT · DAY {upNextSession.dayIndex} STUDY SESSION
+              UP NEXT · {upNextSession.unitLabel.toUpperCase()} STUDY SESSION
             </span>
             <h2 className="al-home-upnext__title">
               {upNextSession.courseTitle}
@@ -865,29 +941,25 @@ function AuthoringHomePage({
               Next: <strong>{upNextSession.nodeTitle}</strong> (
               {upNextSession.nodeMinutes}m) ·{" "}
               <span className="al-tabular">
-                {upNextSession.remainingDayNodes} node
-                {upNextSession.remainingDayNodes === 1 ? "" : "s"} remaining on
-                Day {upNextSession.dayIndex} ({upNextSession.remainingMinutes}m
+                {upNextSession.remainingNodes} node
+                {upNextSession.remainingNodes === 1 ? "" : "s"} remaining on{" "}
+                {upNextSession.unitLabel} ({upNextSession.remainingMinutes}m
                 {" / "}
                 {upNextSession.minutesPerDay}m daily budget)
               </span>
             </p>
           </div>
           <a
-            href={formatRouteHref(
-              `/course/${encodeURIComponent(upNextSession.slug)}?day=${upNextSession.dayIndex}&node=${encodeURIComponent(upNextSession.nodeId)}`,
-            )}
+            href={formatRouteHref(upNextSession.href)}
             className="al-intake-btn"
             data-variant="primary"
             onClick={(e) => {
               e.preventDefault();
-              navigate(
-                `/course/${encodeURIComponent(upNextSession.slug)}?day=${upNextSession.dayIndex}&node=${encodeURIComponent(upNextSession.nodeId)}`,
-              );
+              navigate(upNextSession.href);
             }}
           >
-            {upNextSession.isContinuation ? "Continue" : "Start"} Day{" "}
-            {upNextSession.dayIndex} ({upNextSession.remainingMinutes}m) →
+            {upNextSession.isContinuation ? "Continue" : "Start"}{" "}
+            {upNextSession.unitLabel} ({upNextSession.remainingMinutes}m) →
           </a>
         </section>
       ) : null}
@@ -974,7 +1046,9 @@ function AuthoringHomePage({
               job.status === "running"
                 ? `COMPILING · ${COMPILE_PHASE_LABELS[job.phase]}`
                 : job.status === "completed"
-                  ? "READY · COMPILE COMPLETE"
+                  ? job.target.kind === "course"
+                    ? "READY · COMPILE COMPLETE"
+                    : "STEP COMPLETE"
                   : job.status === "cancelled"
                     ? "CANCELLED"
                     : "COMPILE FAILED";
@@ -994,7 +1068,7 @@ function AuthoringHomePage({
                     />
                     <span className="al-bg-build__status">{statusText}</span>
                     <strong className="al-bg-build__topic">
-                      {job.request.topic}
+                      {describeCompileTarget(job.request, job.target)}
                     </strong>
                   </div>
                   <div className="al-bg-build__metrics">
@@ -1049,6 +1123,25 @@ function AuthoringHomePage({
                           onClick={() => cancelBackgroundCompile(job.slug)}
                         >
                           Cancel
+                        </button>
+                      </>
+                    ) : job.status === "completed" && job.target.kind === "blueprint" ? (
+                      <>
+                        <button
+                          type="button"
+                          className="al-intake-btn"
+                          data-variant="primary"
+                          onClick={() => inspectCompileJob(job)}
+                        >
+                          Review syllabus →
+                        </button>
+                        <button
+                          type="button"
+                          className="al-intake-btn"
+                          data-variant="ghost"
+                          onClick={() => dismissCompileJob(job.slug)}
+                        >
+                          Dismiss
                         </button>
                       </>
                     ) : job.status === "completed" ? (
@@ -1216,7 +1309,7 @@ function AuthoringHomePage({
                     data-status={
                       isCompilingCard
                         ? "compiling"
-                        : c.hasManifest
+                        : isOpenable(c)
                           ? "ready"
                           : "draft"
                     }
@@ -1238,9 +1331,9 @@ function AuthoringHomePage({
                       ) : (
                         <span
                           className="al-intake-badge"
-                          data-tone={c.hasManifest ? "pass" : "pending"}
+                          data-tone={isOpenable(c) ? "pass" : "pending"}
                         >
-                          {c.hasManifest ? "Ready" : "Draft"}
+                          {c.hasBook ? "Book" : c.hasManifest ? "Ready" : "Draft"}
                         </span>
                       )}
                       <span className="al-studio-card__studio">
@@ -1266,7 +1359,7 @@ function AuthoringHomePage({
                         >
                           {title}
                         </button>
-                      ) : c.hasManifest ? (
+                      ) : isOpenable(c) ? (
                         <a
                           href={formatRouteHref(`/course/${c.slug}`)}
                           className="al-studio-card__title-link"
@@ -1302,7 +1395,9 @@ function AuthoringHomePage({
                       {typeof c.nodeCount === "number" && c.nodeCount > 0 ? (
                         <span>
                           {String(c.nodeCount).padStart(2, "0")}{" "}
-                          {c.nodeCount === 1 ? "node" : "nodes"}
+                          {c.hasBook
+                            ? c.nodeCount === 1 ? "lesson" : "lessons"
+                            : c.nodeCount === 1 ? "node" : "nodes"}
                         </span>
                       ) : null}
                       {typeof c.widgetCount === "number" &&
@@ -1342,7 +1437,7 @@ function AuthoringHomePage({
                           {job.latestMessage}
                         </span>
                       </div>
-                    ) : c.hasManifest &&
+                    ) : isOpenable(c) &&
                       typeof c.nodeCount === "number" &&
                       c.nodeCount > 0 &&
                       progress ? (
@@ -1381,7 +1476,7 @@ function AuthoringHomePage({
                         >
                           View progress →
                         </button>
-                      ) : c.hasManifest ? (
+                      ) : isOpenable(c) ? (
                         <a
                           href={formatRouteHref(`/course/${c.slug}`)}
                           className="al-intake-btn"
@@ -1419,7 +1514,7 @@ function AuthoringHomePage({
                         >
                           Cancel
                         </button>
-                      ) : desktopRuntime ? (
+                      ) : desktopRuntime && !c.hasBook ? (
                         <button
                           type="button"
                           className="al-intake-btn al-home__archive-btn"
@@ -1445,7 +1540,7 @@ function AuthoringHomePage({
                             className="al-studio-card__manage-btn"
                             onClick={() => resumeDraftCompile(c)}
                           >
-                            Edit request
+                            {c.hasBook ? "Edit syllabus" : "Edit request"}
                           </button>
                         ) : null}
                         <button
@@ -1561,7 +1656,7 @@ function AuthoringHomePage({
         <ExportStaticSiteModal
           open={exportModalOpen}
           onClose={() => setExportModalOpen(false)}
-          courses={compiledCourses}
+          courses={compiledCourses.filter((c) => !c.hasBook)}
         />
       ) : null}
     </main>

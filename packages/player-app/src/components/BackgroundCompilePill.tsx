@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { draftFromCourseRequest, saveDraft } from "../intake/request";
 import {
   COMPILE_PHASE_LABELS,
+  describeCompileTarget,
   formatCompileElapsed,
   useCompileManager,
 } from "../runtime/compileManager";
@@ -38,6 +39,12 @@ export function BackgroundCompilePill({
   const extraCount = runningJobs.length - 1;
 
   const openJob = () => {
+    if (primary.target.kind === "chapter") {
+      navigate(
+        `/course/${encodeURIComponent(primary.slug)}?chapter=${encodeURIComponent(primary.target.chapterId)}`,
+      );
+      return;
+    }
     saveDraft(draftFromCourseRequest(primary.request));
     navigate(`/new?resume=${encodeURIComponent(primary.slug)}`);
   };
@@ -59,7 +66,7 @@ export function BackgroundCompilePill({
           aria-hidden="true"
         />
         <span className="al-bg-pill__title">
-          Compiling {primary.request.topic}
+          Compiling {describeCompileTarget(primary.request, primary.target)}
           {extraCount > 0 ? ` (+${extraCount})` : ""}
         </span>
         <span className="al-bg-pill__meta">

@@ -32,8 +32,49 @@ export interface ShellNode {
   };
   narrative: React.ReactNode;
   stage?: React.ReactNode;
+  /** Mastery bar on map cards that stand for a whole chapter. */
+  progress?: { mastered: number; total: number; percent: number };
+  /** Map cards that open another level instead of a lesson sheet. */
+  opensLevel?: boolean;
   /** Optional authored-order segments so Editorial Lab renders widgets inline at their exact prose breakouts. */
   editorialFlow?: EditorialFlowSegment[];
+}
+
+export interface BookNavItem {
+  /** Lesson key (`chapterId::lessonId`) or `project:<id>`. */
+  key: string;
+  kind: "lesson" | "project";
+  code: string;
+  title: string;
+  estimatedMinutes: number;
+  masteryStatus?: ShellMasteryStatus;
+  /** Why this lesson is worth revisiting, from the learner's own attempts. */
+  attention?: string;
+  /** Projects stay viewable before they unlock. */
+  locked?: boolean;
+}
+
+export interface BookNavChapter {
+  id: string;
+  code: string;
+  title: string;
+  status: "planned" | "compiling" | "ready";
+  progress: { mastered: number; total: number; percent: number };
+  lessons: BookNavItem[];
+  projects: BookNavItem[];
+}
+
+/** Book-wide navigation. Present only when the open course is an Interactive Book. */
+export interface BookNav {
+  chapters: BookNavChapter[];
+  activeChapterId: string;
+  activeKey: string;
+  /** Every lesson and project in reading order. */
+  sequence: BookNavItem[];
+  onOpen: (key: string) => void;
+  /** Spatial only: whether the map shows chapters or one chapter's lessons. */
+  overviewOpen: boolean;
+  onOpenOverview: () => void;
 }
 
 export interface ShellLayoutProps {
@@ -45,4 +86,5 @@ export interface ShellLayoutProps {
   onSelectNode: (nodeId: string) => void;
   topSlot?: React.ReactNode;
   footerSlot?: React.ReactNode;
+  book?: BookNav;
 }

@@ -2,7 +2,20 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin } from "vite";
-import { compileCommandFor, validateCourseRequest } from "../intake/request";
+import {
+  BookBlueprintSchema,
+  BookEntityIdSchema,
+  ChapterManifestSchema,
+  chapterCoversOutline,
+  validateBookBlueprintSemantics,
+  type BookBlueprint,
+} from "@atelier/schema";
+import {
+  blueprintCommandFor,
+  chapterCommandFor,
+  compileCommandFor,
+  validateCourseRequest,
+} from "../intake/request";
 import { isValidSlug } from "../intake/slug";
 
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -49,6 +62,7 @@ export interface CourseSummary {
   slug: string;
   hasRequest: boolean;
   hasManifest: boolean;
+  hasBook?: boolean;
   topic?: string;
   preferredStudio?: string;
   updatedAt?: string;
@@ -116,17 +130,25 @@ export async function listCourses(coursesRoot: string): Promise<CourseSummary[]>
     const dir = path.join(coursesRoot, entry.name);
     const requestPath = path.join(dir, "request.json");
     const manifestPath = path.join(dir, "manifest.json");
-    const [hasRequest, hasManifest] = await Promise.all([
+    const bookPath = path.join(dir, "book.json");
+    const [hasRequest, hasManifest, hasBook] = await Promise.all([
       exists(requestPath),
       exists(manifestPath),
+      exists(bookPath),
     ]);
-    const summary: CourseSummary = { slug: entry.name, hasRequest, hasManifest };
-    const source = hasManifest ? manifestPath : hasRequest ? requestPath : null;
+    const summary: CourseSummary = { slug: entry.name, hasRequest, hasManifest, hasBook };
+    const source = hasBook
+      ? bookPath
+      : hasManifest
+        ? manifestPath
+        : hasRequest
+          ? requestPath
+          : null;
     if (source) {
       try {
         const [text, stat] = await Promise.all([fs.readFile(source, "utf8"), fs.stat(source)]);
         const json = JSON.parse(text) as Record<string, unknown>;
-        const req = (hasManifest ? json.request : json) as Record<string, unknown> | undefined;
+        const req = (source === requestPath ? json : json.request) as Record<string, unknown> | undefined;
         if (typeof req?.topic === "string") summary.topic = req.topic;
         if (typeof req?.preferredStudio === "string") summary.preferredStudio = req.preferredStudio;
         summary.updatedAt = stat.mtime.toISOString();
@@ -165,6 +187,223 @@ function send(res: ServerResponse, result: BridgeResult): void {
 
 function sendSse(res: ServerResponse, payload: Record<string, unknown>): void {
   res.write(`data: ${JSON.stringify(payload)}\n\n`);
+}
+
+async function readJson(file: string): Promise<unknown | null> {
+  try {
+    return JSON.parse(await fs.readFile(file, "utf8")) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+/** Derives each chapter status from disk, so a client can never mark one ready. */
+async function reconcileChapterStatuses(
+  book: BookBlueprint,
+  courseDir: string,
+): Promise<BookBlueprint> {
+  const chapters = await Promise.all(
+    book.chapters.map(async (chapter) => {
+      const manifest = ChapterManifestSchema.safeParse(
+        await readJson(path.join(courseDir, "chapters", chapter.id, "manifest.json")),
+      );
+      const ready =
+        manifest.success && chapterCoversOutline(chapter, manifest.data.nodes);
+      return { ...chapter, status: ready ? ("ready" as const) : ("planned" as const) };
+    }),
+  );
+  return { ...book, chapters };
+}
+
+export async function handleReadBook(
+  slug: string,
+  coursesRoot: string,
+): Promise<BridgeResult> {
+  const dir = resolveCourseDir(coursesRoot, slug);
+  if (!dir) return { status: 400, body: { error: "Invalid course slug." } };
+  const file = path.join(dir, "book.json");
+  if (!(await exists(file))) {
+    // Not an error: the syllabus editor probes slugs that have no book yet.
+    return { status: 200, body: { book: null } };
+  }
+  const parsed = BookBlueprintSchema.safeParse(await readJson(file));
+  if (!parsed.success) {
+    return {
+      status: 422,
+      body: { error: `courses/${slug}/book.json is invalid. Run pnpm check for details.` },
+    };
+  }
+  return {
+    status: 200,
+    body: { book: await reconcileChapterStatuses(parsed.data, dir) },
+  };
+}
+
+export async function handleSaveBook(
+  raw: unknown,
+  coursesRoot: string,
+): Promise<BridgeResult> {
+  const parsed = BookBlueprintSchema.safeParse(raw);
+  const issues = parsed.success
+    ? validateBookBlueprintSemantics(parsed.data)
+    : parsed.error.issues.map((i) => ({
+        path: i.path.join(".") || "(root)",
+        message: i.message,
+      }));
+  if (!parsed.success || issues.length > 0) {
+    return { status: 400, body: { error: "invalid-book", issues } };
+  }
+
+  const { slug } = parsed.data.request;
+  const dir = resolveCourseDir(coursesRoot, slug);
+  if (!dir) return { status: 400, body: { error: "Invalid course slug." } };
+  if (await exists(path.join(dir, "manifest.json"))) {
+    return {
+      status: 409,
+      body: {
+        error: `"${slug}" is already a Study Sprint. Choose another slug for this book.`,
+      },
+    };
+  }
+
+  await fs.mkdir(dir, { recursive: true });
+  const book = await reconcileChapterStatuses(parsed.data, dir);
+  await fs.writeFile(
+    path.join(dir, "request.json"),
+    `${JSON.stringify(book.request, null, 2)}\n`,
+    "utf8",
+  );
+  await fs.writeFile(
+    path.join(dir, "book.json"),
+    `${JSON.stringify(book, null, 2)}\n`,
+    "utf8",
+  );
+  return { status: 200, body: { book, path: `courses/${slug}/book.json` } };
+}
+
+/**
+ * The Vite dev server has no model access. Compiling a book part stages its inputs
+ * on disk and hands the learner a command for their coding harness.
+ */
+function sendHandoff(
+  res: ServerResponse,
+  handoff: {
+    slug: string;
+    subject: string;
+    stagedPath: string;
+    artifactPath: string;
+    artifactReady: boolean;
+    command: string;
+  },
+): void {
+  const { slug, artifactPath, artifactReady, command } = handoff;
+  const base = () => ({ slug, timestamp: new Date().toISOString() });
+  res.statusCode = 200;
+  res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+  res.setHeader("Cache-Control", "no-cache, no-transform");
+  sendSse(res, {
+    ...base(),
+    kind: "started",
+    message: `Starting compile handoff for ${handoff.subject}`,
+  });
+  sendSse(res, {
+    ...base(),
+    kind: "progress",
+    stage: "stage-inputs",
+    percent: 40,
+    message: `Saved ${handoff.stagedPath}`,
+  });
+  if (!artifactReady) {
+    sendSse(res, {
+      ...base(),
+      kind: "log",
+      level: "info",
+      message: `Run in your coding harness: ${command}`,
+    });
+  }
+  sendSse(res, {
+    ...base(),
+    kind: "completed",
+    manifestPath: artifactPath,
+    message: artifactReady
+      ? `Found ${artifactPath}. Run "${command}" to regenerate it.`
+      : `Inputs staged. Run "${command}" to generate ${artifactPath}.`,
+  });
+  res.end();
+}
+
+export async function handleCompileBlueprintSse(
+  raw: unknown,
+  coursesRoot: string,
+  res: ServerResponse,
+): Promise<void> {
+  const { request, issues } = validateCourseRequest(raw);
+  const dir = request && resolveCourseDir(coursesRoot, request.slug);
+  if (!request || !dir || request.format !== "book") {
+    send(res, { status: 400, body: { error: "invalid-request", issues } });
+    return;
+  }
+  await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(
+    path.join(dir, "request.json"),
+    `${JSON.stringify(request, null, 2)}\n`,
+    "utf8",
+  );
+  sendHandoff(res, {
+    slug: request.slug,
+    subject: `the "${request.topic}" syllabus`,
+    stagedPath: `courses/${request.slug}/request.json`,
+    artifactPath: `courses/${request.slug}/book.json`,
+    artifactReady: await exists(path.join(dir, "book.json")),
+    command: blueprintCommandFor(request.slug),
+  });
+}
+
+export async function handleCompileChapterSse(
+  raw: unknown,
+  coursesRoot: string,
+  res: ServerResponse,
+): Promise<void> {
+  const input = (raw ?? {}) as {
+    slug?: unknown;
+    chapterId?: unknown;
+    learnerContext?: unknown;
+  };
+  const slug = typeof input.slug === "string" ? input.slug : "";
+  const chapterId = BookEntityIdSchema.safeParse(input.chapterId);
+  const lookup = await handleReadBook(slug, coursesRoot);
+  const book = lookup.body.book as BookBlueprint | null | undefined;
+  if (!book) {
+    send(
+      res,
+      lookup.status === 200
+        ? { status: 404, body: { error: `courses/${slug}/book.json does not exist.` } }
+        : lookup,
+    );
+    return;
+  }
+  const chapter = book.chapters.find((c) => c.id === chapterId.data);
+  if (!chapter) {
+    send(res, { status: 404, body: { error: "That chapter is not in the syllabus." } });
+    return;
+  }
+
+  const relDir = `courses/${slug}/chapters/${chapter.id}`;
+  const dir = path.join(coursesRoot, slug, "chapters", chapter.id);
+  await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(
+    path.join(dir, "learner-context.json"),
+    `${JSON.stringify(input.learnerContext ?? {}, null, 2)}\n`,
+    "utf8",
+  );
+  sendHandoff(res, {
+    slug,
+    subject: `Chapter ${chapter.order}: ${chapter.title}`,
+    stagedPath: `${relDir}/learner-context.json`,
+    artifactPath: `${relDir}/manifest.json`,
+    artifactReady: chapter.status === "ready",
+    command: chapterCommandFor(slug, chapter.id),
+  });
 }
 
 export async function handleCompileCourseSse(
@@ -774,11 +1013,44 @@ export function courseBridgePlugin(coursesRoot: string): Plugin {
   return {
     name: "atelier-course-bridge",
     configureServer(server) {
+      // courses/ sits outside the Vite root, so without this Vite never sees newly
+      // compiled files and import.meta.glob keeps serving the old course list.
+      server.watcher.add(path.resolve(coursesRoot));
       server.middlewares.use(async (req, res, next) => {
         const url = new URL(req.url ?? "/", "http://localhost");
         try {
           if (url.pathname === "/api/courses" && req.method === "GET") {
             send(res, { status: 200, body: { courses: await listCourses(coursesRoot) } });
+            return;
+          }
+          if (url.pathname === "/api/book" && req.method === "GET") {
+            send(res, await handleReadBook(url.searchParams.get("slug") ?? "", coursesRoot));
+            return;
+          }
+          if (
+            req.method === "POST" &&
+            (url.pathname === "/api/book" ||
+              url.pathname === "/api/book/compile" ||
+              url.pathname === "/api/book/compile-chapter")
+          ) {
+            let raw: unknown;
+            try {
+              raw = JSON.parse(await readBody(req));
+            } catch (err) {
+              const tooLarge = err instanceof Error && err.message === "payload-too-large";
+              send(res, {
+                status: tooLarge ? 413 : 400,
+                body: { error: tooLarge ? "payload-too-large" : "invalid-json" },
+              });
+              return;
+            }
+            if (url.pathname === "/api/book") {
+              send(res, await handleSaveBook(raw, coursesRoot));
+            } else if (url.pathname === "/api/book/compile") {
+              await handleCompileBlueprintSse(raw, coursesRoot, res);
+            } else {
+              await handleCompileChapterSse(raw, coursesRoot, res);
+            }
             return;
           }
           if (url.pathname === "/api/courses" && req.method === "DELETE") {

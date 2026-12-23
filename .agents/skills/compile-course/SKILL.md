@@ -21,3 +21,20 @@ Follow these 5 deterministic steps whenever compiling a course into `courses/<sl
 5. **Validation & Multi-Theme Visual QA:**
    - Run `pnpm check` until zero TypeScript or Zod schema errors remain.
    - Invoke the `verify-course` skill to inspect the rendered course in all three design languages (`editorial`, `instrument`, `spatial`).
+
+## Interactive Books (`request.format: "book"`)
+
+Books compile in two separate steps. Never compile a whole book at once, and never write `manifest.json` at the course root of a book. Schemas live in `packages/schema/src/index.ts`; `packages/schema/fixtures/retrieval-foundations/` is a complete valid example.
+
+**Draft the syllabus** (when asked to draft `courses/<slug>/book.json`):
+
+1. Read `request.json` and write only `book.json` (`BookBlueprintSchema`), with every chapter `status: "planned"`. Copy the request unchanged.
+2. Plan about one chapter per study week, 3–7 lessons per chapter, and 3–5 milestones per project. Chapters plus projects must fit within `days * minutesPerDay`.
+3. Stop there. The learner edits the outline before any chapter is compiled.
+
+**Compile one chapter** (when asked to compile chapter `<chapterId>` of `book.json`):
+
+1. Read that chapter's outline and, if present, `chapters/<chapterId>/learner-context.json`. Open with retrieval on its `weakSpots`, confront its `misconceptions`, skip its `masteredConcepts`, and match its `explanationDepth`.
+2. Follow steps 2, 4, and 5 above, writing only `chapters/<chapterId>/manifest.json` (`ChapterManifestSchema`) and `chapters/<chapterId>/widgets/*.tsx`. Add `chapterSources` to the book's sources.
+3. Create one unpruned node per lesson outline, reusing its `id` exactly. Prerequisites stay within the chapter, `dayIndex` restarts at 1, and node ids never contain `::`.
+4. Set the chapter's `status` to `"ready"` in `book.json`.

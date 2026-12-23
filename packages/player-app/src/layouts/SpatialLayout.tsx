@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { bookNeighbors } from "./BookTree";
 import type { ShellLayoutProps } from "./types";
 
 const NODE_WIDTH = 276;
@@ -87,6 +88,7 @@ export function SpatialLayout({
   onSelectNode,
   topSlot,
   footerSlot,
+  book,
 }: ShellLayoutProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const [expandedNodeId, setExpandedNodeId] = useState<string | null>(activeNodeId);
@@ -121,6 +123,14 @@ export function SpatialLayout({
       setExpandedNodeId(activeNodeId);
     }
   }, [activeNodeId]);
+
+  // A book has two map levels: its chapters, and the lessons of one chapter.
+  const viewKey = book
+    ? book.overviewOpen
+      ? "overview"
+      : book.activeChapterId
+    : "course";
+  const activeChapter = book?.chapters.find((c) => c.id === book.activeChapterId);
 
   const panRef = useRef<{
     pointerId: number;
@@ -239,7 +249,7 @@ export function SpatialLayout({
     return Math.max(108, Math.ceil(maxBottom + 16));
   }, []);
 
-  const fitCanvas = useCallback(() => {
+  const fitCanvas = useCallback((sheetOpen: boolean) => {
     const el = viewportRef.current;
     const safeTop = getSafeTop();
     if (!el || nodes.length === 0) {
@@ -254,7 +264,7 @@ export function SpatialLayout({
     const dagW = Math.max(320, maxX - minX);
     const dagH = Math.max(200, maxY - minY);
     const rect = el.getBoundingClientRect();
-    const usableW = expandedNodeId
+    const usableW = sheetOpen
       ? Math.max(280, rect.width - Math.min(760, rect.width - 24) - 48)
       : rect.width - 96;
     const scale = Math.min(
@@ -270,7 +280,7 @@ export function SpatialLayout({
         minY * scale,
     );
     setTransform({ x, y, scale: Number(scale.toFixed(2)) });
-  }, [expandedNodeId, getSafeTop, nodes, resolvedPosition]);
+  }, [getSafeTop, nodes, resolvedPosition]);
 
   const panNodeIntoView = useCallback(
     (nodeId: string, scaleOverride?: number) => {
@@ -295,22 +305,31 @@ export function SpatialLayout({
   const focusNode = useCallback(
     (nodeId: string) => {
       onSelectNode(nodeId);
+      if (nodeMap.get(nodeId)?.opensLevel) return;
       setExpandedNodeId(nodeId);
       panNodeIntoView(nodeId);
     },
-    [onSelectNode, panNodeIntoView],
+    [nodeMap, onSelectNode, panNodeIntoView],
   );
 
-  const didInitialPositionRef = useRef(false);
+  // Frame the map on first render, and again whenever a book changes level.
+  const positionedViewRef = useRef<string | null>(null);
   useEffect(() => {
-    if (didInitialPositionRef.current) return;
-    didInitialPositionRef.current = true;
-    if (expandedNodeId) {
-      panNodeIntoView(expandedNodeId, 0.88);
-    } else {
-      fitCanvas();
+    if (positionedViewRef.current === viewKey) return;
+    const changedLevel = positionedViewRef.current !== null;
+    positionedViewRef.current = viewKey;
+    if (changedLevel) {
+      setActiveFilter("all");
+      setSearchQuery("");
+      setExpandedNodeId(activeNodeId || null);
     }
-  }, [expandedNodeId, fitCanvas, panNodeIntoView]);
+    const target = changedLevel ? activeNodeId : expandedNodeId;
+    if (target) {
+      panNodeIntoView(target, 0.88);
+    } else {
+      fitCanvas(false);
+    }
+  }, [activeNodeId, expandedNodeId, fitCanvas, panNodeIntoView, viewKey]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -433,11 +452,7 @@ export function SpatialLayout({
 
     if (event.ctrlKey || event.metaKey) {
       event.preventDefault();
-      const delta = event.deltaY < 0 ? 0.08 : -0.08;
-      setTransform((prev) => ({
-        ...prev,
-        scale: Number(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, prev.scale + delta)).toFixed(2)),
-      }));
+      zoomBy(event.deltaY < 0 ? 0.08 : -0.08);
     } else {
       setTransform((prev) => ({
         ...prev,
@@ -448,6 +463,10 @@ export function SpatialLayout({
   };
 
   const zoomBy = (delta: number) => {
+    if (delta < 0 && transform.scale <= MIN_ZOOM && book && !book.overviewOpen) {
+      book.onOpenOverview();
+      return;
+    }
     setTransform((prev) => ({
       ...prev,
       scale: Number(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, prev.scale + delta)).toFixed(2)),
@@ -458,11 +477,19 @@ export function SpatialLayout({
     ? nodes.findIndex((n) => n.id === expandedNodeId)
     : -1;
   const expandedNode = expandedIndex >= 0 ? nodes[expandedIndex] : null;
-  const prevExpandedNode = expandedIndex > 0 ? nodes[expandedIndex - 1] : null;
-  const nextExpandedNode =
-    expandedIndex >= 0 && expandedIndex < nodes.length - 1
+  const bookSteps = book && expandedNode ? bookNeighbors(book) : null;
+  const prevExpanded = bookSteps
+    ? bookSteps.prev && { id: bookSteps.prev.key, code: bookSteps.prev.code }
+    : expandedIndex > 0
+      ? nodes[expandedIndex - 1]
+      : null;
+  const nextExpanded = bookSteps
+    ? bookSteps.next && { id: bookSteps.next.key, code: bookSteps.next.code }
+    : expandedIndex >= 0
       ? nodes[expandedIndex + 1]
       : null;
+  const openStep = (id: string) =>
+    nodeMap.has(id) ? focusNode(id) : book?.onOpen(id);
   const hasCustomPositions = Object.keys(customPositions).length > 0;
 
   return (
@@ -488,6 +515,26 @@ export function SpatialLayout({
           <div className="al-spatial__header-row">
             <div>
               <div className="al-spatial__kicker">ATELIER // SPATIAL STUDIO</div>
+              {book ? (
+                <nav className="al-spatial__crumbs" aria-label="Book level">
+                  <button
+                    type="button"
+                    className="al-spatial__crumb"
+                    aria-current={book.overviewOpen ? "page" : undefined}
+                    onClick={book.onOpenOverview}
+                  >
+                    Book Overview
+                  </button>
+                  {!book.overviewOpen && activeChapter ? (
+                    <>
+                      <span aria-hidden="true">/</span>
+                      <span className="al-spatial__crumb" aria-current="page">
+                        {activeChapter.code} {activeChapter.title}
+                      </span>
+                    </>
+                  ) : null}
+                </nav>
+              ) : null}
               <h1 className="al-spatial__title">{courseTitle}</h1>
               <p className="al-spatial__subtitle">
                 {courseSubtitle} ·{" "}
@@ -646,7 +693,7 @@ export function SpatialLayout({
                 type="button"
                 className="al-spatial__card"
                 data-mastery={masteryStatus}
-                aria-expanded={isExpanded}
+                aria-expanded={node.opensLevel ? undefined : isExpanded}
                 onPointerDown={(e) => handleNodePointerDown(e, node)}
                 onPointerMove={handleNodePointerMove}
                 onPointerUp={finishNodeDrag}
@@ -686,6 +733,16 @@ export function SpatialLayout({
                 </div>
                 <div className="al-spatial__card-title">{node.title}</div>
                 <div className="al-spatial__card-sub">{node.subtitle}</div>
+                {node.progress ? (
+                  <div className="al-spatial__card-progress">
+                    <span className="al-book-bar" aria-hidden="true">
+                      <span style={{ width: `${node.progress.percent}%` }} />
+                    </span>
+                    <span className="al-tabular">
+                      {node.progress.mastered}/{node.progress.total}
+                    </span>
+                  </div>
+                ) : null}
                 <div className="al-spatial__card-foot">
                   <span
                     className="al-spatial__mastery-dot-wrap"
@@ -752,22 +809,22 @@ export function SpatialLayout({
               ))}
             </div>
             <div className="al-spatial__sheet-actions">
-              {prevExpandedNode ? (
+              {prevExpanded ? (
                 <button
                   type="button"
                   className="al-spatial__hud-btn"
-                  onClick={() => focusNode(prevExpandedNode.id)}
+                  onClick={() => openStep(prevExpanded.id)}
                 >
-                  ← {prevExpandedNode.code}
+                  ← {prevExpanded.code}
                 </button>
               ) : null}
-              {nextExpandedNode ? (
+              {nextExpanded ? (
                 <button
                   type="button"
                   className="al-spatial__hud-btn"
-                  onClick={() => focusNode(nextExpandedNode.id)}
+                  onClick={() => openStep(nextExpanded.id)}
                 >
-                  {nextExpandedNode.code} →
+                  {nextExpanded.code} →
                 </button>
               ) : null}
               <button
@@ -789,7 +846,7 @@ export function SpatialLayout({
             {expandedNode.stage ? (
               <div className="al-spatial__sheet-stage">{expandedNode.stage}</div>
             ) : null}
-            {footerSlot && expandedIndex === nodes.length - 1 ? (
+            {footerSlot && (book || expandedIndex === nodes.length - 1) ? (
               <div className="al-spatial__footer-slot">{footerSlot}</div>
             ) : null}
           </div>
@@ -825,7 +882,7 @@ export function SpatialLayout({
         <button
           type="button"
           className="al-spatial__hud-btn"
-          onClick={fitCanvas}
+          onClick={() => fitCanvas(expandedNodeId !== null)}
         >
           Fit DAG
         </button>

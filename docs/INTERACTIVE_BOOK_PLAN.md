@@ -1,0 +1,257 @@
+# Atelier Learn — Interactive Book & Multi-Week Track Plan
+
+**Purpose:** Self-contained engineering blueprint and live progress tracker for expanding Atelier Learn from short Study Sprints (4–9 nodes, 1–5 days) to **Interactive Books / Multi-Week Tracks** (System Design, Data Structures & Algorithms, LLMs, Production RAG, etc.) with worked examples, graduated exercise banks, multi-milestone local/in-browser capstones, and a persistent AI Book Mentor.
+
+---
+
+## How to Use This Document in a New Session
+
+1. **Read These Context Files First:**
+   - [`AGENTS.md`](../AGENTS.md) — Agent constitution, commands, and operational boundaries.
+   - [`STYLE_GUIDE.md`](../STYLE_GUIDE.md) — Mandatory **Warm Archival Atelier** palette/typography rules, Drafting `A` monogram, and unified non-studio App Shell vs. Workshop-only mode switching.
+   - [`docs/FEATURES.md`](./FEATURES.md) — Complete catalog of everything already built (Phases 1–4).
+2. **Check the Master Progress Tracker below** to find the next `[ ]` (Not Started) or `[~]` (In Progress) task and read the latest entry in **Session Handoff Log**.
+3. **Respect Operational Boundaries:**
+   - **ASK FIRST** before modifying `packages/schema/` contracts or adding external runtime dependencies (e.g., lazy Pyodide WASM).
+   - **NEVER** invoke mutating/write tools on connected MCP servers or linked local learner workspaces.
+   - **ALWAYS** validate with `pnpm check`, `pnpm test:run`, `cargo test --manifest-path src-tauri/Cargo.toml`, and browser visual verification across Light/Dark + App Shell + Editorial/Instrument/Spatial workshop modes.
+4. **Update Progress Before Ending Your Session:**
+   - Mark completed tasks `[x]` (or `[~]` if partial), update the **Master Progress Tracker** table, and append a dated entry to the **Session Handoff Log** with files changed, verification results, and the exact next task ID.
+
+---
+
+## Locked-In Product Decisions
+
+All decisions below were confirmed before planning and should be treated as firm requirements unless explicitly changed by the user:
+
+- **Unified Core Domain:** Serves **DSA / Coding Drills** and **System Design / LLMs / RAG** equally—no separate product silos.
+- **Backwards Compatibility:** Existing single-manifest Sprint courses (`courses/<slug>/manifest.json`) remain 100% supported alongside multi-chapter Interactive Books (`courses/<slug>/book.json`).
+- **2-Step Syllabus-First JIT Compilation:**
+  1. Generate an **editable Book Blueprint (`book.json`)** first (~20–30s) so the learner can prune, reorder, add chapters/lessons, or attach local sources per chapter.
+  2. Approve & compile **Chapter 1** immediately; compile **Chapters 2..N** Just-In-Time (on demand or in the background at ~70% completion of Chapter $N-1$), injecting the learner’s `learnerProfile` telemetry to adapt future chapters.
+- **Dual Code Execution Model:**
+  - **In-browser:** Zero-dep TypeScript/JSON/pattern assertions (existing) + **lazy-loaded Python Pyodide WASM** worker (loaded only when a Python exercise runs) for DSA, NumPy/vector math, and RAG chunking/BM25 drills.
+  - **Local Workspace Projects:** Desktop Studio & Vite Dev can bind a milestone capstone to a real local folder / git repo, run allowlisted test suites (`pytest`, `vitest`, `cargo test`, `go test`, `npm test`) confined to that folder, and run read-only AI `git diff` reviews against the milestone rubric.
+- **Persistent Collapsible AI Book Mentor:**
+  - Lives as a persistent collapsible right-hand sidebar (`M` hotkey) across all lessons and capstones across Editorial, Instrument, and Spatial.
+  - Sees live prose, citations (`[OVR]`/`[STALE]`), live simulation parameters, current code buffer, failing assertions, and cross-chapter `learnerProfile`.
+  - Supports 4 explicit stances (**Socratic Guide**, **Explain / Analogize**, **Review My Work**, **Generate Bonus Exercise**) and can **save generated bonus exercises directly into the lesson** (persisted, removable, included in Progress Backup JSON & Spaced Review).
+- **Unified Design Language:** Follow [`STYLE_GUIDE.md`](../STYLE_GUIDE.md) strictly—one Warm Archival Atelier palette & typography across all screens; layout mode switching (`1`/`2`/`3`) only inside Workshops, never on `/`, `/new`, or `/settings`.
+
+---
+
+## Target Architecture & Storage Layout
+
+### On-Disk Book Structure
+```text
+courses/<slug>/
+├── request.json                     # CourseRequest (format: "sprint" | "book")
+├── book.json                        # BookBlueprint: syllabus, chapter DAG, inline milestone projects
+└── chapters/
+    ├── ch-01-foundations/
+    │   ├── manifest.json            # Standard ChapterManifest (nodes, citations, calibration)
+    │   ├── learner-context.json     # Git-ignored compile input written by the dev bridge
+    │   └── widgets/*.tsx            # Chapter-scoped interactive TSX simulations
+    └── ch-02-hybrid-retrieval/      # status: "planned" -> compiled JIT
+```
+
+### Planned Schema Additions *(Ask User Before Editing `packages/schema/`)*
+1. **`CourseRequestSchema`:** Add `format: z.enum(["sprint", "book"]).default("sprint")`; raise `timeBudget.days` max from `60` to `84` (12 weeks).
+2. **`BookBlueprintSchema` (`book.json`):**
+   - `version: "1.0"`, `compiledAt`, `request`, `chapters[]` (`id`, `order`, `title`, `summary`, `estimatedMinutes`, `prerequisites`, `status: "planned" | "compiling" | "ready"`, `lessonOutlines[]`, `plannedVisualizers[]`, `chapterSources?`), `projects[]` (`id`, `title`, `unlocksAfterChapterId`, `estimatedMinutes`, `brief`, `supportsLocalWorkspace`, `milestones[]`).
+3. **New `LessonBlockSchema` Variants:**
+   - `worked-example`: `title`, `language?`, `code?`, `steps[]` (`title`, `explanation`, `highlightLines[]`, `stateRows: Record<string, string>[]`, `callout?`).
+   - `exercise-set`: `title`, `exercises[]` (`id`, `difficulty: "warmup" | "core" | "edge-case" | "interview-twist"`, `runtime`, `prompt`, `starterCode`, `visibleTests`, `hiddenTests`, `complexityHint?`, `hintLadder`, `referenceSolution`).
+   - `design-drill`: `title`, `scenario`, `estimator?` (`inputs[]` with `min`/`max`/`step`/`unit`, `formulas[]` with expected sanity bounds), `decisionCards[]` (`id`, `prompt`, `options[]` with `tradeOffs`, `failureModes`, `latencyImpact`, `costImpact`, `recommended`).
+4. **Persisted Learner Extensions (`persistence.ts` & SQLite migration `0002_books.sql`):**
+   - `learnerProfile`: per-book mastered concepts, recurring misconceptions, preferred explanation depth (editable by learner).
+   - `savedBonusBlocks`: `Record<string, LessonBlock[]>` keyed by `chapterId::nodeId` for AI-generated exercises saved into a lesson.
+   - `projectWorkspaces`: `Record<string, { localPath?: string; milestoneResults: Record<string, ...>; notes: string }>`.
+
+---
+
+## Master Progress Tracker
+
+**Legend:** `[ ]` Not Started · `[~]` In Progress · `[x]` Done · `[!]` Blocked
+
+| Phase | Title | Status | Tasks Done | Last Updated | Notes |
+|---|---|---:|---:|---|---|
+| **Phase A** | Book Data Model, 2-Step Syllabus Intake & Multi-Chapter Shell | `[x]` | 6 / 6 | 2026-12-23 | Schema approved by user; projects live inline in `book.json`. |
+| **Phase B** | Unified Book Primitives (Worked Example, Exercise Bank, Design Drill, Lazy Pyodide) | `[ ]` | 0 / 5 | — | Confirm lazy Pyodide dependency strategy before B4. |
+| **Phase C** | Multi-Milestone Capstone Projects & Local Workspace Integration | `[ ]` | 0 / 4 | — | Depends on Phase A (`book.json` projects). |
+| **Phase D** | Persistent Collapsible AI Book Mentor + Saved Bonus Exercises | `[ ]` | 0 / 5 | — | Can run before or after Phase B. |
+| **Phase E** | Flagship Reference Interactive Books, Skills & Static Book Export | `[ ]` | 0 / 4 | — | Final integration & reference proof across DSA + LLM/RAG. |
+
+---
+
+## Detailed Phase Checklists
+
+### Phase A — Book Data Model, 2-Step Syllabus Intake & Multi-Chapter Player Shell
+*Prerequisites: User approval on `packages/schema/` + `src-tauri/src/manifest_schema.rs` additions.*
+
+- [x] **A1 · Extend Zod & Rust Schemas for Books**
+  - **Files:** `packages/schema/src/index.ts`, `src-tauri/src/manifest_schema.rs`, `scripts/validate-courses.ts`
+  - **Scope:** Add `format: "sprint" | "book"` (default `"sprint"`), `BookBlueprintSchema`, `ChapterManifestSchema`, `MilestoneProjectSchema`, and extend `validate-courses.ts` to validate both `manifest.json` sprints and `book.json` + `chapters/*/manifest.json` books.
+  - **Acceptance:** `pnpm check` and `cargo test` validate existing sprints with zero regressions plus a valid book fixture.
+  - **Notes:** Projects are inline in `book.json` (user decision), so there is no `projects/` folder. The 84-day limit applies to books only; sprints stay at 60. Cross-field rules live in `validateBookBlueprintSemantics` (TS) and `validate_blueprint_semantics` (Rust); change both together. Shared fixture: `packages/schema/fixtures/retrieval-foundations/`.
+
+- [x] **A2 · Book Registry & Multi-Chapter Persistence**
+  - **Files:** `packages/player-app/src/runtime/courseRegistry.ts`, `packages/player-app/src/runtime/persistence.ts`, `src-tauri/migrations/0002_books.sql`, `src-tauri/src/lib.rs`
+  - **Scope:** Discover `courses/*/book.json` alongside `manifest.json` in Vite glob + Desktop `$APPDATA` + Static catalog; track `activeChapterId`, per-chapter mastery, `learnerProfile`, and `savedBonusBlocks`.
+  - **Acceptance:** Loading a book resolves its blueprint and lazily loads compiled chapter manifests & widgets (`chapters/<chId>/widgets/*.tsx`).
+  - **Notes:** One `PersistedCourseState` per book, with lesson ids namespaced `chapterId::lessonId`. Chapter status is always derived from disk. `projectWorkspaces` is not in `0002_books.sql`; add it in a `0003` migration in Phase C.
+
+- [x] **A3 · 2-Step Syllabus Builder in `/new`**
+  - **Files:** `packages/player-app/src/pages/new/NewCoursePage.tsx`, `packages/player-app/src/pages/new/SyllabusEditor.tsx` (new), `packages/player-app/src/intake/request.ts`
+  - **Scope:** Add **Study Sprint vs. Interactive Book** selector on `/new` (unified App Shell styling per `STYLE_GUIDE.md`). Step 1 generates/loads an editable `book.json` outline (reorder, rename, delete, add chapters/lessons, attach per-chapter local sources, edit milestone projects). Step 2 saves `book.json` and triggers Chapter 1 compilation.
+  - **Acceptance:** Learner can configure a 4-week book, edit the generated syllabus, save `book.json`, and launch Chapter 1 compile.
+  - **Notes:** `SyllabusStep.tsx` owns the flow and `intake/syllabus.ts` holds the pure edit operations. Unsaved edits persist in localStorage. A blank outline works without any AI provider.
+
+- [x] **A4 · Two-Phase JIT Adaptive Compiler (Tauri + Vite Bridge)**
+  - **Files:** `src-tauri/src/compiler.rs`, `src-tauri/src/lib.rs`, `packages/player-app/src/server/courseBridge.ts`, `packages/player-app/src/platform/compiler.ts`
+  - **Scope:** Add `compile_book_blueprint` and `compile_book_chapter` (enforcing `ReadOnlyMcpPermissionHandler` and confining writes to `courses/<slug>/`). Inject `learnerProfile` + prior chapter mastery/weak spots into Chapter $N$ prompts. Offer background pre-compile of Chapter $N+1$ when Chapter $N$ hits ≥70% mastery.
+  - **Acceptance:** Rust unit tests verify blueprint compile, chapter compile with learner-profile injection, and self-healing validation.
+  - **Notes:** All pipelines share `run_compile_job`. A chapter session can only write inside its own `chapters/<id>/`. The Vite bridge has no model access, so it stages inputs and returns a harness command.
+
+- [x] **A5 · Book-Scale Navigation Across All 3 Workshop Layouts**
+  - **Files:** `packages/player-app/src/layouts/EditorialLayout.tsx`, `packages/player-app/src/layouts/InstrumentLayout.tsx`, `packages/player-app/src/layouts/SpatialLayout.tsx`, `packages/player-app/src/pages/course/CoursePlayerPage.tsx`
+  - **Scope:**
+    - **Editorial:** Collapsible Book TOC sidebar (Chapters → Lessons → Projects) + single-lesson/chapter pagination (`← Prev` / `Next →`) instead of rendering 40 lessons in one DOM.
+    - **Instrument:** Collapsible `Chapter → Lesson` tree in the 240px left rail + `"Unsolved / Weak Spots"` filter.
+    - **Spatial:** 2-level semantic zoom — Macro **Book DAG** (Chapters + Projects with mastery bars) → click/zoom into Chapter **Lesson DAG** with `Book Overview / Ch XX` breadcrumb.
+  - **Acceptance:** All 3 modes stay on Warm Archival Atelier tokens, switch cleanly mid-book without losing state, and handle `"planned"` chapters with an inline **"Compile Chapter"** CTA.
+  - **Notes:** Each chapter is presented to the existing runtime as a `CourseManifest` (`toChapterCourseManifest`). Projects are read-only briefs until C1.
+
+- [x] **A6 · Phase A Verification & Browser Audit**
+  - **Scope:** Unit/integration tests for book schema, syllabus editing, JIT chapter unlock, and 3-layout book navigation; run `pnpm check`, `pnpm test:run`, `cargo test`, and browser visual check in Light & Dark modes.
+  - **Notes:** Browser-checked in light and dark across all three studios, plus 390px and 1300px widths. The Tauri desktop app itself was not launched; its commands are covered by Rust tests and mocked IPC only.
+
+---
+
+### Phase B — Unified Interactive Book Primitives (DSA + System Design / LLM / RAG)
+*Prerequisites: User approval on new `LessonBlockSchema` variants and lazy Pyodide loading approach.*
+
+- [ ] **B1 · Schema & Runtime Registration for New Book Blocks**
+  - **Files:** `packages/schema/src/index.ts`, `src-tauri/src/manifest_schema.rs`, `packages/player-app/src/pages/course/CoursePlayerPage.tsx`
+  - **Scope:** Add `worked-example`, `exercise-set`, and `design-drill` to `LessonBlockSchema` (TS + Rust) and route them into narrative/stage slots cleanly across Editorial, Instrument, and Spatial.
+  - **Notes:** _—_
+
+- [ ] **B2 · `WorkedExampleStepper` Primitive**
+  - **Files:** `packages/ui-primitives/src/components/WorkedExampleStepper.tsx` (new), `packages/ui-primitives/src/styles/primitives.css`, `packages/ui-primitives/src/index.ts`
+  - **Scope:** Interactive `Step 1 / N` stepper synchronizing prose explanation, syntax-highlighted `CodeSnippet` (`highlightLines` + `annotations`), and a tabular state/trace table (pointers, heap, DP matrix, attention weights, or system hop trace) with keyboard `←`/`→` stepping.
+  - **Notes:** _—_
+
+- [ ] **B3 · `ExerciseSet` Graduated Practice Bank**
+  - **Files:** `packages/ui-primitives/src/components/ExerciseSet.tsx` (new), `packages/player-app/src/pages/course/ExerciseSetBlock.tsx` (new)
+  - **Scope:** Tabbed/stacked multi-problem drill bank (`Warmup`, `Core`, `Edge Case`, `Interview Twist`) backed by `sandboxRunner.ts`, supporting visible + hidden test cases, complexity/invariant callouts, gated reference diffs, per-problem completion pills, and a **"Generate 1 more variation"** hook into the AI Mentor.
+  - **Notes:** _—_
+
+- [ ] **B4 · Lazy In-Browser Python (`python-pyodide`) Worker Runner**
+  - **Files:** `packages/player-app/src/pages/course/sandboxRunner.ts`, `packages/player-app/src/pages/course/pyodideWorker.ts` (new)
+  - **Scope:** Lazy-load Pyodide inside an isolated Web Worker *only* when a `python-pyodide` sandbox/exercise runs (zero bundle impact for non-Python courses), with timeout guard and structured pass/fail assertion reporting.
+  - **Notes:** _—_
+
+- [ ] **B5 · `DesignDrill` Capacity Estimator & Architecture Decision Matrix**
+  - **Files:** `packages/ui-primitives/src/components/DesignDrill.tsx` (new), `packages/player-app/src/pages/course/DesignDrillBlock.tsx` (new)
+  - **Scope:** Combine scrubbable back-of-the-envelope capacity math (QPS, token/payload size, embedding dim, replication → live tabular RAM/bandwidth/cost sanity checks) with architecture trade-off cards (revealing failure modes, latency/cost impact, and rubric feedback). Add focused unit tests + browser visual audit.
+  - **Notes:** _—_
+
+---
+
+### Phase C — Multi-Milestone Capstone Projects & Local Workspace Integration
+*Prerequisites: Phase A (`book.json` projects list).*
+
+- [ ] **C1 · Multi-Project Book Hub & Milestone Workspace UI**
+  - **Files:** `packages/player-app/src/pages/course/CapstoneView.tsx`, `packages/player-app/src/pages/course/ProjectWorkspaceView.tsx` (new)
+  - **Scope:** Support 1..N milestone projects per book (unlocked per chapter, viewable anytime), each with 3–5 structured milestones (brief, starter files/templates, acceptance checks, architecture notes, rubric checklist).
+  - **Notes:** _—_
+
+- [ ] **C2 · Confined Local Workspace Binding & Allowlisted Test Runner**
+  - **Files:** `src-tauri/src/project_workspace.rs` (new), `src-tauri/src/lib.rs`, `packages/player-app/src/server/courseBridge.ts`, `packages/player-app/src/platform/projectWorkspace.ts` (new)
+  - **Scope:** Allow linking a local folder/git repo (or scaffolding starter files into a chosen folder) and running strictly allowlisted test commands (`pytest`, `vitest`, `cargo test`, `go test`, `npm test`) confined to that directory with live output streaming into the milestone pass/fail status.
+  - **Notes:** _—_
+
+- [ ] **C3 · Read-Only `git diff` AI Milestone Audit**
+  - **Files:** `src-tauri/src/project_workspace.rs`, `src-tauri/src/compiler.rs`, `packages/player-app/src/pages/course/ProjectWorkspaceView.tsx`
+  - **Scope:** Collect confined `git diff` / changed source files from the linked workspace (read-only, capped size) and send to the AI Mentor for structured rubric + complexity + edge-case feedback.
+  - **Notes:** _—_
+
+- [ ] **C4 · Phase C Tests & Security Audit**
+  - **Scope:** Rust + Vitest tests verifying path confinement, command allowlist enforcement (rejecting arbitrary shell injection), milestone persistence, and browser audit.
+  - **Notes:** _—_
+
+---
+
+### Phase D — Persistent Collapsible AI Book Mentor + Saved Bonus Exercises
+*Prerequisites: Can be built right after Phase A (or after Phase B so generated bonus exercises can also emit `worked-example` / `exercise-set` / `design-drill`).*
+
+- [ ] **D1 · Persistent Collapsible Right-Hand Mentor Sidebar**
+  - **Files:** `packages/player-app/src/pages/course/MentorSidebar.tsx` (new), `packages/player-app/src/pages/course/CoursePlayerPage.tsx`, `packages/player-app/src/styles/course.css`
+  - **Scope:** Replace/promote the toolbar `Ask Tutor` drawer into a persistent collapsible right-hand Mentor panel (`M` hotkey + top/toolbar toggle) adapting cleanly across Editorial, Instrument, and Spatial (never overlapping canvases or clipping mobile viewports).
+  - **Notes:** _—_
+
+- [ ] **D2 · Live Context Bridge (Code Buffer, Test Failures & Sim State)**
+  - **Files:** `packages/player-app/src/runtime/CourseRuntimeContext.tsx`, `packages/player-app/src/pages/course/nodeTutor.ts`, `src-tauri/src/compiler.rs`
+  - **Scope:** Automatically attach active lesson prose, `[OVR]`/`[STALE]` citations, live simulation params, current sandbox/exercise code draft, latest failing assertion output, and active project milestone to every Mentor turn (both Desktop live AI and offline grounded fallback).
+  - **Notes:** _—_
+
+- [ ] **D3 · 4 Pedagogical Stances & Cross-Chapter `learnerProfile`**
+  - **Files:** `packages/player-app/src/pages/course/MentorSidebar.tsx`, `packages/player-app/src/runtime/persistence.ts`, `src-tauri/src/compiler.rs`
+  - **Scope:** Add stance selector (`Socratic Guide`, `Explain / Analogize`, `Review My Work`, `Generate Exercise`) and a transparent, learner-editable **"Mentor Memory (`learnerProfile`)"** panel tracking mastered concepts and recurring misconceptions across chapters.
+  - **Notes:** _—_
+
+- [ ] **D4 · Save Generated Bonus Exercises Into Lessons**
+  - **Files:** `packages/player-app/src/pages/course/MentorSidebar.tsx`, `packages/player-app/src/pages/course/CoursePlayerPage.tsx`, `packages/player-app/src/runtime/CourseRuntimeContext.tsx`, `packages/player-app/src/runtime/progressBackup.ts`
+  - **Scope:** Validate AI-generated exercises against `LessonBlockSchema`, preview them interactively inside the Mentor panel, and provide a **"Save to Lesson"** button that persists them into `savedBonusBlocks[nodeId]`, renders them inline with a subtle `AI PRACTICE` badge + remove button, and includes them in Progress Backup JSON and Spaced Review.
+  - **Notes:** _—_
+
+- [ ] **D5 · Phase D Verification & Browser Audit**
+  - **Scope:** Vitest + Rust unit tests covering stance prompts, schema validation of generated exercises, saving/removing bonus blocks, and Progress Backup round-trip; visual audit across all 3 workshop modes.
+  - **Notes:** _—_
+
+---
+
+### Phase E — Flagship Reference Interactive Books, Compiler Skills & Static Book Export
+*Prerequisites: Phases A–D complete.*
+
+- [ ] **E1 · Upgrade `.agents/skills/` for Interactive Books**
+  - **Files:** `.agents/skills/compile-course/SKILL.md`, `.agents/skills/learning-modes/SKILL.md`, `.agents/skills/interactive-visuals/SKILL.md`
+  - **Scope:** Document 2-step Book Blueprint + JIT Chapter compilation, `worked-example`, `exercise-set`, `design-drill`, and multi-milestone project authoring rules.
+  - **Notes:** _—_
+
+- [ ] **E2 · Flagship Book 1 — Algorithms & Data Structures (Visual Intuition to Mastery)**
+  - **Files:** `courses/dsa-visual-mastery/` (blueprint + compiled Ch 1 & Ch 2 + custom visualizers + Trie/Graph milestone projects)
+  - **Scope:** Prove Worked Example Steppers, graduated TypeScript/Python multi-test coding drills, and local workspace project templates.
+  - **Notes:** _—_
+
+- [ ] **E3 · Flagship Book 2 — Production LLMs & RAG Systems**
+  - **Files:** `courses/production-llm-rag/` (blueprint + compiled Ch 1 & Ch 2 + chunking/hybrid-retrieval visualizers + Eval Harness & Cited RAG milestone projects)
+  - **Scope:** Prove interactive capacity/cost `design-drill` blocks, failure-mode fault sandboxes, and real RAG evaluation projects.
+  - **Notes:** _—_
+
+- [ ] **E4 · Static Exporter & `.atelier` Archive Support for Multi-Chapter Books**
+  - **Files:** `src-tauri/src/static_exporter.rs`, `src-tauri/src/atelier_archive.rs`, `packages/player-app/src/pages/StaticAcademyHome.tsx`
+  - **Scope:** Bundle `book.json`, compiled `chapters/*/manifest.json`, chapter `widgets/*.js`, and `projects/*.json` cleanly in Static Team Academy exports and `.atelier` archives; run full `pnpm check`, `pnpm test:run`, `cargo test`, and browser QA.
+  - **Notes:** _—_
+
+---
+
+## Session Handoff Log
+
+*Append a new dated entry at the bottom whenever an agent completes work or hands off a session.*
+
+### 2026-12-22 — Initial Plan Created (Baseline Ready)
+- **Completed Prior Foundation:**
+  - Phases 1–4 of the core Atelier Learn improvements shipped (real `FaultSandbox` execution + reference diff, active-recall Spaced Review + Home inbox, live `.mcp.json` manager + enforced read-only MCP guardrails, Spatial docked architectural sheet + DAG filters + node dragging, schema `paramSpecs`, Daily Session mode + timer + Home Up Next, Citation-Grounded Node Tutor, Source Freshness & Drift Detection, local file drop-in, course management actions, Team Academy export presets, Progress JSON backup/restore).
+  - Brand & UX unification completed: single **Warm Archival Atelier** theme (`tokens.css`), unified non-studio App Shell (`/`, `/new`, `/settings`), workshop-only mode switching, optically centered Drafting `A` logo mark, and authoritative [`STYLE_GUIDE.md`](../STYLE_GUIDE.md), [`README.md`](../README.md), [`docs/FEATURES.md`](./FEATURES.md), and [`CHANGELOG.md`](../CHANGELOG.md).
+- **Baseline Health:** `pnpm check` clean · `pnpm test:run` 64/64 passing · `cargo test` 32/32 passing.
+- **Recommended Next Step:** Start **Phase A (Task A1)** — ask the user to confirm the `packages/schema/` + `src-tauri/src/manifest_schema.rs` additions for `format: "sprint" | "book"` and `BookBlueprintSchema`, then implement A1–A6.
+
+### 2026-12-23 — Phase A Complete (A1–A6)
+- **Shipped:** book schemas (TS + Rust), registry and persistence, syllabus editor in `/new`, blueprint and chapter compilers with learner context, and book navigation in all three studios. See the notes on each task above for decisions that affect later phases.
+- **New files:** `src-tauri/src/books.rs`, `src-tauri/migrations/0002_books.sql`, `runtime/bookRuntime.ts`, `intake/syllabus.ts`, `layouts/BookTree.tsx`, `pages/course/{BookPlayer,BookProjectView,ChapterCompileControl}.tsx`, `pages/course/{bookNav,useBook}.ts`, `pages/course/lessonShellNodes.tsx`, `pages/new/{SyllabusStep,SyllabusEditor,CompileJobPanel}.tsx`.
+- **Also fixed:** Vite now watches `courses/`, so newly compiled files appear without a restart, and the write guardrail now rejects `..` paths.
+- **Not verified:** a live AI compile, and the packaged desktop app.
+- **Known limits:** books are left out of static export and `.atelier` archives until E4. `compile-course/SKILL.md` has a short books section so harness commands work; E1 still owns the full skill update.
+- **Verification:** `pnpm check` clean · `pnpm test:run` 82/82 · `cargo test` 40/40 · browser QA as noted in A6.
+- **Next:** Phase B (task B1). Ask the user to approve the new `LessonBlockSchema` variants first, and the lazy Pyodide approach before B4. Phase D can also start now.

@@ -1,6 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { CourseRequest } from "@atelier/schema";
+import type { BookBlueprint, CourseRequest } from "@atelier/schema";
 import { compileCommandFor } from "../intake/request";
+import type { LearnerContext } from "../runtime/bookRuntime";
 import { isDesktopRuntime, isStaticSiteMode } from "./runtime";
 
 export type CompilePhase =
@@ -70,6 +71,16 @@ export interface SaveRequestOutcome {
   message?: string;
 }
 
+export type SaveBookOutcome =
+  | { status: "saved"; book: BookBlueprint }
+  | { status: "error"; message: string };
+
+export interface ChapterCompileRequest {
+  slug: string;
+  chapterId: string;
+  learnerContext: LearnerContext;
+}
+
 export interface CompileHandle {
   cancel: () => void;
   done: Promise<void>;
@@ -86,6 +97,18 @@ export interface CompilerAdapter {
     request: CourseRequest,
     onEvent: (event: CompileEvent) => void,
   ): CompileHandle;
+  /** Drafts book.json only. Chapters compile separately, after the learner edits it. */
+  startBlueprintCompile(
+    request: CourseRequest,
+    onEvent: (event: CompileEvent) => void,
+  ): CompileHandle;
+  startChapterCompile(
+    chapter: ChapterCompileRequest,
+    onEvent: (event: CompileEvent) => void,
+  ): CompileHandle;
+  loadBookBlueprint(slug: string): Promise<BookBlueprint | null>;
+  /** Returns the saved book with chapter statuses reconciled against disk. */
+  saveBookBlueprint(book: BookBlueprint): Promise<SaveBookOutcome>;
 }
 
 export type TauriInvokeFn = <T>(
@@ -150,6 +173,57 @@ export class TauriCompilerAdapter implements CompilerAdapter {
     request: CourseRequest,
     onEvent: (event: CompileEvent) => void,
   ): CompileHandle {
+    return this.streamCompile("start_course_compile", request.slug, { request }, onEvent);
+  }
+
+  startBlueprintCompile(
+    request: CourseRequest,
+    onEvent: (event: CompileEvent) => void,
+  ): CompileHandle {
+    return this.streamCompile(
+      "compile_book_blueprint",
+      request.slug,
+      { request },
+      onEvent,
+    );
+  }
+
+  startChapterCompile(
+    chapter: ChapterCompileRequest,
+    onEvent: (event: CompileEvent) => void,
+  ): CompileHandle {
+    return this.streamCompile(
+      "compile_book_chapter",
+      chapter.slug,
+      { ...chapter },
+      onEvent,
+    );
+  }
+
+  loadBookBlueprint(slug: string): Promise<BookBlueprint | null> {
+    return this.invokeFn<BookBlueprint | null>("read_appdata_book", { slug });
+  }
+
+  async saveBookBlueprint(book: BookBlueprint): Promise<SaveBookOutcome> {
+    try {
+      return {
+        status: "saved",
+        book: await this.invokeFn<BookBlueprint>("save_book_blueprint", { book }),
+      };
+    } catch (err) {
+      return {
+        status: "error",
+        message: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  private streamCompile(
+    command: string,
+    slug: string,
+    args: Record<string, unknown>,
+    onEvent: (event: CompileEvent) => void,
+  ): CompileHandle {
     let cancelled = false;
     const channel = this.createChannel<CompileEvent>();
     channel.onmessage = (event) => {
@@ -158,14 +232,14 @@ export class TauriCompilerAdapter implements CompilerAdapter {
       }
     };
 
-    const done = this.invokeFn<void>("start_course_compile", {
-      request,
+    const done = this.invokeFn<void>(command, {
+      ...args,
       onEvent: channel,
     }).catch((err) => {
       if (!cancelled) {
         onEvent({
           kind: "failed",
-          slug: request.slug,
+          slug,
           error: err instanceof Error ? err.message : String(err),
           timestamp: new Date().toISOString(),
         });
@@ -176,7 +250,7 @@ export class TauriCompilerAdapter implements CompilerAdapter {
       cancel: () => {
         cancelled = true;
         void this.invokeFn<boolean>("cancel_course_compile", {
-          slug: request.slug,
+          slug,
         }).catch(() => undefined);
       },
       done,
@@ -258,6 +332,68 @@ export class ViteDevCompilerAdapter implements CompilerAdapter {
     request: CourseRequest,
     onEvent: (event: CompileEvent) => void,
   ): CompileHandle {
+    return this.streamCompile("/api/compile-course", request.slug, request, onEvent);
+  }
+
+  startBlueprintCompile(
+    request: CourseRequest,
+    onEvent: (event: CompileEvent) => void,
+  ): CompileHandle {
+    return this.streamCompile("/api/book/compile", request.slug, request, onEvent);
+  }
+
+  startChapterCompile(
+    chapter: ChapterCompileRequest,
+    onEvent: (event: CompileEvent) => void,
+  ): CompileHandle {
+    return this.streamCompile(
+      "/api/book/compile-chapter",
+      chapter.slug,
+      chapter,
+      onEvent,
+    );
+  }
+
+  async loadBookBlueprint(slug: string): Promise<BookBlueprint | null> {
+    const res = await fetch(`/api/book?slug=${encodeURIComponent(slug)}`);
+    if (!res.ok) return null;
+    return ((await res.json()) as { book?: BookBlueprint }).book ?? null;
+  }
+
+  async saveBookBlueprint(book: BookBlueprint): Promise<SaveBookOutcome> {
+    try {
+      const res = await fetch("/api/book", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(book),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        book?: BookBlueprint;
+        issues?: Array<{ path: string; message: string }>;
+        error?: string;
+      };
+      if (res.ok && body.book) return { status: "saved", book: body.book };
+      return {
+        status: "error",
+        message:
+          body.issues?.map((i) => i.message).join("; ") ||
+          body.error ||
+          `HTTP ${res.status}`,
+      };
+    } catch {
+      return {
+        status: "error",
+        message: "Disk bridge unreachable. Start it with `pnpm dev`.",
+      };
+    }
+  }
+
+  private streamCompile(
+    endpoint: string,
+    slug: string,
+    payload: unknown,
+    onEvent: (event: CompileEvent) => void,
+  ): CompileHandle {
     const controller = new AbortController();
 
     const dispatchJson = (raw: string) => {
@@ -273,20 +409,20 @@ export class ViteDevCompilerAdapter implements CompilerAdapter {
 
     const done = (async () => {
       try {
-        const res = await fetch("/api/compile-course", {
+        const res = await fetch(endpoint, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
             Accept: "text/event-stream",
           },
-          body: JSON.stringify(request),
+          body: JSON.stringify(payload),
           signal: controller.signal,
         });
 
         if (!res.ok) {
           onEvent({
             kind: "failed",
-            slug: request.slug,
+            slug,
             error: `Compile SSE endpoint returned HTTP ${res.status}`,
             timestamp: new Date().toISOString(),
           });
@@ -314,7 +450,7 @@ export class ViteDevCompilerAdapter implements CompilerAdapter {
         if (controller.signal.aborted) return;
         onEvent({
           kind: "failed",
-          slug: request.slug,
+          slug,
           error:
             err instanceof Error
               ? err.message
@@ -350,9 +486,41 @@ export class DisabledCompilerAdapter implements CompilerAdapter {
     request: CourseRequest,
     onEvent: (event: CompileEvent) => void,
   ): CompileHandle {
+    return this.reject(request.slug, onEvent);
+  }
+
+  startBlueprintCompile(
+    request: CourseRequest,
+    onEvent: (event: CompileEvent) => void,
+  ): CompileHandle {
+    return this.reject(request.slug, onEvent);
+  }
+
+  startChapterCompile(
+    chapter: ChapterCompileRequest,
+    onEvent: (event: CompileEvent) => void,
+  ): CompileHandle {
+    return this.reject(chapter.slug, onEvent);
+  }
+
+  async loadBookBlueprint(_slug: string): Promise<BookBlueprint | null> {
+    return null;
+  }
+
+  async saveBookBlueprint(_book: BookBlueprint): Promise<SaveBookOutcome> {
+    return {
+      status: "error",
+      message: "Course authoring is disabled in read-only static-site builds.",
+    };
+  }
+
+  private reject(
+    slug: string,
+    onEvent: (event: CompileEvent) => void,
+  ): CompileHandle {
     onEvent({
       kind: "failed",
-      slug: request.slug,
+      slug,
       error:
         "Course compilation is disabled in read-only static-site builds.",
       timestamp: new Date().toISOString(),

@@ -1,0 +1,161 @@
+{
+  "version": "1.0",
+  "compiledAt": "2026-12-22T09:00:00Z",
+  "request": {
+    "slug": "retrieval-foundations",
+    "format": "book",
+    "topic": "Retrieval Foundations for RAG",
+    "goal": "build-from-scratch",
+    "timeBudget": {
+      "days": 28,
+      "minutesPerDay": 30
+    },
+    "priorKnowledge": "intermediate",
+    "modeWeights": {
+      "explorable": 30,
+      "make-it-stick": 25,
+      "deliberate-practice": 25,
+      "teach-back": 10,
+      "bloom-2sigma": 10,
+      "ultralearning": 0
+    },
+    "sources": {
+      "useWebSearch": true,
+      "useContext7": true,
+      "confluenceSpaces": [],
+      "jiraProjects": [],
+      "slackChannels": [],
+      "githubRepos": [],
+      "localPaths": []
+    },
+    "preferredStudio": "editorial",
+    "allowDynamicStudioSwitch": true
+  },
+  "chapters": [
+    {
+      "id": "ch-01-lexical-search",
+      "order": 1,
+      "title": "Lexical Search",
+      "summary": "Score documents with term statistics before reaching for embeddings.",
+      "estimatedMinutes": 60,
+      "prerequisites": [],
+      "status": "ready",
+      "lessonOutlines": [
+        {
+          "id": "inverted-index",
+          "title": "The Inverted Index",
+          "objective": "Explain how postings lists turn a scan into a lookup.",
+          "estimatedMinutes": 25
+        },
+        {
+          "id": "bm25-scoring",
+          "title": "BM25 Scoring",
+          "objective": "Predict how k1 and b change a ranking.",
+          "estimatedMinutes": 30
+        }
+      ],
+      "plannedVisualizers": [
+        "Term saturation curve with scrubbable k1"
+      ]
+    },
+    {
+      "id": "ch-02-dense-retrieval",
+      "order": 2,
+      "title": "Dense Retrieval",
+      "summary": "Embed queries and passages, then search them approximately.",
+      "estimatedMinutes": 90,
+      "prerequisites": [
+        "ch-01-lexical-search"
+      ],
+      "status": "planned",
+      "lessonOutlines": [
+        {
+          "id": "embedding-geometry",
+          "title": "Embedding Geometry",
+          "objective": "Relate cosine similarity to normalized dot products.",
+          "estimatedMinutes": 40
+        },
+        {
+          "id": "ann-indexes",
+          "title": "Approximate Nearest Neighbors",
+          "objective": "Trade recall for latency with HNSW parameters.",
+          "estimatedMinutes": 45
+        }
+      ],
+      "plannedVisualizers": [
+        "HNSW layer walk"
+      ],
+      "chapterSources": {
+        "confluenceSpaces": [],
+        "jiraProjects": [],
+        "slackChannels": [],
+        "githubRepos": [],
+        "localPaths": [
+          "./local-sources/embeddings.md"
+        ]
+      }
+    },
+    {
+      "id": "ch-03-hybrid-ranking",
+      "order": 3,
+      "title": "Hybrid Ranking",
+      "summary": "Fuse lexical and dense results without calibrating their scores.",
+      "estimatedMinutes": 60,
+      "prerequisites": [
+        "ch-01-lexical-search",
+        "ch-02-dense-retrieval"
+      ],
+      "status": "planned",
+      "lessonOutlines": [
+        {
+          "id": "rank-fusion",
+          "title": "Reciprocal Rank Fusion",
+          "objective": "Compute fused ranks by hand.",
+          "estimatedMinutes": 30
+        },
+        {
+          "id": "reranking",
+          "title": "Cross-Encoder Reranking",
+          "objective": "Decide when a reranker is worth its latency.",
+          "estimatedMinutes": 30
+        }
+      ],
+      "plannedVisualizers": []
+    }
+  ],
+  "projects": [
+    {
+      "id": "proj-01-eval-harness",
+      "title": "Retrieval Eval Harness",
+      "unlocksAfterChapterId": "ch-01-lexical-search",
+      "estimatedMinutes": 120,
+      "brief": "Build a small harness that reports recall@k and MRR for a labeled query set.",
+      "supportsLocalWorkspace": true,
+      "milestones": [
+        {
+          "id": "labeled-queries",
+          "title": "Label 20 Queries",
+          "brief": "Collect queries with known relevant passages.",
+          "acceptanceChecks": [
+            "At least 20 labeled queries",
+            "Every query has one or more relevant ids"
+          ],
+          "rubric": [
+            "Queries cover both keyword and paraphrase intent"
+          ]
+        },
+        {
+          "id": "metrics",
+          "title": "Report Recall@k and MRR",
+          "brief": "Score a BM25 baseline.",
+          "acceptanceChecks": [
+            "recall@10 and MRR printed for the baseline"
+          ],
+          "rubric": [
+            "Metric code handles queries with no hits"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -56,6 +56,7 @@ import {
 
 const SAMPLE_REQUEST: CourseRequest = {
   slug: "raft-safety",
+  format: "sprint",
   topic: "Raft Safety & Log Matching",
   goal: "on-call-readiness",
   timeBudget: { days: 2, minutesPerDay: 45 },
@@ -335,6 +336,18 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
             },
           ] as unknown as T;
         }
+        if (query.includes("FROM book_progress")) {
+          return [
+            {
+              active_chapter_id: "ch-02",
+              chapter_calibration_json: JSON.stringify({
+                "ch-01": { completed: true, skipped: false, answers: {} },
+              }),
+              learner_profile_json: JSON.stringify({ misconceptions: ["Quorum is N"] }),
+              saved_bonus_blocks_json: null,
+            },
+          ] as unknown as T;
+        }
         if (query.includes("FROM spaced_reviews")) {
           return [
             {
@@ -373,6 +386,16 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
     );
 
     await adapter.saveCourseState(state);
+    expect(executed.some((q) => q.query.includes("INTO book_progress"))).toBe(false);
+    await adapter.saveCourseState({
+      ...state,
+      activeChapterId: "ch-02",
+      sandboxDrafts: { "ch-02::quorum::3": state.sandboxDrafts["election-safety::0"]! },
+    });
+    expect(
+      executed.find((q) => q.query.includes("INTO book_progress"))?.binds?.[1],
+    ).toBe("ch-02");
+    expect(executed.at(-2)?.binds?.slice(1, 3)).toEqual(["ch-02::quorum::3", "ch-02::quorum"]);
 
     expect(executed.some((q) => q.query.includes("INTO courses"))).toBe(true);
     expect(
@@ -387,6 +410,9 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
 
     const hydrated = await adapter.loadCourseState("raft-safety");
     expect(hydrated?.studioOverride).toBe("instrument");
+    expect(hydrated?.activeChapterId).toBe("ch-02");
+    expect(hydrated?.chapterCalibration["ch-01"]?.completed).toBe(true);
+    expect(hydrated?.learnerProfile.misconceptions).toEqual(["Quorum is N"]);
     expect(hydrated?.mastery["election-safety"]).toBe("pre-mastered");
     expect(hydrated?.sandboxDrafts["election-safety::0"]?.code).toBe(
       '{"quorum": 3}',
@@ -861,6 +887,8 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
           request: appdataRequest,
         },
       ]),
+      readBook: vi.fn(async () => null),
+      readChapter: vi.fn(async () => null),
       readManifest: vi.fn(async (slug: string) =>
         slug === appdataRequest.slug ? appdataManifest : null,
       ),
@@ -1110,6 +1138,8 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
     setDesktopExporterAdapterForTest(exporterStub);
     setDesktopCoursesAdapterForTest({
       listCourses: vi.fn(async () => []),
+      readBook: vi.fn(async () => null),
+      readChapter: vi.fn(async () => null),
       readManifest: vi.fn(async () => null),
     });
 
@@ -1233,6 +1263,10 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
 
     setPlatformOverridesForTest({ appTarget: "desktop", isTauri: true });
     setCompilerAdapterForTest({
+      startBlueprintCompile: vi.fn(),
+      startChapterCompile: vi.fn(),
+      loadBookBlueprint: vi.fn(async () => null),
+      saveBookBlueprint: vi.fn(),
       mode: "tauri",
       canCompile: true,
       saveCourseRequest: vi.fn(async (req: CourseRequest) => ({
@@ -1244,6 +1278,8 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
     const listCoursesMock = vi.fn(async () => []);
     setDesktopCoursesAdapterForTest({
       listCourses: listCoursesMock,
+      readBook: vi.fn(async () => null),
+      readChapter: vi.fn(async () => null),
       readManifest: vi.fn(async () => null),
     });
     setCourseRegistrySource({ manifests: {}, widgets: {} });

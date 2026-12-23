@@ -1,4 +1,8 @@
-import type { DesignStudio } from "@atelier/schema";
+import {
+  LessonBlockSchema,
+  type DesignStudio,
+  type LessonBlock,
+} from "@atelier/schema";
 import type { FaultSandboxState, RetrievalGateState } from "@atelier/ui-primitives";
 import type { SpacedReviewItem } from "./spacedReview";
 
@@ -34,6 +38,15 @@ export interface CapstoneProgress {
   notes: string;
 }
 
+export type ExplanationDepth = "concise" | "balanced" | "in-depth";
+
+/** What the learner has told or shown the compiler about themselves, per book. */
+export interface LearnerProfile {
+  masteredConcepts: string[];
+  misconceptions: string[];
+  explanationDepth: ExplanationDepth;
+}
+
 export interface PersistedCourseState {
   version: 1;
   slug: string;
@@ -50,12 +63,23 @@ export interface PersistedCourseState {
   feynmanDrafts: Record<string, FeynmanBlockState>;
   capstone: CapstoneProgress;
   spacedReviews: Record<string, SpacedReviewItem>;
+  /** Books only: the chapter that was open last. */
+  activeChapterId?: string;
+  /** Books only: calibration runs once per chapter instead of once per course. */
+  chapterCalibration: Record<string, CalibrationProgress>;
+  learnerProfile: LearnerProfile;
+  /** Generated exercises saved into a lesson, keyed by `chapterId::nodeId`. */
+  savedBonusBlocks: Record<string, LessonBlock[]>;
 }
 
 const STORAGE_PREFIX = "atelier.course.runtime.v1.";
 const IDB_NAME = "atelier-learn-runtime";
 const IDB_STORE = "courseState";
 const IDB_VERSION = 1;
+
+export function createEmptyLearnerProfile(): LearnerProfile {
+  return { masteredConcepts: [], misconceptions: [], explanationDepth: "balanced" };
+}
 
 export function createEmptyCourseState(slug: string): PersistedCourseState {
   return {
@@ -79,7 +103,51 @@ export function createEmptyCourseState(slug: string): PersistedCourseState {
       notes: "",
     },
     spacedReviews: {},
+    chapterCalibration: {},
+    learnerProfile: createEmptyLearnerProfile(),
+    savedBonusBlocks: {},
   };
+}
+
+function normalizeCalibration(raw: unknown): CalibrationProgress {
+  const record = (raw ?? {}) as Partial<CalibrationProgress>;
+  return {
+    completed: record.completed === true,
+    skipped: record.skipped === true,
+    answers: { ...(record.answers ?? {}) },
+  };
+}
+
+function stringList(raw: unknown): string[] {
+  return Array.isArray(raw)
+    ? raw.filter((item): item is string => typeof item === "string")
+    : [];
+}
+
+function normalizeLearnerProfile(raw: unknown): LearnerProfile {
+  const record = (raw ?? {}) as Partial<LearnerProfile>;
+  const depth = record.explanationDepth;
+  return {
+    masteredConcepts: stringList(record.masteredConcepts),
+    misconceptions: stringList(record.misconceptions),
+    explanationDepth:
+      depth === "concise" || depth === "in-depth" ? depth : "balanced",
+  };
+}
+
+/** Backups are user-editable files, so drop any saved block the player cannot render. */
+function normalizeBonusBlocks(raw: unknown): Record<string, LessonBlock[]> {
+  const out: Record<string, LessonBlock[]> = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [key, blocks] of Object.entries(raw)) {
+    if (!Array.isArray(blocks)) continue;
+    const valid = blocks.flatMap((block) => {
+      const parsed = LessonBlockSchema.safeParse(block);
+      return parsed.success ? [parsed.data] : [];
+    });
+    if (valid.length > 0) out[key] = valid;
+  }
+  return out;
 }
 
 function storageKey(slug: string): string {
@@ -116,6 +184,14 @@ export function normalizeCourseState(
         : [],
     },
     spacedReviews: { ...(record.spacedReviews ?? {}) },
+    chapterCalibration: Object.fromEntries(
+      Object.entries(record.chapterCalibration ?? {}).map(([id, value]) => [
+        id,
+        normalizeCalibration(value),
+      ]),
+    ),
+    learnerProfile: normalizeLearnerProfile(record.learnerProfile),
+    savedBonusBlocks: normalizeBonusBlocks(record.savedBonusBlocks),
   };
 }
 

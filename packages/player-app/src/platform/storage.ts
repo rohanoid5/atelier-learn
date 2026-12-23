@@ -64,6 +64,13 @@ interface CourseRow {
   updated_at: string;
 }
 
+interface BookProgressRow {
+  active_chapter_id: string | null;
+  chapter_calibration_json: string | null;
+  learner_profile_json: string | null;
+  saved_bonus_blocks_json: string | null;
+}
+
 interface MasteryRow {
   node_id: string;
   status: string;
@@ -97,7 +104,8 @@ function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
 }
 
 function nodeIdFromBlockKey(blockKey: string): string {
-  const sep = blockKey.indexOf("::");
+  // Book node ids contain "::" themselves; the block index is always last.
+  const sep = blockKey.lastIndexOf("::");
   return sep === -1 ? blockKey : blockKey.slice(0, sep);
 }
 
@@ -177,7 +185,7 @@ export class TauriSqliteStorageAdapter implements StorageAdapter {
   async loadCourseState(slug: string): Promise<PersistedCourseState | null> {
     try {
       const db = await this.getDb();
-      const [courseRows, masteryRows, sandboxRows, reviewRows] =
+      const [courseRows, masteryRows, sandboxRows, reviewRows, bookRows] =
         await Promise.all([
           db.select<CourseRow[]>(
             `SELECT slug, topic, preferred_studio, compiled_at, has_manifest, has_request,
@@ -207,9 +215,17 @@ export class TauriSqliteStorageAdapter implements StorageAdapter {
               WHERE course_slug = $1`,
             [slug],
           ),
+          db.select<BookProgressRow[]>(
+            `SELECT active_chapter_id, chapter_calibration_json,
+                    learner_profile_json, saved_bonus_blocks_json
+               FROM book_progress
+              WHERE course_slug = $1`,
+            [slug],
+          ),
         ]);
 
       const course = courseRows[0];
+      const book = bookRows[0];
       if (
         !course &&
         masteryRows.length === 0 &&
@@ -298,6 +314,13 @@ export class TauriSqliteStorageAdapter implements StorageAdapter {
         mastery,
         sandboxDrafts,
         spacedReviews,
+        activeChapterId: book?.active_chapter_id ?? undefined,
+        chapterCalibration: safeJsonParse(book?.chapter_calibration_json, {}),
+        learnerProfile: safeJsonParse(
+          book?.learner_profile_json,
+          empty.learnerProfile,
+        ),
+        savedBonusBlocks: safeJsonParse(book?.saved_bonus_blocks_json, {}),
       });
 
       // Keep local cache in sync for instant next-visit boot.
@@ -355,6 +378,29 @@ export class TauriSqliteStorageAdapter implements StorageAdapter {
           stamped.updatedAt,
         ],
       );
+
+      if (stamped.activeChapterId) {
+        await db.execute(
+          `INSERT INTO book_progress (
+             course_slug, active_chapter_id, chapter_calibration_json,
+             learner_profile_json, saved_bonus_blocks_json, updated_at
+           ) VALUES ($1, $2, $3, $4, $5, $6)
+           ON CONFLICT(course_slug) DO UPDATE SET
+             active_chapter_id = excluded.active_chapter_id,
+             chapter_calibration_json = excluded.chapter_calibration_json,
+             learner_profile_json = excluded.learner_profile_json,
+             saved_bonus_blocks_json = excluded.saved_bonus_blocks_json,
+             updated_at = excluded.updated_at`,
+          [
+            stamped.slug,
+            stamped.activeChapterId,
+            JSON.stringify(stamped.chapterCalibration),
+            JSON.stringify(stamped.learnerProfile),
+            JSON.stringify(stamped.savedBonusBlocks),
+            stamped.updatedAt,
+          ],
+        );
+      }
 
       for (const [nodeId, status] of Object.entries(stamped.mastery)) {
         await db.execute(

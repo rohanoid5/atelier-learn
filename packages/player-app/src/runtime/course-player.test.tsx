@@ -84,6 +84,7 @@ function buildTestManifest(
     compiledAt: "2026-12-17T10:00:00Z",
     request: {
       slug: "kafka-internals",
+      format: "sprint",
       topic: "Kafka Replication & Consumer Groups",
       goal: "on-call-readiness",
       timeBudget: { days: 3, minutesPerDay: 45 },

@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- **Interactive Books (Phase A):**
+  - Added `format: "sprint" | "book"` to `CourseRequest` (books allow up to 84 days) and new `BookBlueprint`, `ChapterManifest`, and `MilestoneProject` contracts in `packages/schema` and Rust. Existing sprint courses are unchanged.
+  - Added an **Interactive Book** format to `/new` with an editable syllabus: reorder, rename, add, or remove chapters, lessons, projects, and milestones, and attach local sources per chapter.
+  - Added chapter-by-chapter compilation (`compile_book_blueprint`, `compile_book_chapter`) with the same self-healing loop as sprints. Each chapter's prompt includes mastery, weak spots, and misconceptions from earlier chapters, and the player offers to compile the next chapter at 70% mastery.
+  - Added book navigation to all three studios: a contents sidebar with one lesson per page (Editorial), a chapter tree with an **Unsolved / Weak Spots** filter (Instrument), and a chapter map that opens into each chapter's lessons (Spatial).
+  - Added the `book_progress` SQLite table for per-chapter calibration, learner profile, and saved bonus exercises. All three are included in progress backups.
 - **Real In-Browser `FaultSandbox` Execution Engine:**
   - Extended `fault-sandbox` schema (`packages/schema` and `src-tauri/src/manifest_schema.rs`) with optional, backwards-compatible `assertions` (`json-field`, `code-pattern`, `ts-eval`) and `referenceSolution`.
   - Built zero-dependency TypeScript type stripping + isolated async behavioral test runner (with shadowed browser globals and 2s timeout), dot-path JSON assertions, and comment-stripped structural checks.
@@ -35,6 +41,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Added portable **Progress Backup / Restore JSON** across both Authoring Studio and exported Static Team Academies.
 
 ### Fixed
+- Fixed the dev server not noticing newly compiled courses until it was restarted.
+- Fixed the compiler write guardrail accepting paths that leave the course directory through `..`.
 - Fixed narrow-viewport (`<= 1024px`) Instrument command rail overflow and wrapping badges in top bar.
 - Fixed async IndexedDB/SQLite course hydration clobbering explicit `?node=<nodeId>` deep-links on initial load.
 - Fixed static Feynman summary displaying `"strong synthesis!"` when rubric items were only partially covered.

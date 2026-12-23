@@ -1,5 +1,14 @@
+import { useSyncExternalStore } from "react";
 import type React from "react";
-import { CourseManifestSchema, type CourseManifest } from "@atelier/schema";
+import {
+  BookBlueprintSchema,
+  ChapterManifestSchema,
+  CourseManifestSchema,
+  chapterCoversOutline,
+  type BookBlueprint,
+  type ChapterManifest,
+  type CourseManifest,
+} from "@atelier/schema";
 import { getDesktopCoursesAdapter } from "../platform/desktopCourses";
 import { isDesktopRuntime, isStaticSiteMode } from "../platform/runtime";
 import { bundledRegistrySource } from "./bundledCourses";
@@ -33,12 +42,27 @@ export interface CourseLookupResult {
   issues?: string[];
 }
 
+export interface BookLookupResult {
+  status: "ready" | "not-found" | "invalid";
+  slug: string;
+  book?: BookBlueprint;
+  issues?: string[];
+}
+
+export type ChapterLookupResult =
+  | { status: "ready"; manifest: ChapterManifest }
+  | { status: "planned" }
+  | { status: "invalid"; issues: string[] };
+
 export interface CourseRegistrySource {
   manifests: Record<string, unknown>;
+  books?: Record<string, unknown>;
+  /** Chapter manifests load on demand so a long book does not slow the first paint. */
+  chapters?: Record<string, () => Promise<unknown>>;
   widgets: Record<string, WidgetModuleLoader>;
 }
 
-const defaultRegistrySource: CourseRegistrySource = bundledRegistrySource;
+let defaultRegistrySource: CourseRegistrySource = bundledRegistrySource;
 
 const defaultDynamicImporter: DynamicWidgetImporter = (specifier) => {
   // Resolve relative static-site widget paths against document.baseURI (index.html)
@@ -55,11 +79,43 @@ const defaultDynamicImporter: DynamicWidgetImporter = (specifier) => {
 let activeSource: CourseRegistrySource = defaultRegistrySource;
 let activeDynamicImporter: DynamicWidgetImporter = defaultDynamicImporter;
 const runtimeManifests = new Map<string, unknown>();
+const runtimeBooks = new Map<string, unknown>();
+
+let registryVersion = 0;
+const registryListeners = new Set<() => void>();
+
+function subscribeToRegistry(listener: () => void): () => void {
+  registryListeners.add(listener);
+  return () => registryListeners.delete(listener);
+}
+
+/** Changes whenever files under courses/ change on the dev server. */
+export function useRegistryVersion(): number {
+  return useSyncExternalStore(
+    subscribeToRegistry,
+    () => registryVersion,
+    () => registryVersion,
+  );
+}
+
+// Accept course changes here. Otherwise Vite reloads the whole page when a syllabus
+// is saved, which would discard the compile job that starts right after it.
+if (import.meta.hot) {
+  import.meta.hot.accept("./bundledCourses", (updated) => {
+    if (!updated) return;
+    const next = updated.bundledRegistrySource as CourseRegistrySource;
+    if (activeSource === defaultRegistrySource) activeSource = next;
+    defaultRegistrySource = next;
+    registryVersion += 1;
+    for (const listener of registryListeners) listener();
+  });
+}
 
 /** Allows tests to inject deterministic manifests and widget loaders without writing to courses/. */
 export function setCourseRegistrySource(source: CourseRegistrySource | null): void {
   activeSource = source ?? defaultRegistrySource;
   runtimeManifests.clear();
+  runtimeBooks.clear();
 }
 
 /** Registers a dynamically loaded manifest (e.g. compiled into $APPDATA/courses/<slug>/). */
@@ -76,6 +132,9 @@ export function setDynamicWidgetImporterForTest(
 
 const MANIFEST_PATH_RE = /courses\/([^/]+)\/manifest\.json$/;
 const WIDGET_PATH_RE = /courses\/([^/]+)\/widgets\/([^/]+)\.(?:tsx|ts)$/;
+const BOOK_PATH_RE = /courses\/([^/]+)\/book\.json$/;
+const CHAPTER_WIDGET_PATH_RE =
+  /courses\/([^/]+)\/chapters\/([^/]+)\/widgets\/([^/]+)\.(?:tsx|ts)$/;
 const SAFE_SLUG_RE = /^[a-z0-9-]+$/;
 const SAFE_WIDGET_NAME_RE = /^[A-Za-z][A-Za-z0-9_-]*$/;
 
@@ -84,7 +143,17 @@ function slugFromManifestPath(key: string): string | null {
   return match?.[1] ?? null;
 }
 
-function widgetInfoFromPath(key: string): { slug: string; fileStem: string } | null {
+function widgetInfoFromPath(
+  key: string,
+): { slug: string; chapterId?: string; fileStem: string } | null {
+  const chapterMatch = CHAPTER_WIDGET_PATH_RE.exec(key);
+  if (chapterMatch?.[1] && chapterMatch[2] && chapterMatch[3]) {
+    return {
+      slug: chapterMatch[1],
+      chapterId: chapterMatch[2],
+      fileStem: chapterMatch[3],
+    };
+  }
   const match = WIDGET_PATH_RE.exec(key);
   if (!match?.[1] || !match[2]) return null;
   return { slug: match[1], fileStem: match[2] };
@@ -117,13 +186,19 @@ function extractWidgetComponent(
  * - Tauri Desktop runtime: `atelier://localhost/courses/<slug>/widgets/<Name>.js`
  * - Exported Static Website: `./courses/<slug>/widgets/<Name>.js`
  * - Vite local web dev: `null` (delegates to `import.meta.glob`)
+ *
+ * Book widgets resolve under `<slug>/chapters/<chapterId>/widgets/` instead.
  */
 export function resolveWidgetModuleUrl(
   slug: string,
   widgetComponent: string,
+  chapterId?: string,
 ): string | null {
   if (!SAFE_SLUG_RE.test(slug)) {
     throw new Error(`Unsafe course slug for widget import: "${slug}"`);
+  }
+  if (chapterId !== undefined && !SAFE_SLUG_RE.test(chapterId)) {
+    throw new Error(`Unsafe chapter id for widget import: "${chapterId}"`);
   }
   if (!SAFE_WIDGET_NAME_RE.test(widgetComponent)) {
     throw new Error(
@@ -131,11 +206,12 @@ export function resolveWidgetModuleUrl(
     );
   }
 
+  const base = chapterId ? `${slug}/chapters/${chapterId}` : slug;
   if (isDesktopRuntime()) {
-    return `atelier://localhost/courses/${slug}/widgets/${widgetComponent}.js`;
+    return `atelier://localhost/courses/${base}/widgets/${widgetComponent}.js`;
   }
   if (isStaticSiteMode()) {
-    return `./courses/${slug}/widgets/${widgetComponent}.js`;
+    return `./courses/${base}/widgets/${widgetComponent}.js`;
   }
   return null;
 }
@@ -228,11 +304,141 @@ export async function loadCompiledCourse(
   return syncResult;
 }
 
+function formatZodIssues(
+  issues: ReadonlyArray<{ path: ReadonlyArray<string | number>; message: string }>,
+): string[] {
+  return issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`);
+}
+
+function parseBookLookup(slug: string, raw: unknown): BookLookupResult {
+  const parsed = BookBlueprintSchema.safeParse(raw);
+  return parsed.success
+    ? { status: "ready", slug, book: parsed.data }
+    : { status: "invalid", slug, issues: formatZodIssues(parsed.error.issues) };
+}
+
+function parseChapterLookup(raw: unknown): ChapterLookupResult {
+  const parsed = ChapterManifestSchema.safeParse(raw);
+  return parsed.success
+    ? { status: "ready", manifest: parsed.data }
+    : { status: "invalid", issues: formatZodIssues(parsed.error.issues) };
+}
+
+function findChapterLoader(
+  slug: string,
+  chapterId: string,
+): (() => Promise<unknown>) | undefined {
+  const suffix = `courses/${slug}/chapters/${chapterId}/manifest.json`;
+  return Object.entries(activeSource.chapters ?? {}).find(([key]) =>
+    key.endsWith(suffix),
+  )?.[1];
+}
+
+export function getBook(slug: string): BookLookupResult {
+  if (runtimeBooks.has(slug)) {
+    return parseBookLookup(slug, runtimeBooks.get(slug));
+  }
+  for (const [key, raw] of Object.entries(activeSource.books ?? {})) {
+    if (BOOK_PATH_RE.exec(key)?.[1] === slug) return parseBookLookup(slug, raw);
+  }
+  return { status: "not-found", slug };
+}
+
+export function listBooks(): Array<{ slug: string; book: BookBlueprint }> {
+  const slugs = new Set(runtimeBooks.keys());
+  for (const key of Object.keys(activeSource.books ?? {})) {
+    const slug = BOOK_PATH_RE.exec(key)?.[1];
+    if (slug) slugs.add(slug);
+  }
+  return [...slugs].flatMap((slug) => {
+    const { book } = getBook(slug);
+    return book ? [{ slug, book }] : [];
+  });
+}
+
+/**
+ * Bundled book.json files can lag behind disk, because a coding harness writes
+ * the chapter manifest without necessarily updating the chapter status.
+ */
+async function reconcileBundledStatuses(book: BookBlueprint): Promise<BookBlueprint> {
+  const slug = book.request.slug;
+  const chapters = await Promise.all(
+    book.chapters.map(async (chapter) => {
+      const loader = findChapterLoader(slug, chapter.id);
+      if (!loader) return { ...chapter, status: "planned" as const };
+      if (chapter.status === "ready") return chapter;
+      const lookup = parseChapterLookup(await loader());
+      const covered =
+        lookup.status === "ready" &&
+        chapterCoversOutline(chapter, lookup.manifest.nodes);
+      return { ...chapter, status: covered ? ("ready" as const) : ("planned" as const) };
+    }),
+  );
+  return { ...book, chapters };
+}
+
+async function fetchStaticJson(path: string): Promise<unknown | null> {
+  if (typeof fetch !== "function") return null;
+  try {
+    const res = await fetch(resolveStaticAssetUrl(path), { cache: "no-store" });
+    return res?.ok ? ((await res.json()) as unknown) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Resolves book.json from $APPDATA, a static export, or the Vite workspace. */
+export async function loadBook(slug: string): Promise<BookLookupResult> {
+  if (!SAFE_SLUG_RE.test(slug)) return { status: "not-found", slug };
+
+  let raw: unknown = null;
+  if (isDesktopRuntime()) {
+    raw = await getDesktopCoursesAdapter()
+      .readBook(slug)
+      .catch(() => null);
+  } else if (isStaticSiteMode()) {
+    raw = await fetchStaticJson(`./courses/${slug}/book.json`);
+  }
+  if (raw != null) {
+    runtimeBooks.set(slug, raw);
+    return parseBookLookup(slug, raw);
+  }
+
+  const bundled = getBook(slug);
+  if (bundled.book && !runtimeBooks.has(slug)) {
+    return { ...bundled, book: await reconcileBundledStatuses(bundled.book) };
+  }
+  return bundled;
+}
+
+export async function loadBookChapter(
+  slug: string,
+  chapterId: string,
+): Promise<ChapterLookupResult> {
+  if (!SAFE_SLUG_RE.test(slug) || !SAFE_SLUG_RE.test(chapterId)) {
+    return { status: "planned" };
+  }
+
+  let raw: unknown = null;
+  if (isDesktopRuntime()) {
+    raw = await getDesktopCoursesAdapter()
+      .readChapter(slug, chapterId)
+      .catch(() => null);
+  } else if (isStaticSiteMode()) {
+    raw = await fetchStaticJson(
+      `./courses/${slug}/chapters/${chapterId}/manifest.json`,
+    );
+  }
+  raw ??= (await findChapterLoader(slug, chapterId)?.()) ?? null;
+  return raw == null ? { status: "planned" } : parseChapterLookup(raw);
+}
+
 export async function loadCourseWidget(
   slug: string,
   widgetComponent: string,
+  chapterId?: string,
 ): Promise<CourseWidgetComponent | null> {
-  const externalUrl = resolveWidgetModuleUrl(slug, widgetComponent);
+  const externalUrl = resolveWidgetModuleUrl(slug, widgetComponent, chapterId);
   if (externalUrl !== null) {
     const mod = await activeDynamicImporter(externalUrl);
     return extractWidgetComponent(mod, widgetComponent, true);
@@ -241,7 +447,7 @@ export async function loadCourseWidget(
   const courseLoaders: Array<{ fileStem: string; loader: WidgetModuleLoader }> = [];
   for (const [key, loader] of Object.entries(activeSource.widgets)) {
     const info = widgetInfoFromPath(key);
-    if (info && info.slug === slug) {
+    if (info && info.slug === slug && info.chapterId === chapterId) {
       courseLoaders.push({ fileStem: info.fileStem, loader });
     }
   }

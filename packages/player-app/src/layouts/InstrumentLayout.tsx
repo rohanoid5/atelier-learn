@@ -1,6 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { isEditableTarget } from "../design-system";
+import { BookTree } from "./BookTree";
 import type { ShellLayoutProps } from "./types";
+
+interface JumpStep {
+  id: string;
+  code: string;
+  title: string;
+  estimatedMinutes: number;
+  tags: string[];
+}
 
 export function InstrumentLayout({
   courseTitle,
@@ -11,28 +20,37 @@ export function InstrumentLayout({
   onSelectNode,
   topSlot,
   footerSlot,
+  book,
 }: ShellLayoutProps) {
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [query, setQuery] = useState("");
   const paletteInputRef = useRef<HTMLInputElement>(null);
 
+  const activeNode = nodes.find((node) => node.id === activeNodeId) ?? nodes[0];
+
+  // Stepping and jumping cover the whole book, not just the open chapter.
+  const steps = useMemo<JumpStep[]>(
+    () => book?.sequence.map((item) => ({ ...item, id: item.key, tags: [] })) ?? nodes,
+    [book?.sequence, nodes],
+  );
+  const activeStepId = book?.activeKey ?? activeNodeId;
   const activeIndex = Math.max(
     0,
-    nodes.findIndex((node) => node.id === activeNodeId),
+    steps.findIndex((step) => step.id === activeStepId),
   );
-  const activeNode = nodes[activeIndex] ?? nodes[0];
+  const openStep = book?.onOpen ?? onSelectNode;
 
   const filteredNodes = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return nodes;
-    return nodes.filter(
+    if (!q) return steps;
+    return steps.filter(
       (n) =>
         n.title.toLowerCase().includes(q) ||
         n.code.toLowerCase().includes(q) ||
         n.tags.some((t) => t.toLowerCase().includes(q)),
     );
-  }, [nodes, query]);
+  }, [query, steps]);
 
   useEffect(() => {
     if (paletteOpen) {
@@ -60,12 +78,12 @@ export function InstrumentLayout({
 
       if (event.key === "j" || event.key === "J") {
         event.preventDefault();
-        const next = nodes[Math.min(nodes.length - 1, activeIndex + 1)];
-        if (next) onSelectNode(next.id);
+        const next = steps[Math.min(steps.length - 1, activeIndex + 1)];
+        if (next) openStep(next.id);
       } else if (event.key === "k" || event.key === "K") {
         event.preventDefault();
-        const prev = nodes[Math.max(0, activeIndex - 1)];
-        if (prev) onSelectNode(prev.id);
+        const prev = steps[Math.max(0, activeIndex - 1)];
+        if (prev) openStep(prev.id);
       } else if (event.key === "[") {
         event.preventDefault();
         setRailCollapsed((prev) => !prev);
@@ -74,12 +92,12 @@ export function InstrumentLayout({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [activeIndex, nodes, onSelectNode, paletteOpen]);
+  }, [activeIndex, openStep, paletteOpen, steps]);
 
   if (!activeNode) return null;
 
   const canPrev = activeIndex > 0;
-  const canNext = activeIndex < nodes.length - 1;
+  const canNext = activeIndex < steps.length - 1;
 
   return (
     <div
@@ -105,42 +123,46 @@ export function InstrumentLayout({
             className="al-instrument__palette-btn"
             onClick={() => setPaletteOpen(true)}
           >
-            <span>Jump to node…</span>
+            <span>{book ? "Jump to lesson…" : "Jump to node…"}</span>
             <kbd className="al-instrument__kbd">⌘K</kbd>
           </button>
         </div>
 
-        <nav className="al-instrument__nav" aria-label="Concept nodes">
-          {nodes.map((node, idx) => {
-            const active = node.id === activeNode.id;
-            return (
-              <button
-                key={node.id}
-                type="button"
-                className="al-instrument__nav-item"
-                data-active={active ? "true" : "false"}
-                aria-current={active ? "step" : undefined}
-                onClick={() => onSelectNode(node.id)}
-              >
-                <span className="al-instrument__nav-idx">
-                  {String(idx + 1).padStart(2, "0")}
-                </span>
-                <span className="al-instrument__nav-text">
-                  <span className="al-instrument__nav-title">{node.title}</span>
-                  <span className="al-instrument__nav-meta">
-                    {node.code} · {node.estimatedMinutes}m
-                    {node.masteryStatus === "pre-mastered"
-                      ? " · PRE-MASTERED"
-                      : node.masteryStatus === "mastered"
-                        ? " · MASTERED"
-                        : ""}
-                    {node.isPruned ? " · OPT" : ""}
+        {book ? (
+          <BookTree book={book} />
+        ) : (
+          <nav className="al-instrument__nav" aria-label="Concept nodes">
+            {nodes.map((node, idx) => {
+              const active = node.id === activeNode.id;
+              return (
+                <button
+                  key={node.id}
+                  type="button"
+                  className="al-instrument__nav-item"
+                  data-active={active ? "true" : "false"}
+                  aria-current={active ? "step" : undefined}
+                  onClick={() => onSelectNode(node.id)}
+                >
+                  <span className="al-instrument__nav-idx">
+                    {String(idx + 1).padStart(2, "0")}
                   </span>
-                </span>
-              </button>
-            );
-          })}
-        </nav>
+                  <span className="al-instrument__nav-text">
+                    <span className="al-instrument__nav-title">{node.title}</span>
+                    <span className="al-instrument__nav-meta">
+                      {node.code} · {node.estimatedMinutes}m
+                      {node.masteryStatus === "pre-mastered"
+                        ? " · PRE-MASTERED"
+                        : node.masteryStatus === "mastered"
+                          ? " · MASTERED"
+                          : ""}
+                      {node.isPruned ? " · OPT" : ""}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </nav>
+        )}
 
         <div className="al-instrument__rail-foot">
           <span>
@@ -171,7 +193,7 @@ export function InstrumentLayout({
               <span className="al-instrument__crumb-title">{activeNode.title}</span>
               <span className="al-instrument__crumb-pos">
                 {String(activeIndex + 1).padStart(2, "0")}/
-                {String(nodes.length).padStart(2, "0")}
+                {String(steps.length).padStart(2, "0")}
               </span>
             </div>
           </div>
@@ -182,8 +204,8 @@ export function InstrumentLayout({
               className="al-instrument__tool-btn"
               disabled={!canPrev}
               onClick={() => {
-                const prev = nodes[activeIndex - 1];
-                if (prev) onSelectNode(prev.id);
+                const prev = steps[activeIndex - 1];
+                if (prev) openStep(prev.id);
               }}
             >
               Prev <kbd className="al-instrument__kbd">K</kbd>
@@ -193,8 +215,8 @@ export function InstrumentLayout({
               className="al-instrument__tool-btn"
               disabled={!canNext}
               onClick={() => {
-                const next = nodes[activeIndex + 1];
-                if (next) onSelectNode(next.id);
+                const next = steps[activeIndex + 1];
+                if (next) openStep(next.id);
               }}
             >
               Next <kbd className="al-instrument__kbd">J</kbd>
@@ -292,7 +314,7 @@ export function InstrumentLayout({
               onKeyDown={(e) => {
                 if (e.key === "Enter" && filteredNodes[0]) {
                   e.preventDefault();
-                  onSelectNode(filteredNodes[0].id);
+                  openStep(filteredNodes[0].id);
                   setPaletteOpen(false);
                 } else if (e.key === "Escape") {
                   e.preventDefault();
@@ -306,9 +328,9 @@ export function InstrumentLayout({
                   key={node.id}
                   type="button"
                   className="al-palette__item"
-                  data-active={node.id === activeNode.id ? "true" : "false"}
+                  data-active={node.id === activeStepId ? "true" : "false"}
                   onClick={() => {
-                    onSelectNode(node.id);
+                    openStep(node.id);
                     setPaletteOpen(false);
                   }}
                 >

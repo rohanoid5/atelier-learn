@@ -2,8 +2,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  BookBlueprintSchema,
+  ChapterManifestSchema,
   CourseManifestSchema,
   CourseRequestSchema,
+  chapterCoversOutline,
+  validateBookBlueprintSemantics,
+  type BookChapter,
+  type ChapterManifest,
   type CourseManifest,
 } from "@atelier/schema";
 
@@ -50,6 +56,225 @@ function detectPrerequisiteCycle(nodes: CourseManifest["nodes"]): string[] | nul
   return null;
 }
 
+/** Shared DAG, citation, and calibration rules for sprint and chapter manifests. */
+function validateNodeGraph(
+  manifest: Pick<CourseManifest, "nodes" | "citations" | "calibrationQuestions">,
+  scope: string,
+): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  const nodeIds = new Set<string>();
+  for (const node of manifest.nodes) {
+    if (nodeIds.has(node.id)) {
+      issues.push({ scope, message: `Duplicate node id "${node.id}"` });
+    }
+    nodeIds.add(node.id);
+  }
+
+  for (const node of manifest.nodes) {
+    for (const prereq of node.prerequisites) {
+      if (!nodeIds.has(prereq)) {
+        issues.push({
+          scope,
+          message: `Node "${node.id}" references unknown prerequisite "${prereq}"`,
+        });
+      }
+    }
+  }
+
+  const cycle = detectPrerequisiteCycle(manifest.nodes);
+  if (cycle) {
+    issues.push({
+      scope,
+      message: `Prerequisite DAG cycle detected: ${cycle.join(" -> ")}`,
+    });
+  }
+
+  const citationIds = new Set(manifest.citations.map((c) => c.id));
+  for (const node of manifest.nodes) {
+    for (const block of node.blocks) {
+      if (block.kind !== "prose") continue;
+      for (const cid of block.citationIds) {
+        if (!citationIds.has(cid)) {
+          issues.push({
+            scope,
+            message: `Node "${node.id}" references unknown citation id "${cid}"`,
+          });
+        }
+      }
+    }
+  }
+
+  for (const question of manifest.calibrationQuestions) {
+    if (!nodeIds.has(question.unlocksNodeId)) {
+      issues.push({
+        scope,
+        message: `Calibration question "${question.id}" references unknown node "${question.unlocksNodeId}"`,
+      });
+    }
+  }
+
+  return issues;
+}
+
+type ParsedJson<T> = { data: T } | { issues: ValidationIssue[] };
+
+interface SafeParser<T> {
+  safeParse(raw: unknown):
+    | { success: true; data: T }
+    | {
+        success: false;
+        error: {
+          issues: ReadonlyArray<{
+            path: ReadonlyArray<string | number>;
+            message: string;
+          }>;
+        };
+      };
+}
+
+function parseJsonFile<T>(
+  file: string,
+  scope: string,
+  schema: SafeParser<T>,
+): ParsedJson<T> {
+  try {
+    const parsed = schema.safeParse(JSON.parse(fs.readFileSync(file, "utf8")));
+    if (parsed.success) return { data: parsed.data };
+    return {
+      issues: parsed.error.issues.map((err) => ({
+        scope,
+        message: `${err.path.join(".") || "(root)"}: ${err.message}`,
+      })),
+    };
+  } catch (err) {
+    return {
+      issues: [
+        {
+          scope,
+          message: `Invalid JSON: ${err instanceof Error ? err.message : String(err)}`,
+        },
+      ],
+    };
+  }
+}
+
+function validateChapterManifest(
+  manifest: ChapterManifest,
+  chapter: BookChapter,
+  slug: string,
+  chapterDir: string,
+): ValidationIssue[] {
+  const scope = `courses/${slug}/chapters/${chapter.id}/manifest.json`;
+  const issues = validateNodeGraph(manifest, scope);
+
+  if (manifest.bookSlug !== slug) {
+    issues.push({
+      scope,
+      message: `bookSlug "${manifest.bookSlug}" does not match book "${slug}"`,
+    });
+  }
+  if (manifest.chapterId !== chapter.id) {
+    issues.push({
+      scope,
+      message: `chapterId "${manifest.chapterId}" does not match folder name "${chapter.id}"`,
+    });
+  }
+
+  const nodeById = new Map(manifest.nodes.map((node) => [node.id, node]));
+  for (const node of manifest.nodes) {
+    if (node.id.includes("::")) {
+      issues.push({ scope, message: `Node id "${node.id}" must not contain "::"` });
+    }
+  }
+  for (const lesson of chapter.lessonOutlines) {
+    const node = nodeById.get(lesson.id);
+    if (!node) {
+      issues.push({ scope, message: `Missing node for planned lesson "${lesson.id}"` });
+    } else if (node.prunedByTimeBudget) {
+      issues.push({ scope, message: `Planned lesson "${lesson.id}" must not be pruned` });
+    }
+  }
+
+  const activeMinutes = manifest.nodes
+    .filter((node) => !node.prunedByTimeBudget)
+    .reduce((sum, node) => sum + node.estimatedMinutes, 0);
+  if (activeMinutes > chapter.estimatedMinutes) {
+    issues.push({
+      scope,
+      message: `Active chapter minutes (${activeMinutes}m) exceed the planned ${chapter.estimatedMinutes}m`,
+    });
+  }
+
+  for (const node of manifest.nodes) {
+    for (const block of node.blocks) {
+      if (block.kind !== "interactive-widget") continue;
+      const widget = path.join(chapterDir, "widgets", `${block.widgetComponent}.tsx`);
+      if (!fs.existsSync(widget)) {
+        issues.push({
+          scope,
+          message: `Node "${node.id}" references missing widget widgets/${block.widgetComponent}.tsx`,
+        });
+      }
+    }
+  }
+  return issues;
+}
+
+function validateBookDirectory(courseDir: string): ValidationIssue[] {
+  const slug = path.basename(courseDir);
+  const scope = `courses/${slug}/book.json`;
+  const parsed = parseJsonFile(
+    path.join(courseDir, "book.json"),
+    scope,
+    BookBlueprintSchema,
+  );
+  if ("issues" in parsed) return parsed.issues;
+
+  const book = parsed.data;
+  const issues: ValidationIssue[] = validateBookBlueprintSemantics(book, slug).map(
+    (issue) => ({ scope, message: issue.message }),
+  );
+  if (fs.existsSync(path.join(courseDir, "manifest.json"))) {
+    issues.push({ scope, message: "A course cannot have both book.json and manifest.json" });
+  }
+
+  const chaptersDir = path.join(courseDir, "chapters");
+  for (const chapter of book.chapters) {
+    const chapterDir = path.join(chaptersDir, chapter.id);
+    const manifestPath = path.join(chapterDir, "manifest.json");
+    if (!fs.existsSync(manifestPath)) {
+      if (chapter.status === "ready") {
+        issues.push({
+          scope,
+          message: `Chapter "${chapter.id}" is "ready" but chapters/${chapter.id}/manifest.json is missing`,
+        });
+      }
+      continue;
+    }
+    const chapterScope = `courses/${slug}/chapters/${chapter.id}/manifest.json`;
+    const chapterParsed = parseJsonFile(
+      manifestPath,
+      chapterScope,
+      ChapterManifestSchema,
+    );
+    if ("issues" in chapterParsed) {
+      issues.push(...chapterParsed.issues);
+      continue;
+    }
+    // After a syllabus edit, a chapter is "planned" again and keeps its stale manifest until recompiled.
+    if (
+      chapter.status === "ready" ||
+      chapterCoversOutline(chapter, chapterParsed.data.nodes)
+    ) {
+      issues.push(
+        ...validateChapterManifest(chapterParsed.data, chapter, slug, chapterDir),
+      );
+    }
+  }
+
+  return issues;
+}
+
 export function validateCourseDirectory(courseDir: string): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
   const slug = path.basename(courseDir);
@@ -86,12 +311,17 @@ export function validateCourseDirectory(courseDir: string): ValidationIssue[] {
     }
   }
 
+  if (fs.existsSync(path.join(courseDir, "book.json"))) {
+    issues.push(...validateBookDirectory(courseDir));
+    return issues;
+  }
+
   const manifestPath = path.join(courseDir, "manifest.json");
   if (!fs.existsSync(manifestPath)) {
     if (!fs.existsSync(requestPath)) {
       issues.push({
         scope: `courses/${slug}`,
-        message: "Course directory contains neither manifest.json nor request.json",
+        message: "Course directory contains neither manifest.json, book.json, nor request.json",
       });
     }
     return issues;
@@ -125,61 +355,14 @@ export function validateCourseDirectory(courseDir: string): ValidationIssue[] {
       message: `request.slug "${manifest.request.slug}" does not match folder name "${slug}"`,
     });
   }
-
-  const nodeIds = new Set<string>();
-  for (const node of manifest.nodes) {
-    if (nodeIds.has(node.id)) {
-      issues.push({
-        scope: `courses/${slug}/manifest.json`,
-        message: `Duplicate node id "${node.id}"`,
-      });
-    }
-    nodeIds.add(node.id);
-  }
-
-  for (const node of manifest.nodes) {
-    for (const prereq of node.prerequisites) {
-      if (!nodeIds.has(prereq)) {
-        issues.push({
-          scope: `courses/${slug}/manifest.json`,
-          message: `Node "${node.id}" references unknown prerequisite "${prereq}"`,
-        });
-      }
-    }
-  }
-
-  const cycle = detectPrerequisiteCycle(manifest.nodes);
-  if (cycle) {
+  if (manifest.request.format === "book") {
     issues.push({
       scope: `courses/${slug}/manifest.json`,
-      message: `Prerequisite DAG cycle detected: ${cycle.join(" -> ")}`,
+      message: 'format "book" courses must use book.json, not manifest.json',
     });
   }
 
-  const citationIds = new Set(manifest.citations.map((c) => c.id));
-  for (const node of manifest.nodes) {
-    for (const block of node.blocks) {
-      if (block.kind === "prose") {
-        for (const cid of block.citationIds) {
-          if (!citationIds.has(cid)) {
-            issues.push({
-              scope: `courses/${slug}/manifest.json`,
-              message: `Node "${node.id}" references unknown citation id "${cid}"`,
-            });
-          }
-        }
-      }
-    }
-  }
-
-  for (const question of manifest.calibrationQuestions) {
-    if (!nodeIds.has(question.unlocksNodeId)) {
-      issues.push({
-        scope: `courses/${slug}/manifest.json`,
-        message: `Calibration question "${question.id}" references unknown node "${question.unlocksNodeId}"`,
-      });
-    }
-  }
+  issues.push(...validateNodeGraph(manifest, `courses/${slug}/manifest.json`));
 
   const budgetMinutes =
     manifest.request.timeBudget.days * manifest.request.timeBudget.minutesPerDay;

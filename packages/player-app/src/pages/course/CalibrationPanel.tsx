@@ -5,7 +5,7 @@ import { useCourseRuntime } from "../../runtime/CourseRuntimeContext";
 export function CalibrationPanel() {
   const {
     manifest,
-    state,
+    calibration,
     calibrationOpen,
     setCalibrationOpen,
     submitCalibration,
@@ -14,7 +14,7 @@ export function CalibrationPanel() {
 
   const questions = manifest.calibrationQuestions;
   const [draftAnswers, setDraftAnswers] = useState<Record<string, number>>(
-    () => ({ ...state.calibration.answers }),
+    () => ({ ...calibration.answers }),
   );
   const [lastResult, setLastResult] = useState<{
     correctCount: number;
@@ -197,7 +197,7 @@ export function CalibrationPanel() {
           >
             Apply Calibration
           </button>
-          {lastResult || state.calibration.completed ? (
+          {lastResult || calibration.completed ? (
             <button
               type="button"
               className="al-course-btn"

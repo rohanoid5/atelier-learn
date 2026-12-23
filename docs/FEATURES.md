@@ -18,6 +18,16 @@ This document is the complete capability catalog for Atelier Learn, organized by
   - Supports **GitHub Copilot** (SDK stdio + OAuth), local CLI agents (**Claude Code**, **OpenCode**, **Codex**), and **BYOK** HTTP providers (**Anthropic**, **OpenAI**, **Gemini / OpenAI-compatible**, **Local Ollama**).
   - Live dynamic model catalog fetching, OS Keychain credential storage (`com.atelier.learn`), structured 6-phase compile telemetry (`DiscoveringSources → ReconcilingStaleness → PlanningDAG → SynthesizingWidgets → ValidatingArtifacts → Completed`), up to 3 automatic self-healing repair turns on schema/Oxc diagnostics, cancellation, and a floating background compile pill across routes.
 
+### Interactive Books
+
+For topics that take 1–12 weeks, choose **Interactive Book** in `/new`:
+
+1. **Syllabus first.** The compiler drafts `book.json`, an outline of chapters, lessons, and milestone projects. You can also start from a blank outline. Edit anything before lessons are written.
+2. **One chapter at a time.** Chapter 1 compiles when you save. Compile each later chapter when you reach it, or accept the offer to compile it in the background once you reach 70% mastery. Each one adapts to your results so far.
+3. **Book navigation in every studio.** Editorial shows one lesson per page beside a contents sidebar, Instrument adds a chapter tree with an **Unsolved / Weak Spots** filter, and Spatial starts from a map of chapters.
+
+In Desktop Studio compilation runs in the app. On the Vite dev server, the app saves the inputs and gives you a command for your coding agent, then opens the chapter when the files appear. Projects are read-only briefs for now, and books cannot yet be exported as static sites or `.atelier` archives.
+
 ---
 
 ## 02 · Multi-Source MCP Ingestion, Provenance & Staleness Resolution

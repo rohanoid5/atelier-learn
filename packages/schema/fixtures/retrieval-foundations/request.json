@@ -1,0 +1,30 @@
+{
+  "slug": "retrieval-foundations",
+  "format": "book",
+  "topic": "Retrieval Foundations for RAG",
+  "goal": "build-from-scratch",
+  "timeBudget": {
+    "days": 28,
+    "minutesPerDay": 30
+  },
+  "priorKnowledge": "intermediate",
+  "modeWeights": {
+    "explorable": 30,
+    "make-it-stick": 25,
+    "deliberate-practice": 25,
+    "teach-back": 10,
+    "bloom-2sigma": 10,
+    "ultralearning": 0
+  },
+  "sources": {
+    "useWebSearch": true,
+    "useContext7": true,
+    "confluenceSpaces": [],
+    "jiraProjects": [],
+    "slackChannels": [],
+    "githubRepos": [],
+    "localPaths": []
+  },
+  "preferredStudio": "editorial",
+  "allowDynamicStudioSwitch": true
+}

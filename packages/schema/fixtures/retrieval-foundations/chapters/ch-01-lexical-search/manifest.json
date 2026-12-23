@@ -1,0 +1,138 @@
+{
+  "version": "1.0",
+  "compiledAt": "2026-12-22T09:30:00Z",
+  "bookSlug": "retrieval-foundations",
+  "chapterId": "ch-01-lexical-search",
+  "citations": [
+    {
+      "id": "cit-bm25",
+      "sourceType": "paper",
+      "title": "The Probabilistic Relevance Framework: BM25 and Beyond",
+      "timestamp": "2009-12-17T00:00:00Z",
+      "status": "authoritative"
+    }
+  ],
+  "calibrationQuestions": [
+    {
+      "id": "cal-postings",
+      "unlocksNodeId": "inverted-index",
+      "question": "What does a postings list store for one term?",
+      "options": [
+        "The documents that contain the term",
+        "Every term in one document"
+      ],
+      "correctIndex": 0
+    }
+  ],
+  "nodes": [
+    {
+      "id": "inverted-index",
+      "title": "The Inverted Index",
+      "dayIndex": 1,
+      "estimatedMinutes": 25,
+      "prerequisites": [],
+      "prunedByTimeBudget": false,
+      "activeModes": [
+        "make-it-stick"
+      ],
+      "position": {
+        "x": 80,
+        "y": 120
+      },
+      "blocks": [
+        {
+          "kind": "prose",
+          "markdown": "A forward scan reads every document for every query. An inverted index maps each term to its **postings list**, so a query only touches documents that contain one of its terms.",
+          "citationIds": []
+        },
+        {
+          "kind": "retrieval-gate",
+          "modeOrigin": "make-it-stick",
+          "timing": "interleaved-check",
+          "prompt": "A query has two rare terms. Which documents does the index visit?",
+          "options": [
+            {
+              "id": "a",
+              "label": "Only documents in the two postings lists",
+              "diagnosticFeedback": "Correct. Other documents cannot score above zero."
+            },
+            {
+              "id": "b",
+              "label": "Every document, but faster",
+              "diagnosticFeedback": "That describes a scan. The index skips documents without either term."
+            }
+          ],
+          "correctOptionId": "a"
+        }
+      ]
+    },
+    {
+      "id": "bm25-scoring",
+      "title": "BM25 Scoring",
+      "dayIndex": 2,
+      "estimatedMinutes": 30,
+      "prerequisites": [
+        "inverted-index"
+      ],
+      "prunedByTimeBudget": false,
+      "activeModes": [
+        "explorable",
+        "deliberate-practice"
+      ],
+      "position": {
+        "x": 440,
+        "y": 120
+      },
+      "blocks": [
+        {
+          "kind": "prose",
+          "markdown": "BM25 rewards repeated terms, but with diminishing returns. At `k1` = {{scrub:k1}}, the tenth occurrence adds far less than the second.",
+          "citationIds": [
+            "cit-bm25"
+          ]
+        },
+        {
+          "kind": "interactive-widget",
+          "modeOrigin": "explorable",
+          "widgetComponent": "TermSaturationCurve",
+          "caption": "Raise k1 and watch the curve take longer to flatten.",
+          "initialParams": {
+            "k1": 1.2
+          },
+          "paramSpecs": {
+            "k1": {
+              "min": 0.1,
+              "max": 3,
+              "step": 0.1,
+              "precision": 1,
+              "label": "k1"
+            }
+          }
+        },
+        {
+          "kind": "fault-sandbox",
+          "modeOrigin": "deliberate-practice",
+          "runtime": "json-payload",
+          "scenarioTitle": "Long documents always win",
+          "brokenCode": "{\n  \"k1\": 1.2,\n  \"b\": 0\n}",
+          "hintLadder": [
+            "Which parameter controls length normalization?",
+            "b = 0 turns length normalization off. Try 0.75."
+          ],
+          "assertionsDescription": "Length normalization is enabled.",
+          "assertions": [
+            {
+              "id": "b-enabled",
+              "label": "b is at least 0.5",
+              "kind": "json-field",
+              "path": "b",
+              "op": "gte",
+              "expected": 0.5
+            }
+          ],
+          "referenceSolution": "{\n  \"k1\": 1.2,\n  \"b\": 0.75\n}"
+        }
+      ]
+    }
+  ]
+}

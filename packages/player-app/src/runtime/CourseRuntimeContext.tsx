@@ -3,6 +3,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -13,6 +14,7 @@ import { readUrlStudioParam, useDesignSystem } from "../design-system";
 import { getCurrentSearchParams } from "../platform/router";
 import { getStorageAdapter } from "../platform/storage";
 import type {
+  CalibrationProgress,
   FeynmanBlockState,
   NodeMasteryStatus,
   PersistedCourseState,
@@ -158,8 +160,48 @@ function computeAutoMastery(
   return "unstarted";
 }
 
+const UNSTARTED_CALIBRATION: CalibrationProgress = {
+  completed: false,
+  skipped: false,
+  answers: {},
+};
+
+function calibrationFor(
+  state: PersistedCourseState,
+  chapterId: string | undefined,
+): CalibrationProgress {
+  if (!chapterId) return state.calibration;
+  return state.chapterCalibration[chapterId] ?? UNSTARTED_CALIBRATION;
+}
+
+function withCalibration(
+  state: PersistedCourseState,
+  chapterId: string | undefined,
+  calibration: CalibrationProgress,
+): PersistedCourseState {
+  if (!chapterId) return { ...state, calibration };
+  return {
+    ...state,
+    chapterCalibration: { ...state.chapterCalibration, [chapterId]: calibration },
+  };
+}
+
+function needsCalibration(
+  manifest: CourseManifest,
+  calibration: CalibrationProgress,
+): boolean {
+  return (
+    manifest.calibrationQuestions.length > 0 &&
+    !calibration.completed &&
+    !calibration.skipped
+  );
+}
+
 interface CourseRuntimeContextValue {
   manifest: CourseManifest;
+  /** Set when `manifest` is one chapter of an Interactive Book. */
+  chapterId?: string;
+  calibration: CalibrationProgress;
   state: PersistedCourseState;
   visibleNodes: CourseManifest["nodes"];
   availableDays: number[];
@@ -240,9 +282,17 @@ const ACTIVITY_SUGGESTIONS: Record<
 
 export function CourseRuntimeProvider({
   manifest,
+  chapterId,
+  requestedNodeId,
+  onNodeSelected,
   children,
 }: {
   manifest: CourseManifest;
+  chapterId?: string;
+  /** Books route lessons themselves, so the URL is not read here. */
+  requestedNodeId?: string | null;
+  /** Also receives nodes outside this manifest, so a book can switch chapters. */
+  onNodeSelected?: (nodeId: string) => void;
   children: React.ReactNode;
 }) {
   const slug = manifest.request.slug;
@@ -262,11 +312,7 @@ export function CourseRuntimeProvider({
   });
   const [calibrationOpen, setCalibrationOpen] = useState<boolean>(() => {
     const initial = storage.loadCourseStateSync(slug);
-    return (
-      manifest.calibrationQuestions.length > 0 &&
-      !initial.calibration.completed &&
-      !initial.calibration.skipped
-    );
+    return needsCalibration(manifest, calibrationFor(initial, chapterId));
   });
   const [suggestion, setSuggestion] = useState<StudioAdaptationSuggestion | null>(
     null,
@@ -294,10 +340,12 @@ export function CourseRuntimeProvider({
     return map;
   }, [manifest.nodes]);
 
-  // Honor ?node=<nodeId> deep-link (e.g. from Home "Up Next" continuation card)
-  useEffect(() => {
-    const params = getCurrentSearchParams();
-    const rawNode = params.get("node");
+  // Honor ?node=<nodeId> deep-link (e.g. from Home "Up Next" continuation card).
+  // Runs before paint so switching chapters never flashes the wrong lesson.
+  useLayoutEffect(() => {
+    const rawNode = chapterId
+      ? requestedNodeId
+      : getCurrentSearchParams().get("node");
     if (rawNode && nodeMap.has(rawNode)) {
       setState((prev) =>
         prev.activeNodeId === rawNode
@@ -305,15 +353,17 @@ export function CourseRuntimeProvider({
           : { ...prev, activeNodeId: rawNode },
       );
     }
-  }, [nodeMap, slug]);
+  }, [chapterId, nodeMap, requestedNodeId, slug]);
 
-  // Reload state when navigating to a different course slug
-  const prevSlugRef = useRef(slug);
+  // Reload state when navigating to a different course slug. A chapter change keeps
+  // the state, because one record covers the whole book, and only resets the view.
+  const prevScopeRef = useRef({ slug, chapterId });
   useEffect(() => {
-    if (prevSlugRef.current !== slug) {
-      prevSlugRef.current = slug;
+    const prev = prevScopeRef.current;
+    if (prev.slug !== slug || prev.chapterId !== chapterId) {
+      prevScopeRef.current = { slug, chapterId };
       const loaded = getStorageAdapter().loadCourseStateSync(slug);
-      setState(loaded);
+      if (prev.slug !== slug) setState(loaded);
       setActiveView("nodes");
       const rawDay = getCurrentSearchParams().get("day");
       const parsedDay = rawDay ? Number(rawDay) : NaN;
@@ -323,32 +373,47 @@ export function CourseRuntimeProvider({
       setSuggestion(null);
       dismissedActivitiesRef.current.clear();
       setCalibrationOpen(
-        manifest.calibrationQuestions.length > 0 &&
-          !loaded.calibration.completed &&
-          !loaded.calibration.skipped,
+        needsCalibration(manifest, calibrationFor(loaded, chapterId)),
       );
     }
-  }, [manifest.calibrationQuestions.length, slug]);
+  }, [chapterId, manifest, slug]);
+
+  const nodeMapRef = useRef(nodeMap);
+  nodeMapRef.current = nodeMap;
+  const requestedNodeRef = useRef(requestedNodeId);
+  requestedNodeRef.current = requestedNodeId;
+  const [hydratedSlug, setHydratedSlug] = useState<string | null>(null);
 
   // Hydrate asynchronously from StorageAdapter (SQLite on Desktop, IndexedDB on Web) if newer
   useEffect(() => {
-    let cancelled = false;
-    const activeStorage = getStorageAdapter();
-    void activeStorage.upsertCourseCatalog({
+    void getStorageAdapter().upsertCourseCatalog({
       slug,
       topic: manifest.request.topic,
       preferredStudio: manifest.request.preferredStudio,
       compiledAt: manifest.compiledAt,
-      hasManifest: true,
+      hasManifest: chapterId === undefined,
       hasRequest: true,
       updatedAt: new Date().toISOString(),
     });
-    void activeStorage.loadCourseState(slug).then((persistedState) => {
-      if (cancelled || !persistedState) return;
-      const requestedNode = getCurrentSearchParams().get("node");
+  }, [
+    chapterId,
+    manifest.compiledAt,
+    manifest.request.preferredStudio,
+    manifest.request.topic,
+    slug,
+  ]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getStorageAdapter().loadCourseState(slug).then((persistedState) => {
+      if (cancelled) return;
+      setHydratedSlug(slug);
+      if (!persistedState) return;
+      const requestedNode =
+        requestedNodeRef.current ?? getCurrentSearchParams().get("node");
       setState((current) => {
         if (persistedState.updatedAt > current.updatedAt) {
-          return requestedNode && nodeMap.has(requestedNode)
+          return requestedNode && nodeMapRef.current.has(requestedNode)
             ? { ...persistedState, activeNodeId: requestedNode }
             : persistedState;
         }
@@ -358,12 +423,7 @@ export function CourseRuntimeProvider({
     return () => {
       cancelled = true;
     };
-  }, [
-    manifest.compiledAt,
-    manifest.request.preferredStudio,
-    manifest.request.topic,
-    slug,
-  ]);
+  }, [slug]);
 
   // Initialize <html data-design="..."> from ?studio= > persisted override > manifest.request.preferredStudio
   useEffect(() => {
@@ -383,12 +443,23 @@ export function CourseRuntimeProvider({
     (updater: (prev: PersistedCourseState) => PersistedCourseState) => {
       setState((prev) => {
         const next = updater(prev);
+        if (next === prev) return prev;
         void getStorageAdapter().saveCourseState(next);
         return next;
       });
     },
     [],
   );
+
+  // Waits for hydration: saving earlier could overwrite newer state in SQLite.
+  useEffect(() => {
+    if (!chapterId || hydratedSlug !== slug) return;
+    mutateState((prev) =>
+      prev.activeChapterId === chapterId
+        ? prev
+        : { ...prev, activeChapterId: chapterId },
+    );
+  }, [chapterId, hydratedSlug, mutateState, slug]);
 
   const handleCourseStudioChange = useCallback(
     (nextStudio: DesignStudio) => {
@@ -475,8 +546,10 @@ export function CourseRuntimeProvider({
 
   const setActiveNodeId = useCallback(
     (nodeId: string) => {
-      setActiveView("nodes");
+      onNodeSelected?.(nodeId);
       const target = nodeMap.get(nodeId);
+      if (!target && onNodeSelected) return;
+      setActiveView("nodes");
       if (target && activeDayFilter !== null && target.dayIndex !== activeDayFilter) {
         setActiveDayFilter(null);
       }
@@ -485,7 +558,7 @@ export function CourseRuntimeProvider({
         activeNodeId: nodeId,
       }));
     },
-    [activeDayFilter, mutateState, nodeMap],
+    [activeDayFilter, mutateState, nodeMap, onNodeSelected],
   );
 
   const getNodeInitialParams = useCallback(
@@ -706,34 +779,32 @@ export function CourseRuntimeProvider({
           (n) =>
             nextMastery[n.id] !== "pre-mastered" && nextMastery[n.id] !== "mastered",
         );
-        return {
-          ...prev,
-          activeNodeId: firstUnmastered?.id ?? prev.activeNodeId,
-          calibration: {
-            completed: true,
-            skipped: false,
-            answers: { ...answers },
+        return withCalibration(
+          {
+            ...prev,
+            activeNodeId: firstUnmastered?.id ?? prev.activeNodeId,
+            mastery: nextMastery,
+            spacedReviews: nextReviews,
           },
-          mastery: nextMastery,
-          spacedReviews: nextReviews,
-        };
+          chapterId,
+          { completed: true, skipped: false, answers: { ...answers } },
+        );
       });
 
       return { correctCount, preMasteredIds };
     },
-    [manifest.calibrationQuestions, mutateState, visibleNodes],
+    [chapterId, manifest.calibrationQuestions, mutateState, visibleNodes],
   );
 
   const skipCalibration = useCallback(() => {
     setCalibrationOpen(false);
-    mutateState((prev) => ({
-      ...prev,
-      calibration: {
-        ...prev.calibration,
+    mutateState((prev) =>
+      withCalibration(prev, chapterId, {
+        ...calibrationFor(prev, chapterId),
         skipped: true,
-      },
-    }));
-  }, [mutateState]);
+      }),
+    );
+  }, [chapterId, mutateState]);
 
   const setShowPrunedNodes = useCallback(
     (show: boolean) => {
@@ -841,6 +912,8 @@ export function CourseRuntimeProvider({
   const value = useMemo<CourseRuntimeContextValue>(
     () => ({
       manifest,
+      chapterId,
+      calibration: calibrationFor(state, chapterId),
       state,
       visibleNodes,
       availableDays,
@@ -887,6 +960,7 @@ export function CourseRuntimeProvider({
       activeView,
       availableDays,
       calibrationOpen,
+      chapterId,
       dismissSuggestion,
       dueReviewCount,
       getFeynmanState,

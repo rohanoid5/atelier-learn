@@ -1769,3 +1769,390 @@
   color: var(--accent-interactive);
   text-decoration: underline;
 }
+
+/* --------------------------------------------------------------------------
+   Interactive Books: contents tree, pager, planned chapters, projects
+   -------------------------------------------------------------------------- */
+.al-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.al-book-tree {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  font-family: var(--font-ui);
+}
+
+.al-book-tree__filter {
+  display: flex;
+  gap: 0.25rem;
+  padding: 0.5rem;
+}
+
+.al-book-tree__filter button {
+  padding: 0.22rem 0.5rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink-secondary);
+  font: inherit;
+  font-size: 0.74rem;
+  cursor: pointer;
+}
+
+.al-book-tree__filter button[aria-pressed="true"] {
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+}
+
+.al-book-tree__nav {
+  flex: 1;
+  min-height: 0;
+  padding: 0 0.5rem 1rem;
+  overflow-y: auto;
+}
+
+.al-book-tree__chapters,
+.al-book-tree__items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.al-book-tree__items {
+  margin-bottom: 0.5rem;
+}
+
+.al-book-tree__chapter,
+.al-book-tree__item {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.4rem 0.5rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink-secondary);
+  font: inherit;
+  font-size: 0.8rem;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+
+.al-book-tree__chapter {
+  color: var(--ink-primary);
+  font-weight: 600;
+}
+
+.al-book-tree__chapter:hover,
+.al-book-tree__item:hover {
+  background: var(--surface-stage);
+  color: var(--ink-primary);
+}
+
+.al-book-tree__item[data-active="true"] {
+  background: var(--accent-subtle);
+  color: var(--ink-primary);
+}
+
+.al-book-tree__filter button:focus-visible,
+.al-book-tree__chapter:focus-visible,
+.al-book-tree__item:focus-visible,
+.al-book-pager__btn:focus-visible,
+.al-spatial__crumb:focus-visible {
+  outline: 2px solid var(--accent-interactive);
+  outline-offset: -2px;
+}
+
+.al-book-tree__code,
+.al-book-tree__meta {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-secondary);
+}
+
+.al-book-tree__code {
+  min-width: 2.4rem;
+}
+
+.al-book-tree__item[data-active="true"] .al-book-tree__code {
+  color: var(--accent-interactive);
+}
+
+.al-book-tree__text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.al-book-tree__note {
+  font-size: 0.72rem;
+  color: var(--ink-secondary);
+}
+
+.al-book-tree__note[data-tone="attention"] {
+  color: var(--provenance-conflict);
+}
+
+.al-book-tree__empty {
+  margin: 0.5rem;
+  font-size: 0.8rem;
+  color: var(--ink-secondary);
+}
+
+/* Editorial: contents beside the page on wide screens, above it otherwise */
+.al-editorial--book {
+  padding-top: 0;
+}
+
+.al-editorial__sidebar {
+  margin: 0 -1.5rem 1.25rem;
+  border-bottom: 1px solid var(--border-hairline);
+  font-family: var(--font-ui);
+}
+
+.al-editorial__sidebar-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.9rem 1rem 0.5rem;
+}
+
+.al-editorial__book-title {
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.al-editorial__book-budget {
+  margin-top: 0.15rem;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-secondary);
+}
+
+.al-editorial__page {
+  min-width: 0;
+  padding-top: 1.5rem;
+}
+
+.al-editorial--book .al-editorial__section {
+  margin-bottom: 2.5rem;
+}
+
+.al-editorial--book .al-editorial__section-title {
+  font-size: 2.1rem;
+}
+
+@media (min-width: 1280px) {
+  .al-editorial--book[data-toc-open="true"] {
+    display: grid;
+    grid-template-columns: 260px minmax(0, 1fr);
+    gap: 1.5rem;
+    padding-left: 0;
+  }
+
+  .al-editorial--book[data-toc-open="true"] .al-editorial__sidebar {
+    position: sticky;
+    top: var(--al-topbar-h);
+    display: flex;
+    flex-direction: column;
+    height: calc(100vh - var(--al-topbar-h));
+    margin: 0;
+    border-right: 1px solid var(--border-hairline);
+    border-bottom: 0;
+  }
+}
+
+.al-book-pager {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.al-book-pager__btn {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  max-width: 48%;
+  padding: 0.5rem 0.65rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.al-book-pager__btn:hover {
+  background: var(--surface-elevated);
+}
+
+.al-book-pager__btn[data-dir="next"] {
+  text-align: right;
+}
+
+.al-book-pager__dir {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-secondary);
+}
+
+.al-book-pager__title {
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+}
+
+/* Spatial: level breadcrumb and chapter mastery bars */
+.al-spatial__crumbs {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0.25rem 0 0.35rem;
+  font-size: 0.75rem;
+  color: var(--ink-secondary);
+}
+
+.al-spatial__crumb {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+
+button.al-spatial__crumb {
+  color: var(--accent-interactive);
+  cursor: pointer;
+}
+
+.al-spatial__crumb[aria-current="page"] {
+  color: var(--ink-primary);
+}
+
+.al-spatial__card-progress {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+}
+
+.al-book-bar {
+  flex: 1;
+  height: 3px;
+  background: var(--border-hairline);
+}
+
+.al-book-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent-interactive);
+}
+
+.al-next-chapter {
+  margin-top: 0.75rem;
+  font-family: var(--font-ui);
+}
+
+/* Planned chapters and project briefs */
+.al-planned__note {
+  font-family: var(--font-ui);
+  font-size: 0.88rem;
+  color: var(--ink-secondary);
+}
+
+.al-planned__note[data-tone="fail"] {
+  color: var(--status-fail);
+  overflow-wrap: anywhere;
+}
+
+.al-planned__job {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.6rem;
+  margin: 1rem 0 1.5rem;
+  font-family: var(--font-ui);
+}
+
+.al-planned__job .al-compile-progress {
+  width: 100%;
+}
+
+.al-planned__job-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  width: 100%;
+  font-size: 0.82rem;
+  color: var(--ink-secondary);
+}
+
+.al-planned__command {
+  display: block;
+  width: 100%;
+  padding: 0.6rem 0.75rem;
+  border-radius: var(--radius-sm);
+  background: var(--syntax-surface);
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.al-planned__actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.al-project__lock {
+  font-family: var(--font-ui);
+  font-size: 0.88rem;
+  color: var(--ink-secondary);
+}
+
+.al-project__milestones {
+  margin: 1.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.al-project__milestones > li {
+  padding: 1.1rem 0;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.al-project__h3 {
+  margin: 0 0 0.35rem;
+  font-family: var(--font-display);
+  font-size: 1.2rem;
+  font-weight: 500;
+}
+
+.al-project__h4 {
+  margin: 0.9rem 0 0.25rem;
+  font-family: var(--font-ui);
+  font-size: 0.82rem;
+  font-weight: 600;
+}

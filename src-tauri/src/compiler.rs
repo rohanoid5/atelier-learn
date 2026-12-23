@@ -8,7 +8,7 @@ use copilot_sdk::{
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -16,7 +16,11 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::watch;
 
-use crate::manifest_schema::{validate_course_artifacts, CourseManifest, CourseRequest};
+use crate::books::{chapter_dir, set_chapter_status};
+use crate::manifest_schema::{
+    validate_blueprint_file, validate_chapter_artifacts, validate_course_artifacts, BookBlueprint,
+    BookChapter, ChapterManifest, ChapterStatus, CourseFormat, CourseManifest, CourseRequest,
+};
 use crate::vault::{
     find_binary_on_path, load_provider_settings, AuthMode, ByokProviderKind, CliAgentKind,
     ProviderSettings, SecretStore,
@@ -191,6 +195,21 @@ fn is_mutating_shell_command(command: &str) -> bool {
     blocked_patterns.iter().any(|pat| lower.contains(pat))
 }
 
+/// Resolves `.` and `..` without touching disk, since the target may not exist yet.
+fn normalize_lexically(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 /// Evaluates whether a Copilot SDK permission request satisfies Atelier's
 /// strictly read-only MCP & workspace-confined compilation policy.
 pub fn evaluate_compiler_permission(
@@ -225,7 +244,7 @@ pub fn evaluate_compiler_permission(
                 } else {
                     allowed_write_root.join(candidate)
                 };
-                if !resolved.starts_with(allowed_write_root) {
+                if !normalize_lexically(&resolved).starts_with(allowed_write_root) {
                     return Err(format!(
                         "Atelier guardrail blocked write outside course directory: {raw_path}"
                     ));
@@ -1868,6 +1887,8 @@ struct ReturnedArtifactBundle {
     #[serde(default)]
     manifest: Option<serde_json::Value>,
     #[serde(default)]
+    book: Option<serde_json::Value>,
+    #[serde(default)]
     widgets: HashMap<String, String>,
 }
 
@@ -1891,6 +1912,32 @@ fn extract_json_candidate(raw: &str) -> Option<&str> {
     } else {
         None
     }
+}
+
+fn write_pretty_json(path: &Path, value: &serde_json::Value) -> Result<(), String> {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create course directory: {e}"))?;
+    }
+    let pretty = serde_json::to_string_pretty(value)
+        .map_err(|e| format!("Failed to serialize {name}: {e}"))?;
+    fs::write(path, format!("{pretty}\n")).map_err(|e| format!("Failed to write {name}: {e}"))
+}
+
+/// Writes `book.json` when the agent replied with `{ "book": ... }` instead of using file tools.
+fn materialize_blueprint_from_response(course_dir: &Path, response: &str) -> Result<bool, String> {
+    let Some(book) = extract_json_candidate(response)
+        .and_then(|raw| serde_json::from_str::<ReturnedArtifactBundle>(raw).ok())
+        .and_then(|bundle| bundle.book)
+    else {
+        return Ok(false);
+    };
+    write_pretty_json(&course_dir.join("book.json"), &book)?;
+    Ok(true)
 }
 
 fn is_safe_widget_filename(name: &str) -> bool {
@@ -1920,12 +1967,7 @@ pub fn materialize_artifacts_from_response(
 
     let mut wrote_any = false;
     if let Some(manifest_val) = bundle.manifest {
-        fs::create_dir_all(course_dir)
-            .map_err(|e| format!("Failed to create course directory: {e}"))?;
-        let pretty = serde_json::to_string_pretty(&manifest_val)
-            .map_err(|e| format!("Failed to serialize manifest JSON: {e}"))?;
-        fs::write(course_dir.join("manifest.json"), format!("{pretty}\n"))
-            .map_err(|e| format!("Failed to write manifest.json: {e}"))?;
+        write_pretty_json(&course_dir.join("manifest.json"), &manifest_val)?;
         wrote_any = true;
     }
 
@@ -1955,14 +1997,18 @@ pub fn materialize_artifacts_from_response(
 // Prompts & Deterministic Self-Healing Orchestrator
 // ---------------------------------------------------------------------------
 
-fn build_compiler_system_prompt(skills: &BundledSkillSet) -> String {
+const COURSE_REPLY_CONTRACT: &str = r#"{"manifest": <CourseManifest v1.0 JSON>, "widgets": {"<WidgetName>.tsx": "<TSX source>"}}"#;
+const CHAPTER_REPLY_CONTRACT: &str = r#"{"manifest": <ChapterManifest v1.0 JSON>, "widgets": {"<WidgetName>.tsx": "<TSX source>"}}"#;
+const BLUEPRINT_REPLY_CONTRACT: &str = r#"{"book": <BookBlueprint v1.0 JSON>}"#;
+
+fn build_compiler_system_prompt(skills: &BundledSkillSet, reply_contract: &str) -> String {
     format!(
         "You are the Atelier Learn Curriculum Compiler running in a crash-isolated session.\n\
 Follow the bundled Atelier Learn skills strictly. All MCP/source retrieval is strictly READ-ONLY.\n\
 Every generated widget in widgets/<WidgetName>.tsx MUST import ONLY from \"react\", \"react/jsx-runtime\", or \"@atelier/ui-primitives\".\n\
 Never use raw hex colors, decorative gradients, or unauthorized Node/remote imports.\n\
 If file-writing tools are unavailable in your runtime, respond with a single JSON object:\n\
-{{\"manifest\": <CourseManifest v1.0 JSON>, \"widgets\": {{\"<WidgetName>.tsx\": \"<TSX source>\"}}}}.{skills_ctx}",
+{reply_contract}.{skills_ctx}",
         skills_ctx = skills.combined_prompt_context()
     )
 }
@@ -2013,7 +2059,160 @@ Execute all phases in order:\n\
     )
 }
 
-fn build_self_healing_prompt(attempt: u8, diagnostics: &[String]) -> String {
+/// One gap the learner showed in an earlier chapter.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WeakSpot {
+    pub lesson: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PriorChapterResult {
+    pub chapter_id: String,
+    pub title: String,
+    pub mastery_percent: u8,
+    pub weak_spots: Vec<WeakSpot>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LearnerProfile {
+    pub mastered_concepts: Vec<String>,
+    pub misconceptions: Vec<String>,
+    pub explanation_depth: String,
+}
+
+/// Study results injected into the next chapter's prompt.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LearnerContext {
+    pub learner_profile: LearnerProfile,
+    pub prior_chapters: Vec<PriorChapterResult>,
+}
+
+fn build_blueprint_prompt(request: &CourseRequest) -> String {
+    let request_json = serde_json::to_string_pretty(request).unwrap_or_default();
+    let budget = request.time_budget.days * request.time_budget.minutes_per_day;
+    format!(
+        r#"Draft the syllabus for an Interactive Book. Write only `book.json`. Do NOT write lessons, manifests, or widgets; each chapter is compiled later, after the learner edits this outline.
+
+CourseRequest:
+```json
+{request_json}
+```
+
+`book.json` must have exactly this shape:
+{{
+  "version": "1.0",
+  "compiledAt": "<ISO date>",
+  "request": <the CourseRequest above, unchanged>,
+  "chapters": [{{
+    "id": "ch-01-<kebab-case>", "order": 1, "title": "", "summary": "",
+    "estimatedMinutes": 0, "prerequisites": ["<earlier chapter id>"], "status": "planned",
+    "lessonOutlines": [{{ "id": "<kebab-case>", "title": "", "objective": "", "estimatedMinutes": 0 }}],
+    "plannedVisualizers": ["<one-line description of a simulation>"]
+  }}],
+  "projects": [{{
+    "id": "proj-01-<kebab-case>", "title": "", "unlocksAfterChapterId": "<chapter id>",
+    "estimatedMinutes": 0, "brief": "", "supportsLocalWorkspace": true,
+    "milestones": [{{ "id": "<kebab-case>", "title": "", "brief": "", "acceptanceChecks": [""], "rubric": [""] }}]
+  }}]
+}}
+
+Rules:
+- Chapters plus projects must total at most {budget} minutes. Lesson minutes must fit within their chapter.
+- Aim for one chapter per study week, 3-7 lessons per chapter, and 3-5 milestones per project.
+- Order chapters so each builds on earlier ones. Prerequisites may only name earlier chapters.
+- Check read-only sources matching `request.sources` only far enough to scope the syllabus."#
+    )
+}
+
+fn build_chapter_prompt(
+    book: &BookBlueprint,
+    chapter: &BookChapter,
+    learner: &LearnerContext,
+    target_dir: &Path,
+) -> String {
+    let request_json = serde_json::to_string_pretty(&book.request).unwrap_or_default();
+    let chapter_json = serde_json::to_string_pretty(chapter).unwrap_or_default();
+    let learner_json = serde_json::to_string_pretty(learner).unwrap_or_default();
+    let syllabus = book
+        .chapters
+        .iter()
+        .map(|c| {
+            let lessons: Vec<&str> = c.lesson_outlines.iter().map(|l| l.title.as_str()).collect();
+            format!("{}. {} ({})", c.order, c.title, lessons.join("; "))
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let existing = list_existing_widget_files(target_dir);
+    let resume_note = if existing.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\nReuse or refine these existing files in `widgets/`: {}.\n",
+            existing.join(", ")
+        )
+    };
+    format!(
+        r#"Compile Chapter {order} of an Interactive Book into `{dir}`. Write `manifest.json` and `widgets/*.tsx` there and nowhere else.
+{resume_note}
+Book request:
+```json
+{request_json}
+```
+
+Full syllabus, for continuity. Do not teach later chapters early:
+{syllabus}
+
+Chapter to compile:
+```json
+{chapter_json}
+```
+
+Learner results so far:
+```json
+{learner_json}
+```
+
+Adapt to the learner:
+- Open with a short retrieval check on each `weakSpots` entry that this chapter builds on.
+- Confront every listed misconception directly where it becomes relevant.
+- Do not re-teach `masteredConcepts`. Refer to them in one line and move on.
+- Match `explanationDepth` in prose length and number of worked steps.
+
+`manifest.json` must have exactly these top-level keys:
+"version" ("1.0"), "compiledAt", "bookSlug" ("{slug}"), "chapterId" ("{chapter_id}"), "citations", "calibrationQuestions", "nodes".
+There is no "request" or "capstone" key. Nodes use the same ConceptNode and block schema as a sprint course.
+
+Rules:
+- Create one unpruned node for every lesson outline, reusing its `id` exactly. Extra nodes are allowed only for remediation.
+- Node ids must not contain "::". Node prerequisites may only name nodes in this chapter.
+- `dayIndex` counts from 1 within this chapter.
+- Active node minutes must total at most {minutes}.
+- Discover sources in `request.sources` and `chapterSources` strictly read-only, and reconcile stale citations as usual."#,
+        order = chapter.order,
+        dir = target_dir.display(),
+        slug = book.request.slug,
+        chapter_id = chapter.id,
+        minutes = chapter.estimated_minutes,
+    )
+}
+
+const COURSE_REPAIR_NOTES: &str = r#"- `manifest.json` must strictly match CourseManifestSchema v1.0 with zero unknown fields, valid DAG prerequisites, valid citation IDs, and active minutes <= timeBudget.
+- Every `widgets/<WidgetComponent>.tsx` must compile cleanly under `oxc` TSX and import ONLY from `react`, `react/jsx-runtime`, or `@atelier/ui-primitives`.
+Write the repaired file(s) (or return the repaired JSON bundle `{"manifest": ..., "widgets": {...}}`)."#;
+
+const CHAPTER_REPAIR_NOTES: &str = r#"- `manifest.json` must strictly match ChapterManifestSchema v1.0 with zero unknown fields, one unpruned node per planned lesson id, valid citation IDs, and active minutes within the chapter estimate.
+- Every `widgets/<WidgetComponent>.tsx` must compile cleanly under `oxc` TSX and import ONLY from `react`, `react/jsx-runtime`, or `@atelier/ui-primitives`.
+Write the repaired file(s) (or return the repaired JSON bundle `{"manifest": ..., "widgets": {...}}`)."#;
+
+const BLUEPRINT_REPAIR_NOTES: &str = r#"- `book.json` must strictly match BookBlueprintSchema v1.0 with zero unknown fields, kebab-case ids, `order` numbered from 1, prerequisites that point only to earlier chapters, and total minutes <= timeBudget.
+Write the repaired `book.json` (or return the repaired JSON bundle `{"book": ...}`)."#;
+
+fn build_self_healing_prompt(attempt: u8, diagnostics: &[String], repair_notes: &str) -> String {
     let joined = diagnostics
         .iter()
         .enumerate()
@@ -2021,13 +2220,10 @@ fn build_self_healing_prompt(attempt: u8, diagnostics: &[String]) -> String {
         .collect::<Vec<_>>()
         .join("\n");
     format!(
-        "Deterministic Rust validation (strict serde CourseManifest schema + oxc TSX compiler) failed on repair turn {attempt}/{MAX_SELF_HEALING_ATTEMPTS}.\n\
+        "Deterministic Rust validation (strict serde schema + oxc TSX compiler) failed on repair turn {attempt}/{MAX_SELF_HEALING_ATTEMPTS}.\n\
 Fix ONLY the offending artifact(s) reported below:\n\n\
 {joined}\n\n\
-Remember:\n\
-- `manifest.json` must strictly match CourseManifestSchema v1.0 with zero unknown fields, valid DAG prerequisites, valid citation IDs, and active minutes <= timeBudget.\n\
-- Every `widgets/<WidgetComponent>.tsx` must compile cleanly under `oxc` TSX and import ONLY from `react`, `react/jsx-runtime`, or `@atelier/ui-primitives`.\n\
-Write the repaired file(s) (or return the repaired JSON bundle `{{\"manifest\": ..., \"widgets\": {{...}}}}`)."
+Remember:\n{repair_notes}"
     )
 }
 
@@ -2035,34 +2231,206 @@ fn is_cancelled(cancel_rx: &watch::Receiver<bool>) -> bool {
     *cancel_rx.borrow()
 }
 
-/// Runs the full crash-isolated Curriculum Compiler pipeline with typed progress
-/// phases and a deterministic up-to-3-turn Rust `serde` + `oxc` self-healing loop.
+type ArtifactValidator<'a, T> = Box<dyn Fn() -> Result<T, Vec<String>> + Send + Sync + 'a>;
+
+/// Everything that differs between compiling a sprint, a book syllabus, and a chapter.
+struct CompileJobSpec<'a, T> {
+    slug: String,
+    label: String,
+    /// Session working directory, and the only root the agent may write to.
+    working_dir: PathBuf,
+    artifact_path: PathBuf,
+    system_prompt: String,
+    initial_prompt: String,
+    planning_message: String,
+    repair_notes: &'static str,
+    materialize: fn(&Path, &str) -> Result<bool, String>,
+    validate: ArtifactValidator<'a, T>,
+    describe_success: fn(&T) -> (String, String),
+}
+
+/// Runs the crash-isolated sprint compiler and returns the validated manifest.
 pub async fn run_course_compile_pipeline<F>(
     request: CourseRequest,
     course_dir: PathBuf,
     skills: BundledSkillSet,
     backend: &dyn CompilerAgentBackend,
-    mut cancel_rx: watch::Receiver<bool>,
-    mut emit: F,
+    cancel_rx: watch::Receiver<bool>,
+    emit: F,
 ) -> Result<CourseManifest, String>
 where
     F: FnMut(CompileEvent),
 {
-    let slug = request.slug.clone();
-    let topic = request.topic.clone();
+    write_request_file(&course_dir, &request)?;
+    let spec = CompileJobSpec {
+        slug: request.slug.clone(),
+        label: format!("\"{}\"", request.topic),
+        working_dir: course_dir.clone(),
+        artifact_path: course_dir.join("manifest.json"),
+        system_prompt: build_compiler_system_prompt(&skills, COURSE_REPLY_CONTRACT),
+        initial_prompt: build_initial_compile_prompt(&request, &course_dir),
+        planning_message: format!(
+            "Planning time-budgeted ConceptNode DAG ({}d x {}m).",
+            request.time_budget.days, request.time_budget.minutes_per_day
+        ),
+        repair_notes: COURSE_REPAIR_NOTES,
+        materialize: materialize_artifacts_from_response,
+        validate: Box::new(|| validate_course_artifacts(&course_dir, &request.slug)),
+        describe_success: |manifest: &CourseManifest| {
+            (
+                format!(
+                    "Validated {} concept node(s) and all interactive widgets.",
+                    manifest.nodes.len()
+                ),
+                "Course compiled and verified with zero schema or oxc errors.".to_string(),
+            )
+        },
+    };
+    run_compile_job(spec, &skills, backend, cancel_rx, emit).await
+}
+
+fn write_request_file(course_dir: &Path, request: &CourseRequest) -> Result<(), String> {
+    let value = serde_json::to_value(request)
+        .map_err(|e| format!("Failed to serialize CourseRequest: {e}"))?;
+    write_pretty_json(&course_dir.join("request.json"), &value)
+}
+
+/// Drafts `book.json` (syllabus only, no lessons) for the learner to edit.
+pub async fn run_blueprint_compile_pipeline<F>(
+    request: CourseRequest,
+    course_dir: PathBuf,
+    skills: BundledSkillSet,
+    backend: &dyn CompilerAgentBackend,
+    cancel_rx: watch::Receiver<bool>,
+    emit: F,
+) -> Result<BookBlueprint, String>
+where
+    F: FnMut(CompileEvent),
+{
+    if request.format != CourseFormat::Book {
+        return Err("Only requests with format \"book\" have a syllabus".to_string());
+    }
+    write_request_file(&course_dir, &request)?;
+    let spec = CompileJobSpec {
+        slug: request.slug.clone(),
+        label: format!("the \"{}\" syllabus", request.topic),
+        working_dir: course_dir.clone(),
+        artifact_path: course_dir.join("book.json"),
+        system_prompt: build_compiler_system_prompt(&skills, BLUEPRINT_REPLY_CONTRACT),
+        initial_prompt: build_blueprint_prompt(&request),
+        planning_message: format!(
+            "Planning chapters and projects ({}d x {}m).",
+            request.time_budget.days, request.time_budget.minutes_per_day
+        ),
+        repair_notes: BLUEPRINT_REPAIR_NOTES,
+        materialize: materialize_blueprint_from_response,
+        validate: Box::new(|| validate_blueprint_file(&course_dir, &request.slug)),
+        describe_success: |book: &BookBlueprint| {
+            (
+                format!(
+                    "Validated {} chapter(s) and {} project(s).",
+                    book.chapters.len(),
+                    book.projects.len()
+                ),
+                "Syllabus drafted. Review it before compiling Chapter 1.".to_string(),
+            )
+        },
+    };
+    run_compile_job(spec, &skills, backend, cancel_rx, emit).await
+}
+
+/// Compiles one planned chapter into `chapters/<chapterId>/`, adapted to the learner.
+pub async fn run_chapter_compile_pipeline<F>(
+    slug: &str,
+    chapter_id: &str,
+    learner: &LearnerContext,
+    course_dir: PathBuf,
+    skills: BundledSkillSet,
+    backend: &dyn CompilerAgentBackend,
+    cancel_rx: watch::Receiver<bool>,
+    emit: F,
+) -> Result<ChapterManifest, String>
+where
+    F: FnMut(CompileEvent),
+{
+    let book = validate_blueprint_file(&course_dir, slug).map_err(|errors| errors.join("\n"))?;
+    let chapter = book
+        .chapters
+        .iter()
+        .find(|c| c.id == chapter_id)
+        .cloned()
+        .ok_or_else(|| format!("Chapter \"{chapter_id}\" is not in the syllabus"))?;
+
+    let target_dir = chapter_dir(&course_dir, &chapter.id)?;
+    fs::create_dir_all(&target_dir)
+        .map_err(|e| format!("Failed to create chapter directory: {e}"))?;
+    set_chapter_status(&course_dir, slug, &chapter.id, ChapterStatus::Compiling)?;
+
+    let spec = CompileJobSpec {
+        slug: slug.to_string(),
+        label: format!("Chapter {}: {}", chapter.order, chapter.title),
+        working_dir: target_dir.clone(),
+        artifact_path: target_dir.join("manifest.json"),
+        system_prompt: build_compiler_system_prompt(&skills, CHAPTER_REPLY_CONTRACT),
+        initial_prompt: build_chapter_prompt(&book, &chapter, learner, &target_dir),
+        planning_message: format!(
+            "Planning {} lesson(s) for Chapter {} ({}m).",
+            chapter.lesson_outlines.len(),
+            chapter.order,
+            chapter.estimated_minutes
+        ),
+        repair_notes: CHAPTER_REPAIR_NOTES,
+        materialize: materialize_artifacts_from_response,
+        validate: Box::new(|| validate_chapter_artifacts(&course_dir, slug, &chapter)),
+        describe_success: |manifest: &ChapterManifest| {
+            (
+                format!(
+                    "Validated {} lesson(s) and all interactive widgets.",
+                    manifest.nodes.len()
+                ),
+                "Chapter compiled and verified with zero schema or oxc errors.".to_string(),
+            )
+        },
+    };
+
+    // The reader reloads the book on `Completed`, so publish the status before that event.
+    let mut emit = emit;
+    let status_dir = course_dir.clone();
+    let result = run_compile_job(spec, &skills, backend, cancel_rx, |event| {
+        if matches!(event, CompileEvent::Completed { .. }) {
+            let _ = set_chapter_status(&status_dir, slug, chapter_id, ChapterStatus::Ready);
+        }
+        emit(event);
+    })
+    .await;
+    if result.is_err() {
+        let _ = set_chapter_status(&course_dir, slug, chapter_id, ChapterStatus::Planned);
+    }
+    result
+}
+
+/// Shared session loop: typed progress phases plus up to 3 self-healing repair turns.
+async fn run_compile_job<T, F>(
+    spec: CompileJobSpec<'_, T>,
+    skills: &BundledSkillSet,
+    backend: &dyn CompilerAgentBackend,
+    mut cancel_rx: watch::Receiver<bool>,
+    mut emit: F,
+) -> Result<T, String>
+where
+    F: FnMut(CompileEvent),
+{
+    let slug = spec.slug.clone();
 
     emit(CompileEvent::Started {
         slug: slug.clone(),
-        message: format!("Starting crash-isolated compile for \"{topic}\" via {}", backend.label()),
+        message: format!(
+            "Starting crash-isolated compile for {} via {}",
+            spec.label,
+            backend.label()
+        ),
         timestamp: now_timestamp(),
     });
-
-    fs::create_dir_all(&course_dir)
-        .map_err(|e| format!("Failed to create course directory: {e}"))?;
-    let serialized_request = serde_json::to_string_pretty(&request)
-        .map_err(|e| format!("Failed to serialize CourseRequest: {e}"))?;
-    fs::write(course_dir.join("request.json"), format!("{serialized_request}\n"))
-        .map_err(|e| format!("Failed to write request.json: {e}"))?;
 
     emit(CompileEvent::Progress {
         slug: slug.clone(),
@@ -2087,8 +2455,8 @@ where
 
     let mut session = backend
         .start_session(SessionLaunchOptions {
-            working_dir: course_dir.clone(),
-            system_prompt: build_compiler_system_prompt(&skills),
+            working_dir: spec.working_dir.clone(),
+            system_prompt: spec.system_prompt.clone(),
             model: None,
         })
         .await
@@ -2101,7 +2469,6 @@ where
             err
         })?;
 
-    let initial_prompt = build_initial_compile_prompt(&request, &course_dir);
     let (activity_tx, mut activity_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
 
     let mut reached_reconcile = false;
@@ -2111,7 +2478,7 @@ where
 
     let first_reply = {
         let mut turn_fut = std::pin::pin!(session.send_turn_with_activity(
-            &initial_prompt,
+            &spec.initial_prompt,
             Some(activity_tx),
         ));
         loop {
@@ -2151,10 +2518,7 @@ where
                                 phase: CompilePhase::PlanningDAG,
                                 stage: CompilePhase::PlanningDAG.stage_slug().to_string(),
                                 percent: current_percent,
-                                message: format!(
-                                    "Planning time-budgeted ConceptNode DAG ({}d x {}m).",
-                                    request.time_budget.days, request.time_budget.minutes_per_day
-                                ),
+                                message: spec.planning_message.clone(),
                                 timestamp: now_timestamp(),
                             });
                         }
@@ -2177,10 +2541,7 @@ where
                                     phase: CompilePhase::PlanningDAG,
                                     stage: CompilePhase::PlanningDAG.stage_slug().to_string(),
                                     percent: 50,
-                                    message: format!(
-                                        "Planning time-budgeted ConceptNode DAG ({}d x {}m).",
-                                        request.time_budget.days, request.time_budget.minutes_per_day
-                                    ),
+                                    message: spec.planning_message.clone(),
                                     timestamp: now_timestamp(),
                                 });
                             }
@@ -2238,10 +2599,7 @@ where
             phase: CompilePhase::PlanningDAG,
             stage: CompilePhase::PlanningDAG.stage_slug().to_string(),
             percent: 50,
-            message: format!(
-                "Planning time-budgeted ConceptNode DAG ({}d x {}m).",
-                request.time_budget.days, request.time_budget.minutes_per_day
-            ),
+            message: spec.planning_message.clone(),
             timestamp: now_timestamp(),
         });
     }
@@ -2259,7 +2617,7 @@ where
 
     match first_reply {
         Ok(reply) => {
-            if let Err(err) = materialize_artifacts_from_response(&course_dir, &reply) {
+            if let Err(err) = (spec.materialize)(&spec.working_dir, &reply) {
                 emit(CompileEvent::Log {
                     slug: slug.clone(),
                     level: "warn".to_string(),
@@ -2299,36 +2657,32 @@ where
             stage: CompilePhase::ValidatingArtifacts.stage_slug().to_string(),
             percent: 85u8.saturating_add(attempt.saturating_mul(4)).min(97),
             message: if attempt == 0 {
-                "Validating manifest.json schema and compiling TSX widgets via oxc.".to_string()
+                "Validating artifact schema and compiling TSX widgets via oxc.".to_string()
             } else {
                 format!("Re-validating repaired artifacts after self-healing turn {attempt}/{MAX_SELF_HEALING_ATTEMPTS}.")
             },
             timestamp: now_timestamp(),
         });
 
-        match validate_course_artifacts(&course_dir, &slug) {
-            Ok(manifest) => {
+        match (spec.validate)() {
+            Ok(artifact) => {
                 session.shutdown().await;
-                let manifest_path = course_dir.join("manifest.json");
+                let (validated, completed) = (spec.describe_success)(&artifact);
                 emit(CompileEvent::Progress {
                     slug: slug.clone(),
                     phase: CompilePhase::Completed,
                     stage: CompilePhase::Completed.stage_slug().to_string(),
                     percent: 100,
-                    message: format!(
-                        "Validated {} concept node(s) and all interactive widgets.",
-                        manifest.nodes.len()
-                    ),
+                    message: validated,
                     timestamp: now_timestamp(),
                 });
                 emit(CompileEvent::Completed {
                     slug,
-                    manifest_path: manifest_path.to_string_lossy().into_owned(),
-                    message: "Course compiled and verified with zero schema or oxc errors."
-                        .to_string(),
+                    manifest_path: spec.artifact_path.to_string_lossy().into_owned(),
+                    message: completed,
                     timestamp: now_timestamp(),
                 });
-                return Ok(manifest);
+                return Ok(artifact);
             }
             Err(diagnostics) => {
                 if attempt >= MAX_SELF_HEALING_ATTEMPTS {
@@ -2358,7 +2712,7 @@ where
                     timestamp: now_timestamp(),
                 });
 
-                let repair_prompt = build_self_healing_prompt(attempt, &diagnostics);
+                let repair_prompt = build_self_healing_prompt(attempt, &diagnostics, spec.repair_notes);
                 let (heal_tx, mut heal_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
                 let repair_reply = {
                     let mut heal_fut = std::pin::pin!(session.send_turn_with_activity(
@@ -2395,7 +2749,7 @@ where
 
                 match repair_reply {
                     Ok(reply) => {
-                        if let Err(err) = materialize_artifacts_from_response(&course_dir, &reply) {
+                        if let Err(err) = (spec.materialize)(&spec.working_dir, &reply) {
                             emit(CompileEvent::Log {
                                 slug: slug.clone(),
                                 level: "warn".to_string(),
@@ -2958,6 +3312,16 @@ export function HashRingSim({
         };
         assert!(evaluate_compiler_permission(&escape_write, course_dir).is_err());
 
+        let dotdot_write = PermissionRequestData {
+            kind: Some(PermissionRequestKind::Write),
+            tool_call_id: None,
+            managed_approval_required: None,
+            managed_settings_enabled: false,
+            extra: serde_json::json!({ "path": "../../book.json" }),
+        };
+        let chapter_root = course_dir.join("chapters").join("ch-01");
+        assert!(evaluate_compiler_permission(&dotdot_write, &chapter_root).is_err());
+
         let confined_write = PermissionRequestData {
             kind: Some(PermissionRequestKind::Write),
             tool_call_id: None,
@@ -3253,5 +3617,164 @@ export function HashRingSim({
         assert_eq!(res.provider_label, "Mock Scripted Compiler");
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    const BOOK_SLUG: &str = "retrieval-foundations";
+
+    fn fixture_json(relative: &str) -> serde_json::Value {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("packages/schema/fixtures/retrieval-foundations")
+            .join(relative);
+        serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    fn scripted(turns: Vec<String>) -> (ScriptedBackend, Arc<Mutex<Vec<String>>>) {
+        let prompts = Arc::new(Mutex::new(Vec::new()));
+        let backend = ScriptedBackend {
+            turns: Arc::new(turns),
+            received_prompts: Arc::clone(&prompts),
+        };
+        (backend, prompts)
+    }
+
+    fn heal_count(events: &[CompileEvent]) -> usize {
+        events
+            .iter()
+            .filter(|e| matches!(e, CompileEvent::SelfHealingAttempt { .. }))
+            .count()
+    }
+
+    #[tokio::test]
+    async fn drafts_a_blueprint_and_self_heals_invalid_chapter_order() {
+        let course_dir = temp_course_dir("blueprint");
+        let request: CourseRequest = serde_json::from_value(fixture_json("request.json")).unwrap();
+        let mut good = fixture_json("book.json");
+        good["chapters"][0]["status"] = serde_json::json!("planned");
+        let mut bad = good.clone();
+        bad["chapters"][1]["order"] = serde_json::json!(9);
+        let (backend, prompts) = scripted(vec![
+            serde_json::json!({ "book": bad }).to_string(),
+            serde_json::json!({ "book": good }).to_string(),
+        ]);
+        let (rx, _guard) = CompileCancelRegistry::default().register(BOOK_SLUG).unwrap();
+        let mut events = Vec::new();
+
+        let book = run_blueprint_compile_pipeline(
+            request,
+            course_dir.clone(),
+            BundledSkillSet::default(),
+            &backend,
+            rx,
+            |ev| events.push(ev),
+        )
+        .await
+        .expect("blueprint repaired");
+
+        assert_eq!(book.chapters.len(), 3);
+        assert_eq!(heal_count(&events), 1);
+        assert!(course_dir.join("request.json").exists());
+        assert!(!course_dir.join("manifest.json").exists());
+        let prompts = prompts.lock().unwrap();
+        assert!(prompts[0].contains("total at most 840 minutes"));
+        assert!(prompts[1].contains("order must be 2 (got 9)"));
+
+        let _ = fs::remove_dir_all(&course_dir);
+    }
+
+    #[tokio::test]
+    async fn compiles_a_chapter_with_learner_context_and_self_healing() {
+        let course_dir = temp_course_dir("chapter");
+        write_pretty_json(&course_dir.join("book.json"), &fixture_json("book.json")).unwrap();
+
+        let node = |id: &str| {
+            serde_json::json!({
+                "id": id, "title": id, "dayIndex": 1, "estimatedMinutes": 40,
+                "prerequisites": [], "activeModes": ["explorable"],
+                "position": { "x": 0, "y": 0 },
+                "blocks": [{ "kind": "prose", "markdown": "Text.", "citationIds": [] }]
+            })
+        };
+        let manifest = |nodes: Vec<serde_json::Value>| {
+            serde_json::json!({ "manifest": {
+                "version": "1.0", "compiledAt": "2026-12-23T00:00:00Z",
+                "bookSlug": BOOK_SLUG, "chapterId": "ch-02-dense-retrieval",
+                "citations": [], "calibrationQuestions": [], "nodes": nodes
+            }})
+            .to_string()
+        };
+        let (backend, prompts) = scripted(vec![
+            manifest(vec![node("embedding-geometry")]),
+            manifest(vec![node("embedding-geometry"), node("ann-indexes")]),
+        ]);
+        let learner: LearnerContext = serde_json::from_value(serde_json::json!({
+            "learnerProfile": {
+                "masteredConcepts": ["The Inverted Index"],
+                "misconceptions": ["Higher k1 always ranks better"],
+                "explanationDepth": "concise"
+            },
+            "priorChapters": [{
+                "chapterId": "ch-01-lexical-search", "title": "Lexical Search",
+                "masteryPercent": 50,
+                "weakSpots": [{ "lesson": "BM25 Scoring", "reason": "Sandbox still failing" }]
+            }]
+        }))
+        .unwrap();
+        let (rx, _guard) = CompileCancelRegistry::default().register(BOOK_SLUG).unwrap();
+        let mut events = Vec::new();
+
+        run_chapter_compile_pipeline(
+            BOOK_SLUG,
+            "ch-02-dense-retrieval",
+            &learner,
+            course_dir.clone(),
+            BundledSkillSet::default(),
+            &backend,
+            rx,
+            |ev| events.push(ev),
+        )
+        .await
+        .expect("chapter repaired");
+
+        assert_eq!(heal_count(&events), 1);
+        let prompts = prompts.lock().unwrap();
+        assert!(prompts[0].contains("Higher k1 always ranks better"));
+        assert!(prompts[0].contains("Sandbox still failing"));
+        assert!(prompts[0].contains("\"explanationDepth\": \"concise\""));
+        assert!(prompts[1].contains("missing node for planned lesson \"ann-indexes\""));
+
+        let book = validate_blueprint_file(&course_dir, BOOK_SLUG).unwrap();
+        assert_eq!(book.chapters[1].status, ChapterStatus::Ready);
+
+        let _ = fs::remove_dir_all(&course_dir);
+    }
+
+    #[tokio::test]
+    async fn returns_a_chapter_to_planned_when_its_compile_is_cancelled() {
+        let course_dir = temp_course_dir("chapter-cancel");
+        write_pretty_json(&course_dir.join("book.json"), &fixture_json("book.json")).unwrap();
+        let (backend, _) = scripted(vec![]);
+        let registry = CompileCancelRegistry::default();
+        let (rx, _guard) = registry.register(BOOK_SLUG).unwrap();
+        registry.cancel(BOOK_SLUG);
+
+        let err = run_chapter_compile_pipeline(
+            BOOK_SLUG,
+            "ch-02-dense-retrieval",
+            &LearnerContext::default(),
+            course_dir.clone(),
+            BundledSkillSet::default(),
+            &backend,
+            rx,
+            |_| {},
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("cancelled"));
+        let book = validate_blueprint_file(&course_dir, BOOK_SLUG).unwrap();
+        assert_eq!(book.chapters[1].status, ChapterStatus::Planned);
+
+        let _ = fs::remove_dir_all(&course_dir);
     }
 }
