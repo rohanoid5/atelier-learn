@@ -9,6 +9,7 @@ import {
   weakSpotReason,
 } from "../../runtime/bookRuntime";
 import type { PersistedCourseState } from "../../runtime/persistence";
+import { computeProjectProgress } from "./ProjectWorkspaceView";
 
 const PROJECT_PREFIX = "project:";
 
@@ -61,14 +62,27 @@ export function buildBookChapters(
       projects: book.projects
         .map((project, index) => ({ project, code: `P${index + 1}` }))
         .filter(({ project }) => project.unlocksAfterChapterId === chapter.id)
-        .map(({ project, code }) => ({
-          key: projectKey(project.id),
-          kind: "project" as const,
-          code,
-          title: project.title,
-          estimatedMinutes: project.estimatedMinutes,
-          locked: progress.percent < 100,
-        })),
+        .map(({ project, code }) => {
+          const projProgress = computeProjectProgress(
+            project,
+            state.projectWorkspaces[project.id],
+          );
+          const masteryStatus =
+            projProgress.totalMilestones > 0 && projProgress.percent === 100
+              ? ("mastered" as const)
+              : projProgress.started
+                ? ("in-progress" as const)
+                : ("unstarted" as const);
+          return {
+            key: projectKey(project.id),
+            kind: "project" as const,
+            code,
+            title: project.title,
+            estimatedMinutes: project.estimatedMinutes,
+            masteryStatus,
+            locked: progress.percent < 100,
+          };
+        }),
     };
   });
 }
@@ -87,7 +101,11 @@ const ROW_HEIGHT = 190;
 export function buildOverviewNodes(
   book: BookBlueprint,
   chapters: BookNavChapter[],
-  renderProject: (projectId: string) => React.ReactNode,
+  state: PersistedCourseState,
+  renderProject: (projectId: string) => {
+    narrative: React.ReactNode;
+    stage: React.ReactNode;
+  },
 ): ShellNode[] {
   const columnById = new Map<string, number>();
   const rowsUsed = new Map<number, number>();
@@ -127,17 +145,34 @@ export function buildOverviewNodes(
 
   const projectNodes = book.projects.map((project, index): ShellNode => {
     const column = (columnById.get(project.unlocksAfterChapterId) ?? 0) + 1;
+    const projProgress = computeProjectProgress(
+      project,
+      state.projectWorkspaces[project.id],
+    );
+    const rendered = renderProject(project.id);
     return {
       id: projectKey(project.id),
       index: chapterNodes.length + index,
       code: `P${index + 1}`,
       title: project.title,
-      subtitle: `Project · ${project.milestones.length} milestone${project.milestones.length === 1 ? "" : "s"}`,
+      subtitle: `Project · ${projProgress.completedMilestones}/${projProgress.totalMilestones} milestone${projProgress.totalMilestones === 1 ? "" : "s"}`,
       estimatedMinutes: project.estimatedMinutes,
       prerequisites: [project.unlocksAfterChapterId],
       position: place(column),
       tags: [],
-      narrative: renderProject(project.id),
+      masteryStatus:
+        projProgress.totalMilestones > 0 && projProgress.percent === 100
+          ? "mastered"
+          : projProgress.started
+            ? "in-progress"
+            : "unstarted",
+      progress: {
+        mastered: projProgress.completedMilestones,
+        total: projProgress.totalMilestones,
+        percent: projProgress.percent,
+      },
+      narrative: rendered.narrative,
+      stage: rendered.stage,
     };
   });
   return [...chapterNodes, ...projectNodes];

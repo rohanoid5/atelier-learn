@@ -54,6 +54,12 @@ export interface BookToolbarActions {
   lessonTitles: ReadonlyMap<string, string>;
   recompileCommand: string;
   recompileChapter: () => void;
+  projects?: {
+    completed: number;
+    total: number;
+    hubOpen: boolean;
+    onToggleHub: () => void;
+  };
 }
 
 export function CourseToolbar({
@@ -508,6 +514,16 @@ export function CourseToolbar({
               }
             >
               Capstone Rubric
+            </button>
+          ) : book.projects ? (
+            <button
+              type="button"
+              className="al-course-btn"
+              data-active={book.projects.hubOpen ? "true" : "false"}
+              aria-pressed={book.projects.hubOpen}
+              onClick={book.projects.onToggleHub}
+            >
+              Projects ({book.projects.completed}/{book.projects.total})
             </button>
           ) : null}
 

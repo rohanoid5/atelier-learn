@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -17,6 +18,16 @@ import {
   listCourses,
   listMcpServers,
 } from "./courseBridge";
+import {
+  MAX_DIFF_BYTES,
+  executeAllowlistedProjectTests,
+  handleCollectWorkspaceDiff,
+  handleInspectProjectWorkspace,
+  handleScaffoldProjectWorkspace,
+  resolveConfinedChildFile,
+  sanitizeTestFilter,
+  type ProjectTestEvent,
+} from "./projectWorkspaceBridge";
 
 let root: string;
 
@@ -182,5 +193,164 @@ describe("courseBridge", () => {
 
     await fs.writeFile(path.join(root, slug, "manifest.json"), "{}");
     expect((await handleSaveBook(book, root)).status).toBe(409);
+  });
+
+  it("enforces local workspace path confinement, command allowlist, and injection guards", async () => {
+    expect((await handleInspectProjectWorkspace({ localPath: "" })).status).toBe(400);
+    expect((await handleInspectProjectWorkspace({ localPath: "/" })).status).toBe(400);
+    expect((await handleInspectProjectWorkspace({ localPath: "/etc" })).status).toBe(400);
+    expect((await handleInspectProjectWorkspace({ localPath: `${root}/../etc` })).status).toBe(400);
+    expect((await handleInspectProjectWorkspace({ localPath: `${root}\0bad` })).status).toBe(400);
+
+    // Reject symlink escape on child file resolution
+    const outside = await fs.mkdtemp(path.join(os.tmpdir(), "atelier-outside-"));
+    try {
+      const canonicalRoot = await fs.realpath(root);
+      await fs.symlink(outside, path.join(canonicalRoot, "escape-link"));
+      await expect(
+        resolveConfinedChildFile(canonicalRoot, "escape-link/pwn.txt"),
+      ).rejects.toThrow(/symlink/i);
+      await expect(
+        resolveConfinedChildFile(canonicalRoot, "../outside.txt"),
+      ).rejects.toThrow(/escapes/i);
+    } finally {
+      await fs.rm(outside, { recursive: true, force: true });
+    }
+
+    // Reject arbitrary commands & shell injection
+    for (const badRunner of [
+      "sh",
+      "bash -c whoami",
+      "pytest; rm -rf /",
+      "npm test && id",
+      "vitest | cat",
+      "cargo-test $(id)",
+    ]) {
+      const res = await executeAllowlistedProjectTests(
+        { localPath: root, runner: badRunner },
+        () => undefined,
+      );
+      expect(res.status).toBe(400);
+      expect(res.error).toMatch(/allowlist/i);
+    }
+
+    // Reject flag injection & shell metacharacters in testFilter
+    for (const badFilter of [
+      "--eval=process.exit(1)",
+      "-c",
+      "foo; rm -rf /",
+      "foo && whoami",
+      "`id`",
+      "$(whoami)",
+      "../secret",
+    ]) {
+      const check = sanitizeTestFilter(badFilter);
+      expect(check.ok).toBe(false);
+    }
+    expect(sanitizeTestFilter("milestone_one")).toEqual({
+      ok: true,
+      value: "milestone_one",
+    });
+  });
+
+  it("scaffolds starter files, executes confined allowlisted npm-test, and collects capped read-only git diff", async () => {
+    const project = {
+      id: "proj-01-eval",
+      title: "Retrieval Eval Harness",
+      unlocksAfterChapterId: "ch-01-lexical",
+      estimatedMinutes: 90,
+      brief: "Measure recall@k and MRR.",
+      supportsLocalWorkspace: true,
+      milestones: [
+        {
+          id: "labeled-queries",
+          title: "Label 20 Queries",
+          brief: "Collect queries.",
+          acceptanceChecks: ["At least 20 labeled queries"],
+          rubric: ["Handles zero-hit queries"],
+        },
+      ],
+    };
+
+    const targetDir = path.join(root, "eval-harness");
+    const scaffolded = await handleScaffoldProjectWorkspace({
+      localPath: targetDir,
+      project,
+      template: "npm-test",
+      overwrite: false,
+    });
+    expect(scaffolded.status).toBe(200);
+    expect(scaffolded.body.createdFiles).toContain("README.md");
+    expect(scaffolded.body.createdFiles).toContain("src/solution.mjs");
+
+    // Re-scaffolding preserves learner edits
+    await fs.writeFile(
+      path.join(targetDir, "src/solution.mjs"),
+      "export function milestoneReady() { return true; }\n",
+      "utf8",
+    );
+    const second = await handleScaffoldProjectWorkspace({
+      localPath: targetDir,
+      project,
+      template: "npm-test",
+      overwrite: false,
+    });
+    expect(second.body.skippedFiles).toContain("src/solution.mjs");
+
+    const inspected = await handleInspectProjectWorkspace({ localPath: targetDir });
+    expect(inspected.status).toBe(200);
+    expect((inspected.body.inspection as { detectedRunners: string[] }).detectedRunners).toContain(
+      "npm-test",
+    );
+
+    // Run allowlisted npm-test confined to targetDir (starter test passes now that milestoneReady returns true)
+    const events: ProjectTestEvent[] = [];
+    const run = await executeAllowlistedProjectTests(
+      { localPath: targetDir, runner: "npm-test", timeoutSecs: 20 },
+      (ev) => events.push(ev),
+    );
+    expect(run.status).toBe(200);
+    expect(run.result?.passed).toBe(true);
+    expect(events.some((e) => e.kind === "started")).toBe(true);
+    expect(events.some((e) => e.kind === "completed" && e.passed)).toBe(true);
+
+    // Initialize git repo, commit, modify + add oversized untracked file, verify read-only capped diff
+    const gitEnv = {
+      ...process.env,
+      GIT_AUTHOR_NAME: "Atelier Test",
+      GIT_AUTHOR_EMAIL: "test@atelier.local",
+      GIT_COMMITTER_NAME: "Atelier Test",
+      GIT_COMMITTER_EMAIL: "test@atelier.local",
+    };
+    execFileSync("git", ["-C", targetDir, "init"], { env: gitEnv });
+    execFileSync("git", ["-C", targetDir, "add", "."], { env: gitEnv });
+    execFileSync("git", ["-C", targetDir, "commit", "-m", "init"], { env: gitEnv });
+
+    await fs.writeFile(
+      path.join(targetDir, "src/solution.mjs"),
+      "export function milestoneReady() {\n  // audited change\n  return true;\n}\n",
+      "utf8",
+    );
+    await fs.writeFile(
+      path.join(targetDir, "large_dump.txt"),
+      "a".repeat(MAX_DIFF_BYTES + 2048),
+      "utf8",
+    );
+
+    const diffRes = await handleCollectWorkspaceDiff({ localPath: targetDir });
+    expect(diffRes.status).toBe(200);
+    const diff = diffRes.body.diff as {
+      isGitRepo: boolean;
+      changedFiles: string[];
+      diffText: string;
+      truncated: boolean;
+      totalBytes: number;
+    };
+    expect(diff.isGitRepo).toBe(true);
+    expect(diff.changedFiles).toContain("src/solution.mjs");
+    expect(diff.changedFiles).toContain("large_dump.txt");
+    expect(diff.diffText).toContain("// audited change");
+    expect(diff.truncated).toBe(true);
+    expect(diff.totalBytes).toBeLessThanOrEqual(MAX_DIFF_BYTES + 128);
   });
 });

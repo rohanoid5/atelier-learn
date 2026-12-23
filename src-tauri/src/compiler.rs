@@ -3196,6 +3196,286 @@ Rules:\n\
     ))
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectAuditRequest {
+    pub slug: String,
+    pub project_id: String,
+    pub project_title: String,
+    pub project_brief: String,
+    pub milestone_id: String,
+    pub milestone_title: String,
+    pub milestone_brief: String,
+    #[serde(default)]
+    pub acceptance_checks: Vec<String>,
+    #[serde(default)]
+    pub rubric: Vec<String>,
+    pub local_path: String,
+    #[serde(default)]
+    pub test_output: Option<String>,
+    #[serde(default)]
+    pub test_passed: Option<bool>,
+    #[serde(default)]
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectAuditFinding {
+    pub category: String,
+    pub severity: String,
+    pub title: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectAuditRubricItem {
+    pub criterion: String,
+    pub met: bool,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectAuditResponse {
+    pub summary: String,
+    pub verdict: String,
+    pub findings: Vec<ProjectAuditFinding>,
+    pub rubric_coverage: Vec<ProjectAuditRubricItem>,
+    pub provider_label: String,
+    pub diff_stat: String,
+    pub audited_at: String,
+}
+
+pub fn parse_project_audit_response(
+    raw: &str,
+    rubric: &[String],
+    provider_label: String,
+    diff_stat: String,
+) -> ProjectAuditResponse {
+    let audited_at = now_timestamp();
+    if let Some(json_str) = extract_json_candidate(raw) {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(json_str) {
+            if let Some(summary) = val.get("summary").and_then(|v| v.as_str()) {
+                let verdict = match val.get("verdict").and_then(|v| v.as_str()) {
+                    Some("ready") => "ready",
+                    Some("incomplete") => "incomplete",
+                    _ => "needs-work",
+                }
+                .to_string();
+
+                let findings = val
+                    .get("findings")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|item| {
+                                let title = item.get("title")?.as_str()?.trim().to_string();
+                                let detail = item.get("detail")?.as_str()?.trim().to_string();
+                                if title.is_empty() && detail.is_empty() {
+                                    return None;
+                                }
+                                let category = match item.get("category").and_then(|v| v.as_str()) {
+                                    Some("complexity") => "complexity",
+                                    Some("edge-case") => "edge-case",
+                                    Some("correctness") => "correctness",
+                                    _ => "rubric",
+                                }
+                                .to_string();
+                                let severity = match item.get("severity").and_then(|v| v.as_str()) {
+                                    Some("pass") => "pass",
+                                    Some("fail") => "fail",
+                                    _ => "warn",
+                                }
+                                .to_string();
+                                Some(ProjectAuditFinding {
+                                    category,
+                                    severity,
+                                    title,
+                                    detail,
+                                })
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+
+                let rubric_coverage = val
+                    .get("rubricCoverage")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|item| {
+                                let criterion = item.get("criterion")?.as_str()?.trim().to_string();
+                                let met = item.get("met").and_then(|v| v.as_bool()).unwrap_or(false);
+                                let note = item
+                                    .get("note")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("")
+                                    .trim()
+                                    .to_string();
+                                Some(ProjectAuditRubricItem {
+                                    criterion,
+                                    met,
+                                    note,
+                                })
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_else(|| {
+                        rubric
+                            .iter()
+                            .map(|c| ProjectAuditRubricItem {
+                                criterion: c.clone(),
+                                met: verdict == "ready",
+                                note: "Evaluated against workspace diff.".to_string(),
+                            })
+                            .collect()
+                    });
+
+                return ProjectAuditResponse {
+                    summary: summary.trim().to_string(),
+                    verdict,
+                    findings,
+                    rubric_coverage,
+                    provider_label,
+                    diff_stat,
+                    audited_at,
+                };
+            }
+        }
+    }
+
+    ProjectAuditResponse {
+        summary: raw.trim().to_string(),
+        verdict: "needs-work".to_string(),
+        findings: Vec::new(),
+        rubric_coverage: rubric
+            .iter()
+            .map(|c| ProjectAuditRubricItem {
+                criterion: c.clone(),
+                met: false,
+                note: "Review the audit summary above.".to_string(),
+            })
+            .collect(),
+        provider_label,
+        diff_stat,
+        audited_at,
+    }
+}
+
+pub async fn run_project_milestone_audit(
+    req: &ProjectAuditRequest,
+    diff: &crate::project_workspace::WorkspaceDiffSnapshot,
+    working_dir: PathBuf,
+    backend: &dyn CompilerAgentBackend,
+) -> Result<ProjectAuditResponse, String> {
+    let acceptance_list = if req.acceptance_checks.is_empty() {
+        "(none specified)".to_string()
+    } else {
+        req.acceptance_checks
+            .iter()
+            .enumerate()
+            .map(|(i, c)| format!("{}. {c}", i + 1))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    let rubric_list = if req.rubric.is_empty() {
+        "(none specified)".to_string()
+    } else {
+        req.rubric
+            .iter()
+            .enumerate()
+            .map(|(i, r)| format!("{}. {r}", i + 1))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    let test_context = match (&req.test_passed, &req.test_output) {
+        (Some(passed), Some(out)) => {
+            let clipped: String = out.chars().take(4000).collect();
+            format!(
+                "Latest allowlisted test run: {}\n```\n{clipped}\n```",
+                if *passed { "PASSED" } else { "FAILED" }
+            )
+        }
+        (Some(passed), None) => format!(
+            "Latest allowlisted test run: {}",
+            if *passed { "PASSED" } else { "FAILED" }
+        ),
+        _ => "No local test run recorded yet.".to_string(),
+    };
+
+    let learner_notes = req
+        .notes
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("(none)");
+
+    let diff_body = if diff.diff_text.trim().is_empty() {
+        "(no uncommitted diff or source changes found in workspace)".to_string()
+    } else {
+        diff.diff_text.clone()
+    };
+
+    let system_prompt = format!(
+        "You are a staff-level engineering mentor conducting a strictly READ-ONLY code audit of a learner's milestone implementation for the Atelier Learn project \"{project_title}\" (milestone \"{milestone_title}\").\n\n\
+Project brief:\n{project_brief}\n\n\
+Milestone brief:\n{milestone_brief}\n\n\
+Acceptance checks:\n{acceptance_list}\n\n\
+Evaluation rubric:\n{rubric_list}\n\n\
+Rules:\n\
+- DO NOT modify, create, or delete any files or run mutating commands. Your review is strictly read-only.\n\
+- Ground every finding in the provided git diff / source snapshot and test output.\n\
+- Specifically evaluate: (1) rubric coverage, (2) time/space complexity & scalability, (3) edge cases & failure handling, and (4) correctness.\n\
+- Respond ONLY with valid JSON matching:\n\
+{{\n\
+  \"summary\": \"2-4 crisp sentences summarizing readiness and top next action\",\n\
+  \"verdict\": \"ready\" | \"needs-work\" | \"incomplete\",\n\
+  \"findings\": [{{ \"category\": \"rubric\"|\"complexity\"|\"edge-case\"|\"correctness\", \"severity\": \"pass\"|\"warn\"|\"fail\", \"title\": \"...\", \"detail\": \"...\" }}],\n\
+  \"rubricCoverage\": [{{ \"criterion\": \"<exact rubric criterion>\", \"met\": true|false, \"note\": \"<1 concise sentence>\" }}]\n\
+}}",
+        project_title = req.project_title,
+        milestone_title = req.milestone_title,
+        project_brief = req.project_brief,
+        milestone_brief = req.milestone_brief,
+    );
+
+    let user_prompt = format!(
+        "Workspace summary: {stat} ({files})\n\n\
+{test_context}\n\n\
+Learner architecture notes:\n{learner_notes}\n\n\
+Read-only diff / source snapshot:\n```diff\n{diff_body}\n```",
+        stat = diff.diff_stat,
+        files = if diff.changed_files.is_empty() {
+            "no changed files".to_string()
+        } else {
+            diff.changed_files.join(", ")
+        },
+    );
+
+    let mut session = backend
+        .start_session(SessionLaunchOptions {
+            working_dir,
+            system_prompt,
+            model: None,
+        })
+        .await?;
+
+    let raw_reply = session.send_turn(&user_prompt).await;
+    session.shutdown().await;
+    let raw_reply = raw_reply?;
+
+    Ok(parse_project_audit_response(
+        &raw_reply,
+        &req.rubric,
+        backend.label(),
+        diff.diff_stat.clone(),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4097,5 +4377,82 @@ export function HashRingSim({
         assert_eq!(book.chapters[1].status, ChapterStatus::Ready);
 
         let _ = fs::remove_dir_all(&course_dir);
+    }
+
+    #[tokio::test]
+    async fn audits_project_milestone_git_diff_with_structured_rubric_feedback() {
+        let dir = temp_course_dir("project-audit");
+        let (backend, prompts) = scripted(vec![serde_json::json!({
+            "summary": "Recall@10 and MRR are implemented cleanly, with a minor empty-result guard to tighten.",
+            "verdict": "ready",
+            "findings": [
+                {
+                    "category": "complexity",
+                    "severity": "pass",
+                    "title": "O(|Q| * k) scoring pass",
+                    "detail": "Uses a set lookup per query instead of quadratic scanning."
+                },
+                {
+                    "category": "edge-case",
+                    "severity": "warn",
+                    "title": "Empty relevant set guard",
+                    "detail": "Ensure queries with zero relevant IDs do not divide by zero."
+                }
+            ],
+            "rubricCoverage": [
+                {
+                    "criterion": "Metric code handles queries with no hits",
+                    "met": true,
+                    "note": "Returns reciprocal rank 0.0 when no hit appears in top-k."
+                }
+            ]
+        })
+        .to_string()]);
+
+        let diff = crate::project_workspace::WorkspaceDiffSnapshot {
+            workspace_path: dir.to_string_lossy().into_owned(),
+            is_git_repo: true,
+            branch: Some("main".to_string()),
+            changed_files: vec!["metrics.py".to_string()],
+            diff_stat: "1 changed file".to_string(),
+            diff_text: "+def mrr(ranks):\n+    return sum(1.0 / r for r in ranks if r > 0)\n"
+                .to_string(),
+            truncated: false,
+            total_bytes: 64,
+        };
+
+        let res = run_project_milestone_audit(
+            &ProjectAuditRequest {
+                slug: BOOK_SLUG.to_string(),
+                project_id: "proj-01-eval-harness".to_string(),
+                project_title: "Retrieval Eval Harness".to_string(),
+                project_brief: "Report recall@k and MRR.".to_string(),
+                milestone_id: "metrics".to_string(),
+                milestone_title: "Report Recall@k and MRR".to_string(),
+                milestone_brief: "Score a BM25 baseline.".to_string(),
+                acceptance_checks: vec!["recall@10 and MRR printed".to_string()],
+                rubric: vec!["Metric code handles queries with no hits".to_string()],
+                local_path: dir.to_string_lossy().into_owned(),
+                test_output: Some("2 passed in 0.03s".to_string()),
+                test_passed: Some(true),
+                notes: Some("Benchmarked on 20 labeled queries.".to_string()),
+            },
+            &diff,
+            dir.clone(),
+            &backend,
+        )
+        .await
+        .expect("project milestone audit succeeds");
+
+        assert_eq!(res.verdict, "ready");
+        assert_eq!(res.findings.len(), 2);
+        assert_eq!(res.rubric_coverage.len(), 1);
+        assert!(res.rubric_coverage[0].met);
+        assert_eq!(res.diff_stat, "1 changed file");
+        let sent = prompts.lock().unwrap();
+        assert!(sent[0].contains("+def mrr(ranks):"));
+        assert!(sent[0].contains("2 passed in 0.03s"));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

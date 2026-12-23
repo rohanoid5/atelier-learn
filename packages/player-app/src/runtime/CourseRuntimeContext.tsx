@@ -27,11 +27,13 @@ import {
 import { readUrlStudioParam, useDesignSystem } from "../design-system";
 import { getCurrentSearchParams } from "../platform/router";
 import { getStorageAdapter } from "../platform/storage";
-import type {
-  CalibrationProgress,
-  FeynmanBlockState,
-  NodeMasteryStatus,
-  PersistedCourseState,
+import {
+  createEmptyProjectWorkspaceState,
+  type CalibrationProgress,
+  type FeynmanBlockState,
+  type NodeMasteryStatus,
+  type PersistedCourseState,
+  type ProjectWorkspaceState,
 } from "./persistence";
 import {
   completeNodeReview,
@@ -338,6 +340,11 @@ interface CourseRuntimeContextValue {
   recordReviewOutcome: (nodeId: string, outcome: ReviewOutcome) => void;
   toggleCapstoneRubric: (index: number) => void;
   setCapstoneNotes: (notes: string) => void;
+  getProjectWorkspace: (projectId: string) => ProjectWorkspaceState;
+  updateProjectWorkspace: (
+    projectId: string,
+    updater: (prev: ProjectWorkspaceState) => ProjectWorkspaceState,
+  ) => void;
 }
 
 const CourseRuntimeContext = createContext<CourseRuntimeContextValue | null>(null);
@@ -1084,6 +1091,34 @@ export function CourseRuntimeProvider({
     [mutateState],
   );
 
+  const getProjectWorkspace = useCallback(
+    (projectId: string): ProjectWorkspaceState =>
+      state.projectWorkspaces[projectId] ?? createEmptyProjectWorkspaceState(),
+    [state.projectWorkspaces],
+  );
+
+  const updateProjectWorkspace = useCallback(
+    (
+      projectId: string,
+      updater: (prev: ProjectWorkspaceState) => ProjectWorkspaceState,
+    ) => {
+      mutateState((prev) => {
+        const current =
+          prev.projectWorkspaces[projectId] ?? createEmptyProjectWorkspaceState();
+        const next = updater(current);
+        if (next === current) return prev;
+        return {
+          ...prev,
+          projectWorkspaces: {
+            ...prev.projectWorkspaces,
+            [projectId]: next,
+          },
+        };
+      });
+    },
+    [mutateState],
+  );
+
   const value = useMemo<CourseRuntimeContextValue>(
     () => ({
       manifest,
@@ -1136,6 +1171,8 @@ export function CourseRuntimeProvider({
       recordReviewOutcome,
       toggleCapstoneRubric,
       setCapstoneNotes,
+      getProjectWorkspace,
+      updateProjectWorkspace,
     }),
     [
       acceptSuggestion,
@@ -1155,6 +1192,7 @@ export function CourseRuntimeProvider({
       getNodeMastery,
       getNodeParamSpecs,
       getNodeParams,
+      getProjectWorkspace,
       getRetrievalState,
       getSandboxState,
       getWorkedExampleStep,
@@ -1183,6 +1221,7 @@ export function CourseRuntimeProvider({
       suggestion,
       toggleCapstoneRubric,
       toggleNodeMastered,
+      updateProjectWorkspace,
       visibleNodes,
     ],
   );

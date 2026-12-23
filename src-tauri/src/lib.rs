@@ -3,6 +3,7 @@ pub mod books;
 pub mod compiler;
 pub mod manifest_schema;
 pub mod mcp_config;
+pub mod project_workspace;
 pub mod static_exporter;
 pub mod vault;
 pub mod widget_compiler;
@@ -14,9 +15,16 @@ use atelier_archive::{
 use compiler::{
     list_available_models, load_bundled_skills, now_timestamp, probe_copilot_sdk_auth,
     resolve_active_backend, run_blueprint_compile_pipeline, run_chapter_compile_pipeline,
-    run_course_compile_pipeline, run_feynman_turn, run_node_tutor_turn, BundledSkillSet,
-    CompileCancelRegistry, CompilerAgentBackend, CompileEvent, FeynmanTurnRequest,
-    FeynmanTurnResponse, LearnerContext, ListModelsRequest, NodeTutorRequest, NodeTutorResponse, ProviderModelOption,
+    run_course_compile_pipeline, run_feynman_turn, run_node_tutor_turn,
+    run_project_milestone_audit, BundledSkillSet, CompileCancelRegistry, CompileEvent,
+    CompilerAgentBackend, FeynmanTurnRequest, FeynmanTurnResponse, LearnerContext,
+    ListModelsRequest, NodeTutorRequest, NodeTutorResponse, ProjectAuditRequest,
+    ProjectAuditResponse, ProviderModelOption,
+};
+use project_workspace::{
+    collect_workspace_diff, inspect_project_workspace, run_allowlisted_project_tests,
+    scaffold_project_workspace, ProjectTestEvent, ProjectTestRunResult, RunProjectTestsRequest,
+    ScaffoldWorkspaceRequest, ScaffoldWorkspaceResult, WorkspaceDiffSnapshot, WorkspaceInspection,
 };
 use manifest_schema::{
     is_valid_book_entity_id, BookBlueprint, ChapterManifest, CourseFormat, CourseRequest,
@@ -46,6 +54,8 @@ use vault::{
 
 const INIT_MIGRATION_SQL: &str = include_str!("../migrations/0001_init.sql");
 const BOOKS_MIGRATION_SQL: &str = include_str!("../migrations/0002_books.sql");
+const PROJECT_WORKSPACES_MIGRATION_SQL: &str =
+    include_str!("../migrations/0003_project_workspaces.sql");
 
 const PRODUCTION_WEBVIEW_ORIGINS: &[&str] = &[
     "tauri://localhost",
@@ -971,6 +981,51 @@ async fn ask_node_tutor(
     run_node_tutor_turn(&request, course_dir, backend.as_ref()).await
 }
 
+#[tauri::command]
+fn inspect_project_workspace_dir(local_path: String) -> Result<WorkspaceInspection, String> {
+    inspect_project_workspace(&local_path)
+}
+
+#[tauri::command]
+fn scaffold_project_workspace_files(
+    request: ScaffoldWorkspaceRequest,
+) -> Result<ScaffoldWorkspaceResult, String> {
+    scaffold_project_workspace(&request)
+}
+
+#[tauri::command]
+async fn run_project_workspace_tests(
+    request: RunProjectTestsRequest,
+    on_event: Channel<ProjectTestEvent>,
+) -> Result<ProjectTestRunResult, String> {
+    run_allowlisted_project_tests(&request, |event| {
+        let _ = on_event.send(event);
+    })
+    .await
+}
+
+#[tauri::command]
+fn collect_project_workspace_diff(local_path: String) -> Result<WorkspaceDiffSnapshot, String> {
+    collect_workspace_diff(&local_path)
+}
+
+#[tauri::command]
+async fn audit_project_milestone(
+    app: tauri::AppHandle,
+    request: ProjectAuditRequest,
+) -> Result<ProjectAuditResponse, String> {
+    if !is_valid_slug(&request.slug) {
+        return Err(format!("Unsafe or invalid course slug: {}", request.slug));
+    }
+    let diff = collect_workspace_diff(&request.local_path)?;
+    let app_data_dir = resolve_app_data_dir(&app)?;
+    let course_dir = app_data_dir.join("courses").join(&request.slug);
+    let _ = fs::create_dir_all(&course_dir);
+    let store = OsKeyringStore;
+    let (_settings, backend) = resolve_active_backend(&app_data_dir, &store)?;
+    run_project_milestone_audit(&request, &diff, course_dir, backend.as_ref()).await
+}
+
 fn is_valid_widget_name(name: &str) -> bool {
     let mut bytes = name.bytes();
     let Some(first) = bytes.next() else {
@@ -1281,6 +1336,12 @@ fn sqlite_migrations() -> Vec<Migration> {
             sql: BOOKS_MIGRATION_SQL,
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 3,
+            description: "add_project_workspaces_to_book_progress",
+            sql: PROJECT_WORKSPACES_MIGRATION_SQL,
+            kind: MigrationKind::Up,
+        },
     ]
 }
 
@@ -1323,6 +1384,11 @@ pub fn run() {
             read_appdata_course_manifest,
             send_feynman_turn,
             ask_node_tutor,
+            inspect_project_workspace_dir,
+            scaffold_project_workspace_files,
+            run_project_workspace_tests,
+            collect_project_workspace_diff,
+            audit_project_milestone,
             export_static_site,
             start_static_preview_server,
             stop_static_preview_server,
@@ -1435,9 +1501,10 @@ mod tests {
         let migrations = sqlite_migrations();
         assert_eq!(
             migrations.iter().map(|m| m.version).collect::<Vec<_>>(),
-            vec![1, 2]
+            vec![1, 2, 3]
         );
         assert!(migrations[1].sql.contains("CREATE TABLE IF NOT EXISTS book_progress"));
+        assert!(migrations[2].sql.contains("project_workspaces_json"));
         let sql = migrations[0].sql;
         assert!(sql.contains("CREATE TABLE IF NOT EXISTS courses"));
         assert!(sql.contains("CREATE TABLE IF NOT EXISTS mastery_progress"));

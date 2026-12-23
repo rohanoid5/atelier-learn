@@ -32,40 +32,53 @@ import {
   projectKey,
   resumeKey,
 } from "./bookNav";
-import { BookProjectView } from "./BookProjectView";
 import { CalibrationPanel } from "./CalibrationPanel";
+import { BookProjectsHub } from "./CapstoneView";
 import { ChapterCompileControl, compileChapter } from "./ChapterCompileControl";
 import { CourseToolbar } from "./CourseToolbar";
 import { useLessonShellNodes, type LessonShellOptions } from "./lessonShellNodes";
+import {
+  ProjectBriefPane,
+  ProjectWorkspaceStage,
+  computeProjectProgress,
+} from "./ProjectWorkspaceView";
 
 interface BookRoute {
   /** Lesson key or `project:<id>`. */
   key: string;
   overview: boolean;
+  projectsHub: boolean;
 }
 
-/** Reads ?node=, ?review=, ?chapter=, ?project= and ?view=overview. */
+/** Reads ?node=, ?review=, ?chapter=, ?project= and ?view=overview|projects. */
 function readRoute(book: BookBlueprint, state: PersistedCourseState): BookRoute {
   const params = getCurrentSearchParams();
-  const overview = params.get("view") === "overview";
+  const view = params.get("view");
+  const overview = view === "overview";
+  const projectsHub = view === "projects";
 
   const projectId = params.get("project");
   if (projectId && book.projects.some((p) => p.id === projectId)) {
-    return { key: projectKey(projectId), overview };
+    return { key: projectKey(projectId), overview, projectsHub };
   }
   const node = params.get("node") ?? params.get("review");
   const nodeChapter = node && chapterIdFromKey(node);
   if (node && book.chapters.some((c) => c.id === nodeChapter)) {
-    return { key: node, overview };
+    return { key: node, overview, projectsHub };
   }
   const chapter = book.chapters.find((c) => c.id === params.get("chapter"));
   if (chapter) {
-    return { key: lessonKey(chapter.id, chapter.lessonOutlines[0]!.id), overview };
+    return {
+      key: lessonKey(chapter.id, chapter.lessonOutlines[0]!.id),
+      overview,
+      projectsHub,
+    };
   }
   // A learner who has not started sees the whole map first in Spatial Studio.
   return {
     key: resumeKey(book, state),
-    overview: overview || state.activeNodeId === undefined,
+    overview: !projectsHub && (overview || state.activeNodeId === undefined),
+    projectsHub,
   };
 }
 
@@ -78,7 +91,8 @@ function routePath(slug: string, route: BookRoute): string {
   const projectId = projectIdFromKey(route.key);
   if (projectId) params.set("project", projectId);
   else params.set("node", route.key);
-  if (route.overview) params.set("view", "overview");
+  if (route.projectsHub) params.set("view", "projects");
+  else if (route.overview) params.set("view", "overview");
   return `/course/${encodeURIComponent(slug)}?${params.toString()}`;
 }
 
@@ -153,10 +167,22 @@ export function BookPlayer({
     },
     [navigate, slug],
   );
-  const openKey = useCallback((key: string) => go({ key, overview: false }), [go]);
+  const openKey = useCallback(
+    (key: string) => go({ key, overview: false, projectsHub: false }),
+    [go],
+  );
   const openOverview = useCallback(
-    () => go({ key: route.key, overview: true }),
+    () => go({ key: route.key, overview: true, projectsHub: false }),
     [go, route.key],
+  );
+  const toggleProjectsHub = useCallback(
+    () =>
+      go({
+        key: route.key,
+        overview: false,
+        projectsHub: !route.projectsHub,
+      }),
+    [go, route.key, route.projectsHub],
   );
 
   const chapter = book.chapters.find((c) => c.id === loaded?.chapterId);
@@ -189,8 +215,10 @@ export function BookPlayer({
         chapterIssues={loaded.lookup.status === "invalid" ? loaded.lookup.issues : []}
         projectId={projectIdFromKey(route.key)}
         overview={route.overview}
+        projectsHub={route.projectsHub}
         openKey={openKey}
         openOverview={openOverview}
+        toggleProjectsHub={toggleProjectsHub}
         reload={reload}
         navigate={navigate}
       />
@@ -205,8 +233,10 @@ function BookShell({
   chapterIssues,
   projectId,
   overview,
+  projectsHub,
   openKey,
   openOverview,
+  toggleProjectsHub,
   reload,
   navigate,
 }: {
@@ -216,8 +246,10 @@ function BookShell({
   chapterIssues: string[];
   projectId: string | null;
   overview: boolean;
+  projectsHub: boolean;
   openKey: (key: string) => void;
   openOverview: () => void;
+  toggleProjectsHub: () => void;
   reload: () => void;
   navigate: (path: string) => void;
 }) {
@@ -257,26 +289,42 @@ function BookShell({
     [book, chapter.id, lessonNodes, state],
   );
 
+  const allProjectChoices = useMemo(
+    () =>
+      book.projects.map((p, index) => ({
+        id: p.id,
+        code: `P${index + 1}`,
+        title: p.title,
+      })),
+    [book.projects],
+  );
+
   const renderProject = useCallback(
     (id: string) => {
       const project = book.projects.find((p) => p.id === id);
-      if (!project) return null;
+      if (!project) return { narrative: null, stage: null };
       const gate = chapters.find((c) => c.id === project.unlocksAfterChapterId);
-      return (
-        <BookProjectView
-          project={project}
-          unlockTitle={gate && gate.progress.percent < 100 ? gate.title : null}
-        />
-      );
+      return {
+        narrative: (
+          <ProjectBriefPane
+            project={project}
+            unlockTitle={gate && gate.progress.percent < 100 ? gate.title : null}
+            allProjects={allProjectChoices}
+            onSelectProject={(nextId) => openKey(projectKey(nextId))}
+            onOpenProjectsHub={toggleProjectsHub}
+          />
+        ),
+        stage: <ProjectWorkspaceStage project={project} />,
+      };
     },
-    [book.projects, chapters],
+    [allProjectChoices, book.projects, chapters, openKey, toggleProjectsHub],
   );
 
   const spatial = design === "spatial";
   const mapOpen = spatial && (overview || projectId !== null);
   const overviewNodes = useMemo(
-    () => buildOverviewNodes(book, chapters, renderProject),
-    [book, chapters, renderProject],
+    () => buildOverviewNodes(book, chapters, state, renderProject),
+    [book, chapters, renderProject, state],
   );
 
   let nodes: ShellNode[] = lessonNodes;
@@ -327,6 +375,56 @@ function BookShell({
   );
   const { days, minutesPerDay } = book.request.timeBudget;
 
+  const completedProjects = useMemo(
+    () =>
+      book.projects.filter((project) => {
+        const prog = computeProjectProgress(
+          project,
+          state.projectWorkspaces[project.id],
+        );
+        return prog.totalMilestones > 0 && prog.percent === 100;
+      }).length,
+    [book.projects, state.projectWorkspaces],
+  );
+
+  const toolbarBook = {
+    lessonOpen: !projectId && !mapOpen && !projectsHub,
+    bookProgress: mapOpen || projectsHub ? bookProgress : undefined,
+    chapterReady,
+    lessonTitles,
+    recompileCommand: chapterCommandFor(book.request.slug, chapter.id),
+    recompileChapter: () => compileChapter(book, chapter, state),
+    projects:
+      book.projects.length > 0
+        ? {
+            completed: completedProjects,
+            total: book.projects.length,
+            hubOpen: projectsHub,
+            onToggleHub: toggleProjectsHub,
+          }
+        : undefined,
+  };
+
+  if (projectsHub) {
+    return (
+      <div className="al-course-capstone-shell">
+        <CourseToolbar navigate={navigate} book={toolbarBook} />
+        <BookProjectsHub
+          book={book}
+          chapters={chapters}
+          onOpenProject={(id) => openKey(projectKey(id))}
+          onReturnToLessons={() => {
+            if (projectId) {
+              openKey(lessonKey(chapter.id, chapter.lessonOutlines[0]!.id));
+            } else {
+              toggleProjectsHub();
+            }
+          }}
+        />
+      </div>
+    );
+  }
+
   const shellProps = {
     courseTitle: book.request.topic,
     courseSubtitle: mapOpen
@@ -339,17 +437,7 @@ function BookShell({
     book: nav,
     topSlot: (
       <>
-        <CourseToolbar
-          navigate={navigate}
-          book={{
-            lessonOpen: !projectId && !mapOpen,
-            bookProgress: mapOpen ? bookProgress : undefined,
-            chapterReady,
-            lessonTitles,
-            recompileCommand: chapterCommandFor(book.request.slug, chapter.id),
-            recompileChapter: () => compileChapter(book, chapter, state),
-          }}
-        />
+        <CourseToolbar navigate={navigate} book={toolbarBook} />
         {projectId || mapOpen ? null : <CalibrationPanel key={chapter.id} />}
         <NextChapterOffer book={book} chapter={chapter} state={state} />
       </>

@@ -69,6 +69,7 @@ interface BookProgressRow {
   chapter_calibration_json: string | null;
   learner_profile_json: string | null;
   saved_bonus_blocks_json: string | null;
+  project_workspaces_json: string | null;
 }
 
 interface MasteryRow {
@@ -217,7 +218,8 @@ export class TauriSqliteStorageAdapter implements StorageAdapter {
           ),
           db.select<BookProgressRow[]>(
             `SELECT active_chapter_id, chapter_calibration_json,
-                    learner_profile_json, saved_bonus_blocks_json
+                    learner_profile_json, saved_bonus_blocks_json,
+                    project_workspaces_json
                FROM book_progress
               WHERE course_slug = $1`,
             [slug],
@@ -321,6 +323,7 @@ export class TauriSqliteStorageAdapter implements StorageAdapter {
           empty.learnerProfile,
         ),
         savedBonusBlocks: safeJsonParse(book?.saved_bonus_blocks_json, {}),
+        projectWorkspaces: safeJsonParse(book?.project_workspaces_json, {}),
       });
 
       // Keep local cache in sync for instant next-visit boot.
@@ -379,24 +382,30 @@ export class TauriSqliteStorageAdapter implements StorageAdapter {
         ],
       );
 
-      if (stamped.activeChapterId) {
+      if (
+        stamped.activeChapterId ||
+        Object.keys(stamped.projectWorkspaces).length > 0
+      ) {
         await db.execute(
           `INSERT INTO book_progress (
              course_slug, active_chapter_id, chapter_calibration_json,
-             learner_profile_json, saved_bonus_blocks_json, updated_at
-           ) VALUES ($1, $2, $3, $4, $5, $6)
+             learner_profile_json, saved_bonus_blocks_json,
+             project_workspaces_json, updated_at
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7)
            ON CONFLICT(course_slug) DO UPDATE SET
              active_chapter_id = excluded.active_chapter_id,
              chapter_calibration_json = excluded.chapter_calibration_json,
              learner_profile_json = excluded.learner_profile_json,
              saved_bonus_blocks_json = excluded.saved_bonus_blocks_json,
+             project_workspaces_json = excluded.project_workspaces_json,
              updated_at = excluded.updated_at`,
           [
             stamped.slug,
-            stamped.activeChapterId,
+            stamped.activeChapterId ?? null,
             JSON.stringify(stamped.chapterCalibration),
             JSON.stringify(stamped.learnerProfile),
             JSON.stringify(stamped.savedBonusBlocks),
+            JSON.stringify(stamped.projectWorkspaces),
             stamped.updatedAt,
           ],
         );

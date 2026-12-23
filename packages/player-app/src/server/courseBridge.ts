@@ -17,6 +17,12 @@ import {
   validateCourseRequest,
 } from "../intake/request";
 import { isValidSlug } from "../intake/slug";
+import {
+  handleCollectWorkspaceDiff,
+  handleInspectProjectWorkspace,
+  handleRunProjectTestsSse,
+  handleScaffoldProjectWorkspace,
+} from "./projectWorkspaceBridge";
 
 const MAX_BODY_BYTES = 1024 * 1024;
 const VALID_MCP_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -1137,6 +1143,36 @@ export function courseBridgePlugin(coursesRoot: string): Plugin {
                 ? (raw as { id: string }).id
                 : "";
             send(res, await handleProbeMcpServer(id, workspaceRoot));
+            return;
+          }
+          if (
+            req.method === "POST" &&
+            (url.pathname === "/api/project-workspace/inspect" ||
+              url.pathname === "/api/project-workspace/scaffold" ||
+              url.pathname === "/api/project-workspace/run-tests" ||
+              url.pathname === "/api/project-workspace/diff")
+          ) {
+            let raw: unknown;
+            try {
+              raw = JSON.parse(await readBody(req));
+            } catch (err) {
+              const tooLarge =
+                err instanceof Error && err.message === "payload-too-large";
+              send(res, {
+                status: tooLarge ? 413 : 400,
+                body: { error: tooLarge ? "payload-too-large" : "invalid-json" },
+              });
+              return;
+            }
+            if (url.pathname === "/api/project-workspace/inspect") {
+              send(res, await handleInspectProjectWorkspace(raw));
+            } else if (url.pathname === "/api/project-workspace/scaffold") {
+              send(res, await handleScaffoldProjectWorkspace(raw));
+            } else if (url.pathname === "/api/project-workspace/diff") {
+              send(res, await handleCollectWorkspaceDiff(raw));
+            } else {
+              await handleRunProjectTestsSse(raw, res);
+            }
             return;
           }
           if (url.pathname === "/api/save-request" && req.method === "POST") {

@@ -10,6 +10,12 @@ import {
   type CompileEvent,
   type CompilerAdapter,
 } from "../platform/compiler";
+import {
+  auditMilestoneLocally,
+  setProjectWorkspaceAdapterForTest,
+  type ProjectWorkspaceAdapter,
+} from "../platform/projectWorkspace";
+import { buildProgressBackupBundle, importProgressBackupJson } from "./progressBackup";
 import { resetCompileManagerForTest } from "./compileManager";
 import { setCourseRegistrySource } from "./courseRegistry";
 import { loadCourseStateSync } from "./persistence";
@@ -96,6 +102,7 @@ describe("Interactive Book player", () => {
     cleanup();
     resetCompileManagerForTest();
     setCompilerAdapterForTest(null);
+    setProjectWorkspaceAdapterForTest(null);
     setCourseRegistrySource(null);
     window.history.replaceState(null, "", "/");
   });
@@ -200,5 +207,136 @@ describe("Interactive Book player", () => {
       fireEvent.keyDown(window, { key: "1" });
     });
     await heading("The Inverted Index");
+  });
+
+  it("opens the Multi-Project Hub, persists milestone checklists/notes, runs allowlisted tests, and audits git diff", async () => {
+    const mockDiff = {
+      workspacePath: "/tmp/eval-harness",
+      isGitRepo: true,
+      branch: "main",
+      changedFiles: ["metrics.py"],
+      diffStat: "1 changed file",
+      diffText:
+        "+def recall_and_mrr(queries, hits):\n+    if len(hits) == 0:\n+        return 0.0\n+    return 1.0\n",
+      truncated: false,
+      totalBytes: 94,
+    };
+
+    const mockWorkspaceAdapter: ProjectWorkspaceAdapter = {
+      mode: "vite-dev",
+      canUseLocalWorkspace: true,
+      pickWorkspaceDirectory: vi.fn(async () => null),
+      inspectWorkspace: vi.fn(async (localPath: string) => ({
+        canonicalPath: localPath,
+        exists: true,
+        isGitRepo: true,
+        gitBranch: "main",
+        detectedRunners: ["pytest" as const],
+        fileCount: 6,
+        topEntries: ["README.md", "metrics.py"],
+      })),
+      scaffoldWorkspace: vi.fn(async ({ localPath }) => ({
+        workspacePath: localPath,
+        createdFiles: ["README.md", "MILESTONES.md", "solution.py"],
+        skippedFiles: [],
+      })),
+      runTests: vi.fn(({ runner }, onEvent) => {
+        onEvent({
+          kind: "started",
+          runner,
+          commandLabel: "pytest",
+          workspacePath: "/tmp/eval-harness",
+          timestamp: "2026-12-23T12:00:00Z",
+        });
+        onEvent({
+          kind: "output",
+          stream: "stdout",
+          chunk: "2 passed in 0.04s\n",
+          timestamp: "2026-12-23T12:00:01Z",
+        });
+        const record = {
+          runner,
+          commandLabel: "pytest",
+          passed: true,
+          exitCode: 0,
+          output: "2 passed in 0.04s\n",
+          durationMs: 42,
+          ranAt: "2026-12-23T12:00:01Z",
+        };
+        onEvent({
+          kind: "completed",
+          runner,
+          commandLabel: "pytest",
+          passed: true,
+          exitCode: 0,
+          output: "2 passed in 0.04s\n",
+          durationMs: 42,
+          truncated: false,
+          timestamp: "2026-12-23T12:00:01Z",
+        });
+        return { cancel: () => undefined, done: Promise.resolve(record) };
+      }),
+      collectDiff: vi.fn(async () => mockDiff),
+      auditMilestone: vi.fn(async (input) => ({
+        diff: mockDiff,
+        audit: auditMilestoneLocally(input, mockDiff),
+      })),
+    };
+    setProjectWorkspaceAdapterForTest(mockWorkspaceAdapter);
+
+    await openBook("?node=ch-01-lexical-search::inverted-index");
+    await heading("The Inverted Index");
+    fireEvent.click(screen.getByRole("button", { name: "Projects (0/1)" }));
+    const hub = await screen.findByTestId("book-projects-hub");
+    expect(within(hub).getByText("Retrieval Eval Harness")).toBeInTheDocument();
+    expect(within(hub).getByText("BEST AFTER CH 01")).toBeInTheDocument();
+
+    // Open project workspace from hub
+    fireEvent.click(within(hub).getByRole("button", { name: "Open Workspace →" }));
+    await heading("Retrieval Eval Harness");
+
+    // Switch to Milestone 2, check acceptance + rubric, mark complete
+    fireEvent.click(screen.getByRole("tab", { name: /M2.*Report Recall@k and MRR/ }));
+    fireEvent.click(screen.getByLabelText(/recall@10 and MRR printed/i));
+    fireEvent.click(screen.getByLabelText(/Metric code handles queries with no hits/i));
+    fireEvent.change(screen.getByLabelText(/Milestone Notes/i), {
+      target: { value: "Zero-hit queries return 0.0 MRR." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Mark Milestone Complete" }));
+
+    // Link local folder, run allowlisted tests, and audit git diff
+    const pathInput = screen.getByLabelText("Local workspace folder path");
+    fireEvent.change(pathInput, { target: { value: "/tmp/eval-harness" } });
+    fireEvent.click(screen.getByRole("button", { name: "Link Folder" }));
+    await screen.findByTestId("workspace-meta");
+
+    fireEvent.click(screen.getByRole("button", { name: "Run Tests" }));
+    expect(await screen.findByTestId("milestone-test-status")).toHaveTextContent("PASS");
+    expect(screen.getByTestId("project-test-output")).toHaveTextContent("2 passed in 0.04s");
+
+    fireEvent.click(screen.getByRole("button", { name: "Inspect Diff & Audit Milestone" }));
+    expect(await screen.findByTestId("project-audit-report")).toBeInTheDocument();
+    expect(screen.getByTestId("milestone-audit-verdict")).toHaveTextContent("READY");
+
+    // Verify persistence and Progress Backup round-trip
+    await waitFor(() => {
+      const saved = loadCourseStateSync(SLUG).projectWorkspaces["proj-01-eval-harness"];
+      expect(saved?.localPath).toBe("/tmp/eval-harness");
+      expect(saved?.milestoneResults["metrics"]?.completed).toBe(true);
+      expect(saved?.milestoneResults["metrics"]?.lastTestRun?.passed).toBe(true);
+      expect(saved?.milestoneResults["metrics"]?.lastAudit?.verdict).toBe("ready");
+    });
+
+    const bundle = await buildProgressBackupBundle([SLUG]);
+    expect(bundle.courses[SLUG]?.projectWorkspaces["proj-01-eval-harness"]?.localPath).toBe(
+      "/tmp/eval-harness",
+    );
+    window.localStorage.clear();
+    await importProgressBackupJson(JSON.stringify(bundle));
+    expect(
+      loadCourseStateSync(SLUG).projectWorkspaces["proj-01-eval-harness"]?.milestoneResults[
+        "metrics"
+      ]?.completed,
+    ).toBe(true);
   });
 });

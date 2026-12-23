@@ -78,7 +78,7 @@ courses/<slug>/
 |---|---|---:|---:|---|---|
 | **Phase A** | Book Data Model, 2-Step Syllabus Intake & Multi-Chapter Shell | `[x]` | 6 / 6 | 2026-12-23 | Schema approved by user; projects live inline in `book.json`. |
 | **Phase B** | Unified Book Primitives (Worked Example, Exercise Bank, Design Drill, Lazy Pyodide) | `[x]` | 5 / 5 | 2026-12-23 | Schema & zero-dep CDN lazy Pyodide worker approved by user. |
-| **Phase C** | Multi-Milestone Capstone Projects & Local Workspace Integration | `[ ]` | 0 / 4 | — | Depends on Phase A (`book.json` projects). |
+| **Phase C** | Multi-Milestone Capstone Projects & Local Workspace Integration | `[x]` | 4 / 4 | 2026-12-23 | No schema changes required; SQLite migration `0003` added for `projectWorkspaces`. |
 | **Phase D** | Persistent Collapsible AI Book Mentor + Saved Bonus Exercises | `[ ]` | 0 / 5 | — | Can run before or after Phase B. |
 | **Phase E** | Flagship Reference Interactive Books, Skills & Static Book Export | `[ ]` | 0 / 4 | — | Final integration & reference proof across DSA + LLM/RAG. |
 
@@ -161,24 +161,24 @@ courses/<slug>/
 ### Phase C — Multi-Milestone Capstone Projects & Local Workspace Integration
 *Prerequisites: Phase A (`book.json` projects list).*
 
-- [ ] **C1 · Multi-Project Book Hub & Milestone Workspace UI**
-  - **Files:** `packages/player-app/src/pages/course/CapstoneView.tsx`, `packages/player-app/src/pages/course/ProjectWorkspaceView.tsx` (new)
+- [x] **C1 · Multi-Project Book Hub & Milestone Workspace UI**
+  - **Files:** `packages/player-app/src/pages/course/CapstoneView.tsx`, `packages/player-app/src/pages/course/ProjectWorkspaceView.tsx` (new), `packages/player-app/src/pages/course/BookProjectView.tsx`, `packages/player-app/src/pages/course/BookPlayer.tsx`, `packages/player-app/src/pages/course/bookNav.ts`, `packages/player-app/src/pages/course/CourseToolbar.tsx`, `packages/player-app/src/styles/course.css`
   - **Scope:** Support 1..N milestone projects per book (unlocked per chapter, viewable anytime), each with 3–5 structured milestones (brief, starter files/templates, acceptance checks, architecture notes, rubric checklist).
-  - **Notes:** _—_
+  - **Notes:** `BookProjectsHub` (`?view=projects`) lists all book projects with unlock status, milestone progress, and linked repo/test badges; `ProjectBriefPane` (`narrative`) + `ProjectWorkspaceStage` (`stage`) adapt naturally across Editorial breakouts, Instrument split panes, and Spatial docked sheets.
 
-- [ ] **C2 · Confined Local Workspace Binding & Allowlisted Test Runner**
-  - **Files:** `src-tauri/src/project_workspace.rs` (new), `src-tauri/src/lib.rs`, `packages/player-app/src/server/courseBridge.ts`, `packages/player-app/src/platform/projectWorkspace.ts` (new)
+- [x] **C2 · Confined Local Workspace Binding & Allowlisted Test Runner**
+  - **Files:** `src-tauri/src/project_workspace.rs` (new), `src-tauri/src/lib.rs`, `src-tauri/migrations/0003_project_workspaces.sql` (new), `packages/player-app/src/server/projectWorkspaceBridge.ts` (new), `packages/player-app/src/server/courseBridge.ts`, `packages/player-app/src/platform/projectWorkspace.ts` (new), `packages/player-app/src/runtime/persistence.ts`, `packages/player-app/src/platform/storage.ts`
   - **Scope:** Allow linking a local folder/git repo (or scaffolding starter files into a chosen folder) and running strictly allowlisted test commands (`pytest`, `vitest`, `cargo test`, `go test`, `npm test`) confined to that directory with live output streaming into the milestone pass/fail status.
-  - **Notes:** _—_
+  - **Notes:** Zero shell interpolation (`shell: false` in Node, direct argv in Rust); blocks `..`, system roots, symlink escapes, non-allowlisted runners, and flag/metacharacter injection in `testFilter`.
 
-- [ ] **C3 · Read-Only `git diff` AI Milestone Audit**
-  - **Files:** `src-tauri/src/project_workspace.rs`, `src-tauri/src/compiler.rs`, `packages/player-app/src/pages/course/ProjectWorkspaceView.tsx`
+- [x] **C3 · Read-Only `git diff` AI Milestone Audit**
+  - **Files:** `src-tauri/src/project_workspace.rs`, `src-tauri/src/compiler.rs`, `packages/player-app/src/server/projectWorkspaceBridge.ts`, `packages/player-app/src/platform/projectWorkspace.ts`, `packages/player-app/src/pages/course/ProjectWorkspaceView.tsx`
   - **Scope:** Collect confined `git diff` / changed source files from the linked workspace (read-only, capped size) and send to the AI Mentor for structured rubric + complexity + edge-case feedback.
-  - **Notes:** _—_
+  - **Notes:** Strictly read-only diff/source snapshot capped at 24 KB; Desktop calls `run_project_milestone_audit` via active AI backend with deterministic `auditMilestoneLocally` fallback for Vite Dev / offline mode.
 
-- [ ] **C4 · Phase C Tests & Security Audit**
+- [x] **C4 · Phase C Tests & Security Audit**
   - **Scope:** Rust + Vitest tests verifying path confinement, command allowlist enforcement (rejecting arbitrary shell injection), milestone persistence, and browser audit.
-  - **Notes:** _—_
+  - **Notes:** Added Rust unit tests in `project_workspace.rs` + `compiler.rs` and Vitest tests in `courseBridge.test.ts` + `book-player.test.tsx`; browser-audited across Light/Dark, Editorial/Instrument/Spatial, and 390px mobile with live scaffold + `npm test` + read-only diff audit.
 
 ---
 
@@ -263,3 +263,11 @@ courses/<slug>/
 - **Not verified:** live CDN Pyodide WASM download inside an offline test runner (covered via worker bundle check + deterministic `setPyodideExecutorForTests` Vitest tests).
 - **Verification:** `pnpm check` clean · `pnpm test:run` 89/89 · `cargo test` 41/41 · `pnpm --filter @atelier/player-app build` clean.
 - **Next:** Phase C (**C1** — Multi-Project Book Hub & Milestone Workspace UI) or Phase D (**D1** — Persistent Collapsible AI Book Mentor).
+
+### 2026-12-23 — Phase C Complete (C1–C4)
+- **Shipped:** Multi-Project Book Hub (`BookProjectsHub` in `CapstoneView.tsx`, `?view=projects` + toolbar `Projects (X/Y)` trigger), interactive Milestone Workspace (`ProjectWorkspaceView.tsx` split into `ProjectBriefPane` + `ProjectWorkspaceStage` across Editorial, Instrument, and Spatial), `projectWorkspaces` persistence + SQLite migration `0003_project_workspaces.sql` + Progress Backup round-trip, confined local workspace binding & non-destructive starter scaffolding (`src-tauri/src/project_workspace.rs` + `packages/player-app/src/server/projectWorkspaceBridge.ts`), strictly allowlisted streaming test runner (`pytest`, `vitest`, `cargo-test`, `go-test`, `npm-test` with zero shell interpolation and flag/metacharacter rejection), and strictly read-only 24 KB-capped `git diff` AI Milestone Audit (`run_project_milestone_audit` in `compiler.rs` + `auditMilestoneLocally` fallback in `platform/projectWorkspace.ts`).
+- **New files:** `src-tauri/migrations/0003_project_workspaces.sql`, `src-tauri/src/project_workspace.rs`, `packages/player-app/src/server/projectWorkspaceBridge.ts`, `packages/player-app/src/platform/projectWorkspace.ts`, `packages/player-app/src/pages/course/ProjectWorkspaceView.tsx`.
+- **Browser QA:** Audited Multi-Project Book Hub and Milestone Workspace live in Playwright against a real temporary workspace (scaffolded `npm-test` starter, streamed `npm test` output, ran read-only diff audit) across Light & Dark, Editorial Lab, Precision Instrument, Spatial Studio, and 390px mobile with 0 console errors and 0 horizontal overflow.
+- **Not verified:** Packaged Tauri native folder picker dialog (`tauri-plugin-dialog`) and live Desktop AI provider audit call (covered via Rust unit tests with scripted backend and mocked IPC).
+- **Verification:** `pnpm check` clean · `pnpm test:run` 92/92 · `cargo test` 49/49 · `pnpm --filter @atelier/player-app build` clean.
+- **Next:** Phase D (**D1** — Persistent Collapsible AI Book Mentor + Saved Bonus Exercises).

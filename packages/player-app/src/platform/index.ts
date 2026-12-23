@@ -7,3 +7,4 @@ export * from "./mcpConfig";
 export * from "./courseLifecycle";
 export * from "./desktopCourses";
 export * from "./exporter";
+export * from "./projectWorkspace";

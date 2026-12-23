@@ -43,6 +43,58 @@ export interface CapstoneProgress {
   notes: string;
 }
 
+export type AllowlistedTestRunner =
+  | "pytest"
+  | "vitest"
+  | "cargo-test"
+  | "go-test"
+  | "npm-test";
+
+export interface ProjectTestRunRecord {
+  runner: AllowlistedTestRunner;
+  commandLabel: string;
+  passed: boolean;
+  exitCode: number | null;
+  output: string;
+  durationMs: number;
+  ranAt: string;
+}
+
+export interface ProjectAuditFinding {
+  category: "rubric" | "complexity" | "edge-case" | "correctness";
+  severity: "pass" | "warn" | "fail";
+  title: string;
+  detail: string;
+}
+
+export interface ProjectAuditRecord {
+  summary: string;
+  verdict: "ready" | "needs-work" | "incomplete";
+  findings: ProjectAuditFinding[];
+  rubricCoverage: Array<{ criterion: string; met: boolean; note: string }>;
+  providerLabel: string;
+  diffStat: string;
+  auditedAt: string;
+}
+
+export interface ProjectMilestoneProgress {
+  completed: boolean;
+  checkedAcceptanceIndices: number[];
+  checkedRubricIndices: number[];
+  notes: string;
+  lastTestRun?: ProjectTestRunRecord;
+  lastAudit?: ProjectAuditRecord;
+}
+
+export interface ProjectWorkspaceState {
+  localPath?: string;
+  preferredRunner?: AllowlistedTestRunner;
+  scaffoldTemplate?: AllowlistedTestRunner;
+  activeMilestoneId?: string;
+  notes: string;
+  milestoneResults: Record<string, ProjectMilestoneProgress>;
+}
+
 export type ExplanationDepth = "concise" | "balanced" | "in-depth";
 
 /** What the learner has told or shown the compiler about themselves, per book. */
@@ -78,6 +130,8 @@ export interface PersistedCourseState {
   learnerProfile: LearnerProfile;
   /** Generated exercises saved into a lesson, keyed by `chapterId::nodeId`. */
   savedBonusBlocks: Record<string, LessonBlock[]>;
+  /** Books only: per-project milestone progress, linked local folder, test runs, and audits. */
+  projectWorkspaces: Record<string, ProjectWorkspaceState>;
 }
 
 const STORAGE_PREFIX = "atelier.course.runtime.v1.";
@@ -87,6 +141,22 @@ const IDB_VERSION = 1;
 
 export function createEmptyLearnerProfile(): LearnerProfile {
   return { masteredConcepts: [], misconceptions: [], explanationDepth: "balanced" };
+}
+
+export function createEmptyMilestoneProgress(): ProjectMilestoneProgress {
+  return {
+    completed: false,
+    checkedAcceptanceIndices: [],
+    checkedRubricIndices: [],
+    notes: "",
+  };
+}
+
+export function createEmptyProjectWorkspaceState(): ProjectWorkspaceState {
+  return {
+    notes: "",
+    milestoneResults: {},
+  };
 }
 
 export function createEmptyCourseState(slug: string): PersistedCourseState {
@@ -117,6 +187,7 @@ export function createEmptyCourseState(slug: string): PersistedCourseState {
     chapterCalibration: {},
     learnerProfile: createEmptyLearnerProfile(),
     savedBonusBlocks: {},
+    projectWorkspaces: {},
   };
 }
 
@@ -144,6 +215,149 @@ function normalizeLearnerProfile(raw: unknown): LearnerProfile {
     explanationDepth:
       depth === "concise" || depth === "in-depth" ? depth : "balanced",
   };
+}
+
+function isAllowlistedRunner(raw: unknown): raw is AllowlistedTestRunner {
+  return (
+    raw === "pytest" ||
+    raw === "vitest" ||
+    raw === "cargo-test" ||
+    raw === "go-test" ||
+    raw === "npm-test"
+  );
+}
+
+function numberIndexList(raw: unknown): number[] {
+  if (!Array.isArray(raw)) return [];
+  const unique = new Set<number>();
+  for (const item of raw) {
+    if (typeof item === "number" && Number.isInteger(item) && item >= 0) {
+      unique.add(item);
+    }
+  }
+  return [...unique].sort((a, b) => a - b);
+}
+
+function normalizeProjectWorkspaces(
+  raw: unknown,
+): Record<string, ProjectWorkspaceState> {
+  const out: Record<string, ProjectWorkspaceState> = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [projectId, entry] of Object.entries(raw)) {
+    if (!entry || typeof entry !== "object") continue;
+    const record = entry as Partial<ProjectWorkspaceState>;
+    const milestoneResults: Record<string, ProjectMilestoneProgress> = {};
+    if (record.milestoneResults && typeof record.milestoneResults === "object") {
+      for (const [milestoneId, rawMilestone] of Object.entries(
+        record.milestoneResults,
+      )) {
+        if (!rawMilestone || typeof rawMilestone !== "object") continue;
+        const m = rawMilestone as Partial<ProjectMilestoneProgress>;
+        const lastTestRun =
+          m.lastTestRun &&
+          typeof m.lastTestRun === "object" &&
+          isAllowlistedRunner(m.lastTestRun.runner)
+            ? {
+                runner: m.lastTestRun.runner,
+                commandLabel: String(m.lastTestRun.commandLabel ?? ""),
+                passed: Boolean(m.lastTestRun.passed),
+                exitCode:
+                  typeof m.lastTestRun.exitCode === "number"
+                    ? m.lastTestRun.exitCode
+                    : null,
+                output: String(m.lastTestRun.output ?? ""),
+                durationMs:
+                  typeof m.lastTestRun.durationMs === "number" &&
+                  Number.isFinite(m.lastTestRun.durationMs)
+                    ? m.lastTestRun.durationMs
+                    : 0,
+                ranAt: String(m.lastTestRun.ranAt ?? ""),
+              }
+            : undefined;
+        const lastAudit =
+          m.lastAudit && typeof m.lastAudit === "object"
+            ? {
+                summary: String(m.lastAudit.summary ?? ""),
+                verdict:
+                  m.lastAudit.verdict === "ready" ||
+                  m.lastAudit.verdict === "needs-work" ||
+                  m.lastAudit.verdict === "incomplete"
+                    ? m.lastAudit.verdict
+                    : ("needs-work" as const),
+                findings: Array.isArray(m.lastAudit.findings)
+                  ? m.lastAudit.findings
+                      .filter(
+                        (f): f is ProjectAuditFinding =>
+                          Boolean(f && typeof f === "object"),
+                      )
+                      .map((f) => ({
+                        category:
+                          f.category === "rubric" ||
+                          f.category === "complexity" ||
+                          f.category === "edge-case" ||
+                          f.category === "correctness"
+                            ? f.category
+                            : "rubric",
+                        severity:
+                          f.severity === "pass" ||
+                          f.severity === "warn" ||
+                          f.severity === "fail"
+                            ? f.severity
+                            : "warn",
+                        title: String(f.title ?? ""),
+                        detail: String(f.detail ?? ""),
+                      }))
+                  : [],
+                rubricCoverage: Array.isArray(m.lastAudit.rubricCoverage)
+                  ? m.lastAudit.rubricCoverage
+                      .filter(
+                        (r): r is { criterion: string; met: boolean; note: string } =>
+                          Boolean(r && typeof r === "object"),
+                      )
+                      .map((r) => ({
+                        criterion: String(r.criterion ?? ""),
+                        met: Boolean(r.met),
+                        note: String(r.note ?? ""),
+                      }))
+                  : [],
+                providerLabel: String(m.lastAudit.providerLabel ?? ""),
+                diffStat: String(m.lastAudit.diffStat ?? ""),
+                auditedAt: String(m.lastAudit.auditedAt ?? ""),
+              }
+            : undefined;
+
+        milestoneResults[milestoneId] = {
+          completed: m.completed === true,
+          checkedAcceptanceIndices: numberIndexList(m.checkedAcceptanceIndices),
+          checkedRubricIndices: numberIndexList(m.checkedRubricIndices),
+          notes: typeof m.notes === "string" ? m.notes : "",
+          lastTestRun,
+          lastAudit,
+        };
+      }
+    }
+
+    out[projectId] = {
+      localPath:
+        typeof record.localPath === "string" && record.localPath.trim().length > 0
+          ? record.localPath.trim()
+          : undefined,
+      preferredRunner: isAllowlistedRunner(record.preferredRunner)
+        ? record.preferredRunner
+        : undefined,
+      scaffoldTemplate: isAllowlistedRunner(record.scaffoldTemplate)
+        ? record.scaffoldTemplate
+        : undefined,
+      activeMilestoneId:
+        typeof record.activeMilestoneId === "string" &&
+        record.activeMilestoneId.trim().length > 0
+          ? record.activeMilestoneId.trim()
+          : undefined,
+      notes: typeof record.notes === "string" ? record.notes : "",
+      milestoneResults,
+    };
+  }
+  return out;
 }
 
 /** Backups are user-editable files, so drop any saved block the player cannot render. */
@@ -206,6 +420,7 @@ export function normalizeCourseState(
     ),
     learnerProfile: normalizeLearnerProfile(record.learnerProfile),
     savedBonusBlocks: normalizeBonusBlocks(record.savedBonusBlocks),
+    projectWorkspaces: normalizeProjectWorkspaces(record.projectWorkspaces),
   };
 }
 
