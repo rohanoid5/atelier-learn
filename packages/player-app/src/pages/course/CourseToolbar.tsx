@@ -90,6 +90,8 @@ export function CourseToolbar({
     reviewQueue,
     dueReviewCount,
     recordReviewOutcome,
+    pendingTutorPrompt,
+    clearTutorPrompt,
   } = useCourseRuntime();
 
   const [openDrawer, setOpenDrawer] = useState<
@@ -121,6 +123,14 @@ export function CourseToolbar({
   const isStandaloneStaticExport = Boolean(
     staticSite && staticCatalog && staticCatalog.courses.length === 1,
   );
+
+  // Open the Tutor drawer pre-filled when an ExerciseSet requests a bonus variation
+  useEffect(() => {
+    if (!pendingTutorPrompt) return;
+    setOpenDrawer("tutor");
+    setTutorQuestion(pendingTutorPrompt);
+    clearTutorPrompt();
+  }, [clearTutorPrompt, pendingTutorPrompt]);
 
   // Unobtrusive 1-second session pacing clock
   useEffect(() => {

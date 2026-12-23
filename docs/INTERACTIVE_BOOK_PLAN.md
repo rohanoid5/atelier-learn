@@ -77,7 +77,7 @@ courses/<slug>/
 | Phase | Title | Status | Tasks Done | Last Updated | Notes |
 |---|---|---:|---:|---|---|
 | **Phase A** | Book Data Model, 2-Step Syllabus Intake & Multi-Chapter Shell | `[x]` | 6 / 6 | 2026-12-23 | Schema approved by user; projects live inline in `book.json`. |
-| **Phase B** | Unified Book Primitives (Worked Example, Exercise Bank, Design Drill, Lazy Pyodide) | `[ ]` | 0 / 5 | — | Confirm lazy Pyodide dependency strategy before B4. |
+| **Phase B** | Unified Book Primitives (Worked Example, Exercise Bank, Design Drill, Lazy Pyodide) | `[x]` | 5 / 5 | 2026-12-23 | Schema & zero-dep CDN lazy Pyodide worker approved by user. |
 | **Phase C** | Multi-Milestone Capstone Projects & Local Workspace Integration | `[ ]` | 0 / 4 | — | Depends on Phase A (`book.json` projects). |
 | **Phase D** | Persistent Collapsible AI Book Mentor + Saved Bonus Exercises | `[ ]` | 0 / 5 | — | Can run before or after Phase B. |
 | **Phase E** | Flagship Reference Interactive Books, Skills & Static Book Export | `[ ]` | 0 / 4 | — | Final integration & reference proof across DSA + LLM/RAG. |
@@ -131,30 +131,30 @@ courses/<slug>/
 ### Phase B — Unified Interactive Book Primitives (DSA + System Design / LLM / RAG)
 *Prerequisites: User approval on new `LessonBlockSchema` variants and lazy Pyodide loading approach.*
 
-- [ ] **B1 · Schema & Runtime Registration for New Book Blocks**
-  - **Files:** `packages/schema/src/index.ts`, `src-tauri/src/manifest_schema.rs`, `packages/player-app/src/pages/course/CoursePlayerPage.tsx`
-  - **Scope:** Add `worked-example`, `exercise-set`, and `design-drill` to `LessonBlockSchema` (TS + Rust) and route them into narrative/stage slots cleanly across Editorial, Instrument, and Spatial.
-  - **Notes:** _—_
+- [x] **B1 · Schema & Runtime Registration for New Book Blocks**
+  - **Files:** `packages/schema/src/index.ts`, `src-tauri/src/manifest_schema.rs`, `scripts/validate-courses.ts`, `packages/player-app/src/pages/course/lessonShellNodes.tsx`, `packages/player-app/src/runtime/persistence.ts`, `packages/player-app/src/runtime/CourseRuntimeContext.tsx`
+  - **Scope:** Add `worked-example`, `exercise-set`, and `design-drill` to `LessonBlockSchema` (TS + Rust) plus `py-eval` to `FaultAssertionSpecSchema`, hoist state across studio switches, integrate with `computeAutoMastery`, and route into stage slots cleanly across Editorial, Instrument, and Spatial.
+  - **Notes:** All 3 new block variants have optional `modeOrigin`; `exercise-set` tests reuse `FaultAssertionSpecSchema` (`json-field`, `code-pattern`, `ts-eval`, `py-eval`).
 
-- [ ] **B2 · `WorkedExampleStepper` Primitive**
-  - **Files:** `packages/ui-primitives/src/components/WorkedExampleStepper.tsx` (new), `packages/ui-primitives/src/styles/primitives.css`, `packages/ui-primitives/src/index.ts`
-  - **Scope:** Interactive `Step 1 / N` stepper synchronizing prose explanation, syntax-highlighted `CodeSnippet` (`highlightLines` + `annotations`), and a tabular state/trace table (pointers, heap, DP matrix, attention weights, or system hop trace) with keyboard `←`/`→` stepping.
-  - **Notes:** _—_
+- [x] **B2 · `WorkedExampleStepper` Primitive**
+  - **Files:** `packages/ui-primitives/src/components/WorkedExampleStepper.tsx` (new), `packages/ui-primitives/src/styles/primitives.css`, `packages/ui-primitives/src/index.ts`, `packages/player-app/src/pages/course/WorkedExampleBlock.tsx` (new)
+  - **Scope:** Interactive `Step 1 / N` stepper synchronizing prose explanation, syntax-highlighted `CodeSnippet` (`highlightLines` + `annotations`), and a tabular state/trace table (pointers, heap, DP matrix, attention weights, or system hop trace) with keyboard `←`/`→`/`Home`/`End` stepping and mutated-cell diff highlights.
+  - **Notes:** Two-column side-by-side in Editorial breakout stage; stacks vertically in Instrument and Spatial docked sheets to prevent horizontal clipping.
 
-- [ ] **B3 · `ExerciseSet` Graduated Practice Bank**
-  - **Files:** `packages/ui-primitives/src/components/ExerciseSet.tsx` (new), `packages/player-app/src/pages/course/ExerciseSetBlock.tsx` (new)
-  - **Scope:** Tabbed/stacked multi-problem drill bank (`Warmup`, `Core`, `Edge Case`, `Interview Twist`) backed by `sandboxRunner.ts`, supporting visible + hidden test cases, complexity/invariant callouts, gated reference diffs, per-problem completion pills, and a **"Generate 1 more variation"** hook into the AI Mentor.
-  - **Notes:** _—_
+- [x] **B3 · `ExerciseSet` Graduated Practice Bank**
+  - **Files:** `packages/ui-primitives/src/components/ExerciseSet.tsx` (new), `packages/ui-primitives/src/diff.ts` (new), `packages/player-app/src/pages/course/ExerciseSetBlock.tsx` (new)
+  - **Scope:** Tabbed multi-problem drill bank (`Warmup`, `Core`, `Edge Case`, `Interview Twist`) backed by `sandboxRunner.ts`, supporting visible + hidden test cases, complexity/invariant callouts, gated reference diffs, per-problem completion pills, and a **"Generate 1 more variation"** hook into the AI Tutor/Mentor.
+  - **Notes:** Extracted shared `computeLineDiff` helper into `packages/ui-primitives/src/diff.ts` used by both `FaultSandbox` and `ExerciseSet`.
 
-- [ ] **B4 · Lazy In-Browser Python (`python-pyodide`) Worker Runner**
-  - **Files:** `packages/player-app/src/pages/course/sandboxRunner.ts`, `packages/player-app/src/pages/course/pyodideWorker.ts` (new)
-  - **Scope:** Lazy-load Pyodide inside an isolated Web Worker *only* when a `python-pyodide` sandbox/exercise runs (zero bundle impact for non-Python courses), with timeout guard and structured pass/fail assertion reporting.
-  - **Notes:** _—_
+- [x] **B4 · Lazy In-Browser Python (`python-pyodide`) Worker Runner**
+  - **Files:** `packages/player-app/src/pages/course/sandboxRunner.ts`, `packages/player-app/src/pages/course/pyodideWorker.ts` (new), `packages/player-app/src/pages/course/pyodideClient.ts` (new)
+  - **Scope:** Lazy-load Pyodide inside an isolated Web Worker *only* when a `python-pyodide` sandbox/exercise runs (zero npm dep, 3.26 kB worker chunk, `VITE_PYODIDE_INDEX_URL` override, zero bundle impact for non-Python courses), with timeout guard, hung-worker termination/respawn, and batched structured pass/fail assertion reporting.
+  - **Notes:** Comment-stripped delimiter checks prevent Python `# don't` comments from failing quote balancing. Includes `setPyodideExecutorForTests` for deterministic Vitest coverage.
 
-- [ ] **B5 · `DesignDrill` Capacity Estimator & Architecture Decision Matrix**
-  - **Files:** `packages/ui-primitives/src/components/DesignDrill.tsx` (new), `packages/player-app/src/pages/course/DesignDrillBlock.tsx` (new)
-  - **Scope:** Combine scrubbable back-of-the-envelope capacity math (QPS, token/payload size, embedding dim, replication → live tabular RAM/bandwidth/cost sanity checks) with architecture trade-off cards (revealing failure modes, latency/cost impact, and rubric feedback). Add focused unit tests + browser visual audit.
-  - **Notes:** _—_
+- [x] **B5 · `DesignDrill` Capacity Estimator & Architecture Decision Matrix**
+  - **Files:** `packages/ui-primitives/src/estimatorMath.ts` (new), `packages/ui-primitives/src/components/DesignDrill.tsx` (new), `packages/player-app/src/pages/course/DesignDrillBlock.tsx` (new), `packages/player-app/src/pages/KitchenSinkPage.tsx`
+  - **Scope:** Combine scrubbable back-of-the-envelope capacity math (zero-dep recursive-descent safe arithmetic parser supporting chained formulas and live tabular RAM/bandwidth/cost sanity checks) with architecture trade-off cards (revealing failure modes, latency/cost impact, rubric feedback, and side-by-side matrix). Added focused unit/integration tests + browser visual audit.
+  - **Notes:** Node `N-05` in `/kitchen-sink` showcases all 3 Phase B primitives live.
 
 ---
 
@@ -255,3 +255,11 @@ courses/<slug>/
 - **Known limits:** books are left out of static export and `.atelier` archives until E4. `compile-course/SKILL.md` has a short books section so harness commands work; E1 still owns the full skill update.
 - **Verification:** `pnpm check` clean · `pnpm test:run` 82/82 · `cargo test` 40/40 · browser QA as noted in A6.
 - **Next:** Phase B (task B1). Ask the user to approve the new `LessonBlockSchema` variants first, and the lazy Pyodide approach before B4. Phase D can also start now.
+
+### 2026-12-23 — Phase B Complete (B1–B5)
+- **Shipped:** `py-eval` assertion spec + `worked-example`, `exercise-set`, and `design-drill` schemas in TS (`packages/schema`) and Rust (`src-tauri/src/manifest_schema.rs`), `WorkedExampleStepper`, `ExerciseSet` (visible/hidden suites, complexity callout, gated reference diff, Tutor variation hook), zero-dep lazy CDN Pyodide Web Worker (`pyodideWorker.ts` + `pyodideClient.ts`, 3.26 kB chunk, `VITE_PYODIDE_INDEX_URL` override, timeout & hung-worker respawn), and `DesignDrill` (zero-dep recursive-descent `estimatorMath.ts`, scrubbable inputs, chained formulas with sanity bounds, architecture decision matrix).
+- **New files:** `packages/ui-primitives/src/{diff.ts,estimatorMath.ts}`, `packages/ui-primitives/src/components/{WorkedExampleStepper,ExerciseSet,DesignDrill}.tsx`, `packages/player-app/src/pages/course/{WorkedExampleBlock,ExerciseSetBlock,DesignDrillBlock,pyodideWorker,pyodideClient}.ts(x)`.
+- **Browser QA:** Audited `/kitchen-sink` Node `N-05` in Playwright across Light & Dark, Editorial Lab, Precision Instrument, Spatial Studio, and 390px mobile with 0 console errors; fixed Instrument formula wrapping, Spatial code+trace vertical stacking, and narrow callout wrapping.
+- **Not verified:** live CDN Pyodide WASM download inside an offline test runner (covered via worker bundle check + deterministic `setPyodideExecutorForTests` Vitest tests).
+- **Verification:** `pnpm check` clean · `pnpm test:run` 89/89 · `cargo test` 41/41 · `pnpm --filter @atelier/player-app build` clean.
+- **Next:** Phase C (**C1** — Multi-Project Book Hub & Milestone Workspace UI) or Phase D (**D1** — Persistent Collapsible AI Book Mentor).

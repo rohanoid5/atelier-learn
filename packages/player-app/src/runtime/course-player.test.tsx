@@ -869,6 +869,163 @@ describe("Multi-Studio Course Runtime Player (/course/:slug)", () => {
     }
   });
 
+  it("renders worked-example, exercise-set, and design-drill blocks, preserves state across studio switches, hooks Tutor variation, and auto-masters", async () => {
+    const manifest = buildTestManifest();
+    manifest.calibrationQuestions = [];
+    manifest.nodes = [
+      {
+        id: "phase-b-lesson",
+        title: "Hybrid Retrieval & Capacity Sizing",
+        dayIndex: 1,
+        estimatedMinutes: 25,
+        prerequisites: [],
+        prunedByTimeBudget: false,
+        activeModes: ["explorable", "deliberate-practice"],
+        position: { x: 80, y: 120 },
+        blocks: [
+          {
+            kind: "worked-example",
+            title: "RRF Step Trace",
+            language: "typescript",
+            code: "const score = 1 / (k + rank);\nreturn score;",
+            steps: [
+              {
+                title: "Init rank",
+                explanation: "Begin with `rank = 1`.",
+                highlightLines: [1],
+                stateRows: [{ rank: "1", score: "0" }],
+              },
+              {
+                title: "Compute score",
+                explanation: "Evaluate `1 / 61`.",
+                highlightLines: [2],
+                stateRows: [{ rank: "1", score: "0.0164" }],
+              },
+            ],
+          },
+          {
+            kind: "exercise-set",
+            title: "Scoring Drills",
+            exercises: [
+              {
+                id: "rrf-ts",
+                title: "RRF Warmup",
+                difficulty: "warmup",
+                runtime: "typescript",
+                prompt: "Export `rrf(rank)` returning `1 / (60 + rank)`.",
+                starterCode: "export function rrf(rank: number) { return 0; }",
+                visibleTests: [
+                  {
+                    id: "v1",
+                    label: "rank 1",
+                    kind: "ts-eval",
+                    testCode: "assert(Math.abs(exports.rrf(1) - 1/61) < 1e-9);",
+                  },
+                ],
+                hiddenTests: [
+                  {
+                    id: "h1",
+                    label: "rank 10",
+                    kind: "ts-eval",
+                    testCode: "assert(Math.abs(exports.rrf(10) - 1/70) < 1e-9);",
+                  },
+                ],
+                hintLadder: ["Return 1 / (60 + rank)."],
+                referenceSolution:
+                  "export function rrf(rank: number) { return 1 / (60 + rank); }",
+              },
+            ],
+          },
+          {
+            kind: "design-drill",
+            title: "Index RAM Drill",
+            scenario: "Size an index under 64 GB.",
+            estimator: {
+              inputs: [
+                { id: "m", label: "Chunks (M)", default: 10, min: 1, max: 50, step: 1, unit: "M" },
+              ],
+              formulas: [
+                {
+                  id: "gb",
+                  label: "RAM",
+                  expression: "m * 2",
+                  unit: "GB",
+                  minExpected: 5,
+                  maxExpected: 64,
+                },
+              ],
+            },
+            decisionCards: [
+              {
+                id: "quant",
+                prompt: "Pick vector quantization.",
+                options: [
+                  {
+                    id: "fp16",
+                    label: "FP16 HNSW",
+                    tradeOffs: "Halves memory.",
+                    failureModes: "Build stall.",
+                    latencyImpact: "10 ms",
+                    costImpact: "1 node",
+                    recommended: true,
+                  },
+                  {
+                    id: "fp32",
+                    label: "FP32 Flat",
+                    tradeOffs: "Exact recall.",
+                    failureModes: "High latency.",
+                    latencyImpact: "200 ms",
+                    costImpact: "2 nodes",
+                    recommended: false,
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ];
+
+    setCourseRegistrySource({
+      manifests: {
+        "../../../../courses/kafka-internals/manifest.json": manifest,
+      },
+      widgets: {},
+    });
+
+    window.history.replaceState(null, "", "/course/kafka-internals?studio=editorial");
+    render(<App />);
+
+    // Step worked example to Step 2 / 2
+    fireEvent.click(screen.getByRole("button", { name: "Next step" }));
+    expect(screen.getByText("Step 2 / 2")).toBeInTheDocument();
+
+    // Switch to Precision Instrument and verify worked-example step persisted
+    fireEvent.keyDown(window, { key: "2" });
+    expect(document.documentElement.dataset.design).toBe("instrument");
+    expect(screen.getByText("Step 2 / 2")).toBeInTheDocument();
+
+    // Solve exercise-set and select design-drill decision -> node auto-masters
+    const editor = screen.getByLabelText("Code editor for RRF Warmup");
+    fireEvent.change(editor, {
+      target: {
+        value: "export function rrf(rank: number) { return 1 / (60 + rank); }",
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Run Tests" }));
+    expect(await screen.findByText("1 / 1 SOLVED")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /FP16 HNSW/i }));
+    expect(screen.getByText(/MASTERY 01\/01/)).toBeInTheDocument();
+
+    // Clicking "Generate 1 more variation" opens the Tutor drawer pre-filled
+    fireEvent.click(
+      screen.getByRole("button", { name: "Generate 1 more variation" }),
+    );
+    const tutorInput = await screen.findByLabelText("Ask about this node");
+    expect((tutorInput as HTMLInputElement).value).toContain("RRF Warmup");
+  });
+
   it("applies schema paramSpecs to inline scrubs, filters daily sessions, runs citation-grounded Node Tutor, and grades static Feynman concepts", async () => {
     const manifest = buildTestManifest();
     const widgetBlock = manifest.nodes[0]!.blocks.find(

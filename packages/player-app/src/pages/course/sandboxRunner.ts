@@ -1,8 +1,10 @@
 import type { FaultAssertionSpec } from "@atelier/schema";
 import type {
+  ExerciseRunOutcome,
   FaultAssertionResult,
   FaultSandboxRuntime,
 } from "@atelier/ui-primitives";
+import { runPythonAssertions } from "./pyodideClient";
 
 const TS_EVAL_TIMEOUT_MS = 2000;
 
@@ -740,6 +742,74 @@ return ${exportObjectExpr};
   }
 }
 
+async function evaluateAssertionListAsync(
+  runtime: FaultSandboxRuntime,
+  code: string,
+  specs: FaultAssertionSpec[],
+  parsedJson?: unknown,
+): Promise<FaultAssertionResult[]> {
+  const pySpecs = specs.filter(
+    (s): s is Extract<FaultAssertionSpec, { kind: "py-eval" }> =>
+      s.kind === "py-eval",
+  );
+  const pyResultsByIndex = new Map<number, FaultAssertionResult>();
+  if (pySpecs.length > 0) {
+    const batchResults = await runPythonAssertions(
+      code,
+      pySpecs.map((s) => ({
+        id: s.id,
+        label: s.label,
+        testCode: s.testCode,
+        failureMessage: s.failureMessage,
+      })),
+    );
+    let pyCursor = 0;
+    specs.forEach((spec, idx) => {
+      if (spec.kind === "py-eval") {
+        const res = batchResults[pyCursor++];
+        if (res) pyResultsByIndex.set(idx, res);
+      }
+    });
+  }
+
+  const results: FaultAssertionResult[] = [];
+  for (let i = 0; i < specs.length; i += 1) {
+    const spec = specs[i]!;
+    if (spec.kind === "py-eval") {
+      results.push(
+        pyResultsByIndex.get(i) ?? {
+          id: spec.id,
+          label: spec.label,
+          passed: false,
+          message: "Missing Python test result.",
+        },
+      );
+    } else if (spec.kind === "ts-eval") {
+      results.push(await evaluateTsEvalSpec(code, spec));
+    } else if (spec.kind === "code-pattern") {
+      results.push(evaluateCodePatternSpec(code, runtime, spec));
+    } else {
+      if (parsedJson !== undefined) {
+        results.push(evaluateJsonFieldSpec(parsedJson, spec));
+      } else {
+        try {
+          const parsed: unknown = JSON.parse(code);
+          results.push(evaluateJsonFieldSpec(parsed, spec));
+        } catch (err) {
+          results.push({
+            id: spec.id,
+            label: spec.label,
+            passed: false,
+            message:
+              err instanceof Error ? err.message : "Invalid JSON syntax.",
+          });
+        }
+      }
+    }
+  }
+  return results;
+}
+
 export function evaluateSandboxAssertions(
   runtime: FaultSandboxRuntime,
   code: string,
@@ -753,7 +823,9 @@ export function evaluateSandboxAssertions(
 
   // If manifest supplies real executable assertions, run them!
   if (assertions && assertions.length > 0) {
-    const hasAsyncTsEval = assertions.some((spec) => spec.kind === "ts-eval");
+    const hasAsyncSpec = assertions.some(
+      (spec) => spec.kind === "ts-eval" || spec.kind === "py-eval",
+    );
 
     if (runtime === "json-payload") {
       let parsed: unknown;
@@ -783,7 +855,7 @@ export function evaluateSandboxAssertions(
         durationMs: elapsed(),
       };
 
-      if (!hasAsyncTsEval) {
+      if (!hasAsyncSpec) {
         const results: FaultAssertionResult[] = [validResult];
         for (const spec of assertions) {
           if (spec.kind === "json-field") {
@@ -795,22 +867,12 @@ export function evaluateSandboxAssertions(
         return results;
       }
 
-      return (async () => {
-        const results: FaultAssertionResult[] = [validResult];
-        for (const spec of assertions) {
-          if (spec.kind === "json-field") {
-            results.push(evaluateJsonFieldSpec(parsed, spec));
-          } else if (spec.kind === "code-pattern") {
-            results.push(evaluateCodePatternSpec(code, runtime, spec));
-          } else {
-            results.push(await evaluateTsEvalSpec(code, spec));
-          }
-        }
-        return results;
-      })();
+      return evaluateAssertionListAsync(runtime, code, assertions, parsed).then(
+        (rest) => [validResult, ...rest],
+      );
     }
 
-    const balanced = hasBalancedDelimiters(trimmed);
+    const balanced = hasBalancedDelimiters(stripCodeComments(trimmed, runtime));
     if (!trimmed || !balanced) {
       return [
         {
@@ -825,7 +887,7 @@ export function evaluateSandboxAssertions(
     }
 
     const runSyncSpec = (
-      spec: Exclude<FaultAssertionSpec, { kind: "ts-eval" }>,
+      spec: Exclude<FaultAssertionSpec, { kind: "ts-eval" | "py-eval" }>,
     ): FaultAssertionResult => {
       if (spec.kind === "code-pattern") {
         return evaluateCodePatternSpec(code, runtime, spec);
@@ -845,23 +907,15 @@ export function evaluateSandboxAssertions(
       }
     };
 
-    if (!hasAsyncTsEval) {
+    if (!hasAsyncSpec) {
       return assertions.map((spec) =>
-        runSyncSpec(spec as Exclude<FaultAssertionSpec, { kind: "ts-eval" }>),
+        runSyncSpec(
+          spec as Exclude<FaultAssertionSpec, { kind: "ts-eval" | "py-eval" }>,
+        ),
       );
     }
 
-    return (async () => {
-      const results: FaultAssertionResult[] = [];
-      for (const spec of assertions) {
-        if (spec.kind === "ts-eval") {
-          results.push(await evaluateTsEvalSpec(code, spec));
-        } else {
-          results.push(runSyncSpec(spec));
-        }
-      }
-      return results;
-    })();
+    return evaluateAssertionListAsync(runtime, code, assertions);
   }
 
   // Fallback for legacy manifests without explicit `assertions`:
@@ -932,7 +986,7 @@ export function evaluateSandboxAssertions(
     ];
   }
 
-  const balanced = hasBalancedDelimiters(trimmed);
+  const balanced = hasBalancedDelimiters(stripCodeComments(trimmed, runtime));
   return [
     {
       id: "syntax-structure",
@@ -957,4 +1011,46 @@ export function evaluateSandboxAssertions(
       durationMs: elapsed(),
     },
   ];
+}
+
+/**
+ * Evaluates an ExerciseSet item's visible + hidden test suites.
+ * Batches all `py-eval` specs across both suites into a single Pyodide worker round-trip.
+ */
+export async function evaluateExerciseAssertions(
+  runtime: FaultSandboxRuntime,
+  code: string,
+  starterCode: string,
+  visibleTests: FaultAssertionSpec[],
+  hiddenTests: FaultAssertionSpec[] = [],
+): Promise<ExerciseRunOutcome> {
+  const combined = [...visibleTests, ...hiddenTests];
+  const allResults = await evaluateSandboxAssertions(
+    runtime,
+    code,
+    starterCode,
+    combined,
+  );
+
+  // If pre-flight check (invalid JSON or unbalanced delimiters) short-circuited
+  // before evaluating individual specs, surface that single error under visible.
+  if (allResults.length < combined.length) {
+    return {
+      visible: allResults,
+      hidden: hiddenTests.map((t) => ({
+        id: t.id,
+        label: t.label,
+        passed: false,
+        message: "Fix syntax error above before hidden edge cases can run.",
+      })),
+    };
+  }
+
+  // `json-payload` prepends a synthetic `json-valid` assertion at index 0.
+  const offset = runtime === "json-payload" ? 1 : 0;
+  const visibleEnd = offset + visibleTests.length;
+  return {
+    visible: allResults.slice(0, visibleEnd),
+    hidden: allResults.slice(visibleEnd),
+  };
 }

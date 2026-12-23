@@ -3,6 +3,8 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import {
   CodeSnippet,
+  DesignDrill,
+  ExerciseSet,
   FaultSandbox,
   InlineFormattedText,
   ParameterBar,
@@ -10,6 +12,8 @@ import {
   RetrievalGate,
   ScrubbableNumber,
   SimulationFrame,
+  WorkedExampleStepper,
+  evaluateEstimatorExpression,
   tokenizeCode,
   type FaultSandboxState,
   type RetrievalGateState,
@@ -473,5 +477,213 @@ describe("@atelier/ui-primitives", () => {
     // Chart labels ("MERCURY", "2.53") are NOT tokenized as code
     expect(svgTexts[4]?.querySelectorAll("tspan").length).toBe(0);
     expect(svgTexts[5]?.querySelectorAll("tspan").length).toBe(0);
+  });
+
+  it("WorkedExampleStepper steps via buttons and arrow keys, syncing code highlights and state diffs", () => {
+    const { container } = render(
+      <WorkedExampleStepper
+        title="Binary Search Trace"
+        language="python"
+        code={"lo, hi = 0, len(a) - 1\nmid = (lo + hi) // 2\nreturn mid"}
+        steps={[
+          {
+            title: "Initialize bounds",
+            explanation: "Set `lo = 0` and `hi = 7`.",
+            highlightLines: [1],
+            annotations: { "1": "start" },
+            stateRows: [{ Var: "lo", Val: "0" }, { Var: "hi", Val: "7" }],
+          },
+          {
+            title: "Compute midpoint",
+            explanation: "Evaluate `mid = 3`.",
+            highlightLines: [2],
+            annotations: { "2": "mid=3" },
+            stateRows: [{ Var: "lo", Val: "4" }, { Var: "hi", Val: "7" }],
+            callout: "Invariant: target remains inside [lo, hi].",
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("Step 1 / 2")).toBeInTheDocument();
+    expect(screen.getByText("start")).toBeInTheDocument();
+
+    const section = screen.getByLabelText("Worked example: Binary Search Trace");
+    fireEvent.keyDown(section, { key: "ArrowRight" });
+    expect(screen.getByText("Step 2 / 2")).toBeInTheDocument();
+    expect(screen.getByText("mid=3")).toBeInTheDocument();
+    expect(screen.getByText(/Invariant: target remains/)).toBeInTheDocument();
+    // `lo` mutated from 0 -> 4 so its cell is highlighted as changed
+    const changedCells = Array.from(
+      container.querySelectorAll('td[data-changed="true"]'),
+    ).map((td) => td.textContent);
+    expect(changedCells).toEqual(["4"]);
+
+    fireEvent.keyDown(section, { key: "ArrowLeft" });
+    expect(screen.getByText("Step 1 / 2")).toBeInTheDocument();
+  });
+
+  it("ExerciseSet runs visible + hidden suites, tracks solved count, gates reference diff, and hooks variation requests", async () => {
+    const onRequestVariation = vi.fn();
+    render(
+      <ExerciseSet
+        title="Heap Drills"
+        onRequestVariation={onRequestVariation}
+        exercises={[
+          {
+            id: "ex-1",
+            title: "Top-K Warmup",
+            difficulty: "warmup",
+            runtime: "typescript",
+            prompt: "Return `k` largest elements.",
+            starterCode: "export const topK = () => [];",
+            visibleTestCount: 1,
+            hiddenTestCount: 1,
+            complexityHint: "O(n log k)",
+            hintLadder: ["Use a min-heap of size k."],
+            referenceSolution: "export const topK = (a: number[], k: number) => a.slice(0, k);",
+          },
+          {
+            id: "ex-2",
+            title: "Tie-Breaking Twist",
+            difficulty: "interview-twist",
+            runtime: "python-pyodide",
+            prompt: "Break ties lexicographically.",
+            starterCode: "def solve(): return []",
+            visibleTestCount: 1,
+            hiddenTestCount: 0,
+            hintLadder: ["Sort tuple (-freq, key)."],
+          },
+        ]}
+        runExercise={(_id, code) => ({
+          visible: [
+            {
+              id: "v1",
+              label: "Basic case",
+              passed: code.includes("slice"),
+              message: code.includes("slice") ? "Passed" : "Missing slice",
+            },
+          ],
+          hidden: [
+            {
+              id: "h1",
+              label: "Empty input edge case",
+              passed: code.includes("slice"),
+              message: code.includes("slice") ? "Passed" : "Failed on empty",
+            },
+          ],
+        })}
+      />,
+    );
+
+    expect(screen.getByText("0 / 2 SOLVED")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Compare Reference" })).not.toBeInTheDocument();
+
+    // Failing run expands hidden failure details automatically
+    fireEvent.click(screen.getByRole("button", { name: "Run Tests" }));
+    expect(await screen.findByText("0 / 2 PASSED")).toBeInTheDocument();
+    expect(screen.getByText("Empty input edge case")).toBeInTheDocument();
+
+    // Reveal the single hint -> unlocks Compare Reference diff
+    fireEvent.click(screen.getByRole("button", { name: "Reveal Hint 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Compare Reference" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply Reference" }));
+    fireEvent.click(screen.getByRole("button", { name: "Run Tests" }));
+    expect(await screen.findByText("1 / 2 SOLVED")).toBeInTheDocument();
+
+    // Switch tab & request variation
+    fireEvent.click(screen.getByRole("tab", { name: /Tie-Breaking Twist/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Generate 1 more variation" }));
+    expect(onRequestVariation).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "ex-2", difficulty: "interview-twist" }),
+    );
+  });
+
+  it("evaluateEstimatorExpression evaluates safe math and rejects invalid input", () => {
+    expect(
+      evaluateEstimatorExpression("(qps * 86400 * kb) / (1024^2)", {
+        qps: 1000,
+        kb: 2,
+      }),
+    ).toBeCloseTo((1000 * 86400 * 2) / (1024 * 1024), 6);
+    expect(evaluateEstimatorExpression("ceil(max(2, log2(1024)) / 3)", {})).toBe(4);
+    expect(evaluateEstimatorExpression("2 ^ 3 ^ 2", {})).toBe(512);
+    expect(evaluateEstimatorExpression("unknown_var + 1", {})).toBeNull();
+    expect(evaluateEstimatorExpression("1 / 0", {})).toBeNull();
+    expect(evaluateEstimatorExpression("window.alert(1)", {})).toBeNull();
+  });
+
+  it("DesignDrill updates chained estimator formulas with sanity bounds and reveals decision matrix trade-offs", () => {
+    render(
+      <DesignDrill
+        title="Cache Sizing Drill"
+        scenario="Size an L1 Redis cache under a 16 GB RAM envelope."
+        estimator={{
+          inputs: [
+            { id: "items_m", label: "Keys (M)", default: 5, min: 1, max: 30, step: 5, unit: "M" },
+            { id: "bytes", label: "Bytes / key", default: 1024, min: 512, max: 4096, step: 512, unit: "B" },
+          ],
+          formulas: [
+            {
+              id: "gb",
+              label: "Total RAM",
+              expression: "(items_m * 1e6 * bytes) / 1e9",
+              unit: "GB",
+              precision: 1,
+              minExpected: 2,
+              maxExpected: 16,
+            },
+            {
+              id: "shards",
+              label: "16 GB Shards",
+              expression: "ceil(gb / 16)",
+              precision: 0,
+            },
+          ],
+        }}
+        decisionCards={[
+          {
+            id: "eviction",
+            prompt: "Choose eviction policy under hot-key skew.",
+            options: [
+              {
+                id: "lfu",
+                label: "allkeys-lfu",
+                tradeOffs: "Retains hot working set during scans.",
+                failureModes: "Stale hot keys linger if decay is too slow.",
+                latencyImpact: "<1 ms p99",
+                costImpact: "No extra RAM",
+                recommended: true,
+              },
+              {
+                id: "random",
+                label: "allkeys-random",
+                tradeOffs: "Zero tracking overhead.",
+                failureModes: "Evicts hot keys and spikes origin DB load.",
+                latencyImpact: "+40 ms origin misses",
+                costImpact: "Higher DB read tier",
+                recommended: false,
+              },
+            ],
+          },
+        ]}
+      />,
+    );
+
+    // Default: 5M * 1024B = 5.12 GB -> IN RANGE
+    expect(screen.getByText("IN RANGE")).toBeInTheDocument();
+
+    // Scrub Keys (M) up via Shift+ArrowUp (5 + 50 -> clamped to 30M => 30.7 GB -> OVER BOUND)
+    const keysScrub = screen.getByRole("spinbutton", { name: "Keys (M)" });
+    fireEvent.keyDown(keysScrub, { key: "ArrowUp", shiftKey: true });
+    expect(screen.getByText("OVER BOUND")).toBeInTheDocument();
+
+    // Select decision option & open full comparison matrix
+    fireEvent.click(screen.getByRole("button", { name: /allkeys-lfu/i }));
+    expect(screen.getByText("RECOMMENDED ARCHITECTURE")).toBeInTheDocument();
+    expect(screen.getByText("1 / 1 DECISIONS")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Compare All Options" }));
+    expect(screen.getByText("Evicts hot keys and spikes origin DB load.")).toBeInTheDocument();
   });
 });

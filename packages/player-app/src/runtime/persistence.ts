@@ -3,7 +3,12 @@ import {
   type DesignStudio,
   type LessonBlock,
 } from "@atelier/schema";
-import type { FaultSandboxState, RetrievalGateState } from "@atelier/ui-primitives";
+import type {
+  DesignDrillState,
+  ExerciseSetState,
+  FaultSandboxState,
+  RetrievalGateState,
+} from "@atelier/ui-primitives";
 import type { SpacedReviewItem } from "./spacedReview";
 
 export type NodeMasteryStatus =
@@ -61,6 +66,9 @@ export interface PersistedCourseState {
   retrievalGates: Record<string, RetrievalGateState>;
   sandboxDrafts: Record<string, FaultSandboxState>;
   feynmanDrafts: Record<string, FeynmanBlockState>;
+  workedExampleSteps: Record<string, number>;
+  exerciseSets: Record<string, ExerciseSetState>;
+  designDrills: Record<string, DesignDrillState>;
   capstone: CapstoneProgress;
   spacedReviews: Record<string, SpacedReviewItem>;
   /** Books only: the chapter that was open last. */
@@ -98,6 +106,9 @@ export function createEmptyCourseState(slug: string): PersistedCourseState {
     retrievalGates: {},
     sandboxDrafts: {},
     feynmanDrafts: {},
+    workedExampleSteps: {},
+    exerciseSets: {},
+    designDrills: {},
     capstone: {
       checkedRubricIndices: [],
       notes: "",
@@ -176,6 +187,9 @@ export function normalizeCourseState(
     retrievalGates: { ...(record.retrievalGates ?? {}) },
     sandboxDrafts: { ...(record.sandboxDrafts ?? {}) },
     feynmanDrafts: { ...(record.feynmanDrafts ?? {}) },
+    workedExampleSteps: { ...(record.workedExampleSteps ?? {}) },
+    exerciseSets: { ...(record.exerciseSets ?? {}) },
+    designDrills: { ...(record.designDrills ?? {}) },
     capstone: {
       ...base.capstone,
       ...(record.capstone ?? {}),

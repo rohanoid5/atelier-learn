@@ -8,8 +8,22 @@ import React, {
   useRef,
   useState,
 } from "react";
-import type { CourseManifest, DesignStudio, WidgetParamSpec } from "@atelier/schema";
-import type { FaultSandboxState, RetrievalGateState } from "@atelier/ui-primitives";
+import type {
+  CourseManifest,
+  DesignStudio,
+  ExerciseItem,
+  EstimatorInput,
+  WidgetParamSpec,
+} from "@atelier/schema";
+import {
+  createDefaultDesignDrillState,
+  createDefaultExerciseItemState,
+  isExerciseItemSolved,
+  type DesignDrillState,
+  type ExerciseSetState,
+  type FaultSandboxState,
+  type RetrievalGateState,
+} from "@atelier/ui-primitives";
 import { readUrlStudioParam, useDesignSystem } from "../design-system";
 import { getCurrentSearchParams } from "../platform/router";
 import { getStorageAdapter } from "../platform/storage";
@@ -148,6 +162,48 @@ function computeAutoMastery(
       ) {
         passedGates += 1;
       }
+    } else if (block.kind === "worked-example") {
+      const stepIdx = state.workedExampleSteps[key];
+      if (stepIdx !== undefined && stepIdx > 0) touched = true;
+    } else if (block.kind === "exercise-set") {
+      requiredGates += 1;
+      const setState = state.exerciseSets[key];
+      if (setState) {
+        const anyTouched = block.exercises.some((ex) => {
+          const item = setState.items[ex.id];
+          return Boolean(
+            item && (item.runCount > 0 || item.code !== ex.starterCode),
+          );
+        });
+        if (anyTouched) touched = true;
+        const allSolved = block.exercises.every((ex) =>
+          isExerciseItemSolved(setState.items[ex.id]),
+        );
+        if (allSolved) passedGates += 1;
+      }
+    } else if (block.kind === "design-drill") {
+      const drillState = state.designDrills[key];
+      if (drillState) {
+        const anyDecision = Object.keys(drillState.selectedOptions).length > 0;
+        const anyInputChanged = Boolean(
+          block.estimator?.inputs.some(
+            (inp) =>
+              drillState.inputValues[inp.id] !== undefined &&
+              drillState.inputValues[inp.id] !== inp.default,
+          ),
+        );
+        if (anyDecision || anyInputChanged) touched = true;
+      }
+      if (block.decisionCards.length > 0) {
+        requiredGates += 1;
+        const allAnswered = Boolean(
+          drillState &&
+            block.decisionCards.every((card) =>
+              Boolean(drillState.selectedOptions[card.id]),
+            ),
+        );
+        if (allAnswered) passedGates += 1;
+      }
     }
   });
 
@@ -235,6 +291,33 @@ interface CourseRuntimeContextValue {
     blockKey: string,
     next: FeynmanBlockState,
   ) => void;
+  getWorkedExampleStep: (blockKey: string) => number;
+  setWorkedExampleStep: (
+    nodeId: string,
+    blockKey: string,
+    stepIndex: number,
+  ) => void;
+  getExerciseSetState: (
+    blockKey: string,
+    exercises: ExerciseItem[],
+  ) => ExerciseSetState;
+  setExerciseSetState: (
+    nodeId: string,
+    blockKey: string,
+    next: ExerciseSetState,
+  ) => void;
+  getDesignDrillState: (
+    blockKey: string,
+    inputs: EstimatorInput[],
+  ) => DesignDrillState;
+  setDesignDrillState: (
+    nodeId: string,
+    blockKey: string,
+    next: DesignDrillState,
+  ) => void;
+  pendingTutorPrompt: string | null;
+  requestTutorPrompt: (prompt: string) => void;
+  clearTutorPrompt: () => void;
   getNodeMastery: (nodeId: string) => NodeMasteryStatus;
   toggleNodeMastered: (nodeId: string) => void;
   calibrationOpen: boolean;
@@ -315,6 +398,9 @@ export function CourseRuntimeProvider({
     return needsCalibration(manifest, calibrationFor(initial, chapterId));
   });
   const [suggestion, setSuggestion] = useState<StudioAdaptationSuggestion | null>(
+    null,
+  );
+  const [pendingTutorPrompt, setPendingTutorPrompt] = useState<string | null>(
     null,
   );
   const dismissedActivitiesRef = useRef<Set<CourseActivitySignal>>(new Set());
@@ -721,6 +807,95 @@ export function CourseRuntimeProvider({
     [mutateState, withMasterySync],
   );
 
+  const getWorkedExampleStep = useCallback(
+    (blockKey: string): number => state.workedExampleSteps[blockKey] ?? 0,
+    [state.workedExampleSteps],
+  );
+
+  const setWorkedExampleStep = useCallback(
+    (nodeId: string, blockKey: string, stepIndex: number) => {
+      mutateState((prev) =>
+        withMasterySync(nodeId, {
+          ...prev,
+          workedExampleSteps: {
+            ...prev.workedExampleSteps,
+            [blockKey]: stepIndex,
+          },
+        }),
+      );
+    },
+    [mutateState, withMasterySync],
+  );
+
+  const getExerciseSetState = useCallback(
+    (blockKey: string, exercises: ExerciseItem[]): ExerciseSetState => {
+      const saved = state.exerciseSets[blockKey];
+      const items: ExerciseSetState["items"] = {};
+      for (const ex of exercises) {
+        items[ex.id] =
+          saved?.items[ex.id] ?? createDefaultExerciseItemState(ex.starterCode);
+      }
+      const activeId =
+        saved?.activeExerciseId && items[saved.activeExerciseId]
+          ? saved.activeExerciseId
+          : (exercises[0]?.id ?? "");
+      return { activeExerciseId: activeId, items };
+    },
+    [state.exerciseSets],
+  );
+
+  const setExerciseSetState = useCallback(
+    (nodeId: string, blockKey: string, next: ExerciseSetState) => {
+      mutateState((prev) =>
+        withMasterySync(nodeId, {
+          ...prev,
+          exerciseSets: {
+            ...prev.exerciseSets,
+            [blockKey]: next,
+          },
+        }),
+      );
+    },
+    [mutateState, withMasterySync],
+  );
+
+  const getDesignDrillState = useCallback(
+    (blockKey: string, inputs: EstimatorInput[]): DesignDrillState => {
+      const saved = state.designDrills[blockKey];
+      const base = createDefaultDesignDrillState(inputs);
+      if (!saved) return base;
+      return {
+        inputValues: { ...base.inputValues, ...saved.inputValues },
+        selectedOptions: { ...saved.selectedOptions },
+        comparedCards: { ...saved.comparedCards },
+      };
+    },
+    [state.designDrills],
+  );
+
+  const setDesignDrillState = useCallback(
+    (nodeId: string, blockKey: string, next: DesignDrillState) => {
+      mutateState((prev) =>
+        withMasterySync(nodeId, {
+          ...prev,
+          designDrills: {
+            ...prev.designDrills,
+            [blockKey]: next,
+          },
+        }),
+      );
+    },
+    [mutateState, withMasterySync],
+  );
+
+  const requestTutorPrompt = useCallback((prompt: string) => {
+    setPendingTutorPrompt(prompt);
+  }, []);
+
+  const clearTutorPrompt = useCallback(() => {
+    setPendingTutorPrompt(null);
+  }, []);
+
   const getNodeMastery = useCallback(
     (nodeId: string): NodeMasteryStatus => {
       const node = nodeMap.get(nodeId);
@@ -935,6 +1110,15 @@ export function CourseRuntimeProvider({
       setSandboxState,
       getFeynmanState,
       setFeynmanState,
+      getWorkedExampleStep,
+      setWorkedExampleStep,
+      getExerciseSetState,
+      setExerciseSetState,
+      getDesignDrillState,
+      setDesignDrillState,
+      pendingTutorPrompt,
+      requestTutorPrompt,
+      clearTutorPrompt,
       getNodeMastery,
       toggleNodeMastered,
       calibrationOpen,
@@ -961,8 +1145,11 @@ export function CourseRuntimeProvider({
       availableDays,
       calibrationOpen,
       chapterId,
+      clearTutorPrompt,
       dismissSuggestion,
       dueReviewCount,
+      getDesignDrillState,
+      getExerciseSetState,
       getFeynmanState,
       getNodeInitialParams,
       getNodeMastery,
@@ -970,19 +1157,25 @@ export function CourseRuntimeProvider({
       getNodeParams,
       getRetrievalState,
       getSandboxState,
+      getWorkedExampleStep,
       manifest,
+      pendingTutorPrompt,
       prunedCount,
       recordReviewOutcome,
+      requestTutorPrompt,
       resetNodeParams,
       reviewQueue,
       setActiveNodeId,
       setAutoAdaptStudio,
       setCapstoneNotes,
+      setDesignDrillState,
+      setExerciseSetState,
       setFeynmanState,
       setNodeParam,
       setRetrievalState,
       setSandboxState,
       setShowPrunedNodes,
+      setWorkedExampleStep,
       signalActivity,
       skipCalibration,
       state,

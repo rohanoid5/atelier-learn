@@ -242,6 +242,121 @@ pub enum FaultAssertionSpec {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         failure_message: Option<String>,
     },
+    #[serde(rename_all = "camelCase")]
+    PyEval {
+        id: String,
+        label: String,
+        test_code: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failure_message: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkedExampleStep {
+    pub title: String,
+    pub explanation: String,
+    #[serde(default)]
+    pub highlight_lines: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub annotations: Option<HashMap<String, String>>,
+    #[serde(default)]
+    pub state_rows: Vec<HashMap<String, String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub callout: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ExerciseDifficulty {
+    Warmup,
+    Core,
+    EdgeCase,
+    InterviewTwist,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExerciseItem {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub difficulty: ExerciseDifficulty,
+    pub runtime: SandboxRuntime,
+    pub prompt: String,
+    pub starter_code: String,
+    pub visible_tests: Vec<FaultAssertionSpec>,
+    #[serde(default)]
+    pub hidden_tests: Vec<FaultAssertionSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub complexity_hint: Option<String>,
+    pub hint_ladder: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference_solution: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EstimatorInput {
+    pub id: String,
+    pub label: String,
+    pub default: f64,
+    pub min: f64,
+    pub max: f64,
+    #[serde(default = "default_step")]
+    pub step: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub precision: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EstimatorFormula {
+    pub id: String,
+    pub label: String,
+    pub expression: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub precision: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_expected: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_expected: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DesignEstimator {
+    pub inputs: Vec<EstimatorInput>,
+    pub formulas: Vec<EstimatorFormula>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DesignDecisionOption {
+    pub id: String,
+    pub label: String,
+    pub trade_offs: String,
+    pub failure_modes: String,
+    pub latency_impact: String,
+    pub cost_impact: String,
+    pub recommended: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rationale: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DesignDecisionCard {
+    pub id: String,
+    pub prompt: String,
+    pub options: Vec<DesignDecisionOption>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -290,6 +405,35 @@ pub enum LessonBlock {
         opening_challenge: String,
         edge_case_probes: Vec<String>,
         rubric_key_points: Vec<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    WorkedExample {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mode_origin: Option<LearningModeId>,
+        title: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        language: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<String>,
+        steps: Vec<WorkedExampleStep>,
+    },
+    #[serde(rename_all = "camelCase")]
+    ExerciseSet {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mode_origin: Option<LearningModeId>,
+        title: String,
+        exercises: Vec<ExerciseItem>,
+    },
+    #[serde(rename_all = "camelCase")]
+    DesignDrill {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mode_origin: Option<LearningModeId>,
+        title: String,
+        scenario: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        estimator: Option<DesignEstimator>,
+        #[serde(default)]
+        decision_cards: Vec<DesignDecisionCard>,
     },
 }
 
@@ -485,6 +629,15 @@ fn is_valid_widget_ident(name: &str) -> bool {
     };
     first.is_ascii_alphabetic()
         && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+fn is_valid_formula_ident(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == b'_')
+        && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 fn detect_prerequisite_cycle(nodes: &[ConceptNode]) -> Option<Vec<String>> {
@@ -687,6 +840,141 @@ fn validate_nodes(
                             "{label}: node \"{}\" block[{idx}] feynman-challenger must have at least 2 rubricKeyPoints",
                             node.id
                         ));
+                    }
+                }
+                LessonBlock::WorkedExample { title, steps, .. } => {
+                    if title.trim().is_empty() {
+                        errors.push(format!(
+                            "{label}: node \"{}\" block[{idx}] worked-example title must not be empty",
+                            node.id
+                        ));
+                    }
+                    if steps.is_empty() {
+                        errors.push(format!(
+                            "{label}: node \"{}\" block[{idx}] worked-example must have at least 1 step",
+                            node.id
+                        ));
+                    }
+                    for (step_idx, step) in steps.iter().enumerate() {
+                        if step.title.trim().is_empty() || step.explanation.trim().is_empty() {
+                            errors.push(format!(
+                                "{label}: node \"{}\" block[{idx}] worked-example step[{step_idx}] title and explanation must not be empty",
+                                node.id
+                            ));
+                        }
+                        if step.highlight_lines.iter().any(|&line| line < 1) {
+                            errors.push(format!(
+                                "{label}: node \"{}\" block[{idx}] worked-example step[{step_idx}] highlightLines must be >= 1",
+                                node.id
+                            ));
+                        }
+                    }
+                }
+                LessonBlock::ExerciseSet {
+                    title, exercises, ..
+                } => {
+                    if title.trim().is_empty() {
+                        errors.push(format!(
+                            "{label}: node \"{}\" block[{idx}] exercise-set title must not be empty",
+                            node.id
+                        ));
+                    }
+                    if exercises.is_empty() {
+                        errors.push(format!(
+                            "{label}: node \"{}\" block[{idx}] exercise-set must have at least 1 exercise",
+                            node.id
+                        ));
+                    }
+                    let mut seen_ex = HashSet::new();
+                    for ex in exercises {
+                        if !seen_ex.insert(ex.id.as_str()) {
+                            errors.push(format!(
+                                "{label}: node \"{}\" block[{idx}] duplicate exercise id \"{}\"",
+                                node.id, ex.id
+                            ));
+                        }
+                        if ex.visible_tests.is_empty() {
+                            errors.push(format!(
+                                "{label}: node \"{}\" block[{idx}] exercise \"{}\" must have at least 1 visible test",
+                                node.id, ex.id
+                            ));
+                        }
+                        if !(1..=3).contains(&ex.hint_ladder.len()) {
+                            errors.push(format!(
+                                "{label}: node \"{}\" block[{idx}] exercise \"{}\" hintLadder must have 1..=3 items",
+                                node.id, ex.id
+                            ));
+                        }
+                    }
+                }
+                LessonBlock::DesignDrill {
+                    title,
+                    scenario,
+                    estimator,
+                    decision_cards,
+                    ..
+                } => {
+                    if title.trim().is_empty() || scenario.trim().is_empty() {
+                        errors.push(format!(
+                            "{label}: node \"{}\" block[{idx}] design-drill title and scenario must not be empty",
+                            node.id
+                        ));
+                    }
+                    if estimator.is_none() && decision_cards.is_empty() {
+                        errors.push(format!(
+                            "{label}: node \"{}\" block[{idx}] design-drill must include an estimator or at least 1 decisionCard",
+                            node.id
+                        ));
+                    }
+                    if let Some(est) = estimator {
+                        if est.inputs.is_empty() || est.formulas.is_empty() {
+                            errors.push(format!(
+                                "{label}: node \"{}\" block[{idx}] design-drill estimator requires at least 1 input and 1 formula",
+                                node.id
+                            ));
+                        }
+                        for inp in &est.inputs {
+                            if !is_valid_formula_ident(&inp.id) {
+                                errors.push(format!(
+                                    "{label}: node \"{}\" block[{idx}] estimator input id \"{}\" must be a valid identifier",
+                                    node.id, inp.id
+                                ));
+                            }
+                            if inp.min > inp.max {
+                                errors.push(format!(
+                                    "{label}: node \"{}\" block[{idx}] estimator input \"{}\" min must be <= max",
+                                    node.id, inp.id
+                                ));
+                            }
+                            if inp.default < inp.min || inp.default > inp.max {
+                                errors.push(format!(
+                                    "{label}: node \"{}\" block[{idx}] estimator input \"{}\" default must be within [min, max]",
+                                    node.id, inp.id
+                                ));
+                            }
+                            if inp.step <= 0.0 {
+                                errors.push(format!(
+                                    "{label}: node \"{}\" block[{idx}] estimator input \"{}\" step must be > 0",
+                                    node.id, inp.id
+                                ));
+                            }
+                        }
+                        for formula in &est.formulas {
+                            if !is_valid_formula_ident(&formula.id) {
+                                errors.push(format!(
+                                    "{label}: node \"{}\" block[{idx}] estimator formula id \"{}\" must be a valid identifier",
+                                    node.id, formula.id
+                                ));
+                            }
+                        }
+                    }
+                    for card in decision_cards {
+                        if card.options.len() < 2 {
+                            errors.push(format!(
+                                "{label}: node \"{}\" block[{idx}] decisionCard \"{}\" must have at least 2 options",
+                                node.id, card.id
+                            ));
+                        }
                     }
                 }
             }
@@ -1216,5 +1504,152 @@ mod tests {
         assert!(errors.contains("\"ch-03-hybrid-ranking\" must be an earlier chapter"));
         assert!(errors.contains("\"../escape\" must be lowercase kebab-case"));
         assert!(errors.contains("unknown chapter \"ch-99\""));
+    }
+
+    #[test]
+    fn validates_phase_b_book_blocks_and_reports_invalid_constraints() {
+        let valid_json = serde_json::json!([
+            {
+                "kind": "worked-example",
+                "title": "Two-Pointer Trace",
+                "language": "python",
+                "code": "lo, hi = 0, len(a) - 1",
+                "steps": [
+                    {
+                        "title": "Init",
+                        "explanation": "Set pointers",
+                        "highlightLines": [1],
+                        "annotations": { "1": "bounds" },
+                        "stateRows": [{ "lo": "0", "hi": "5" }],
+                        "callout": "Monotonic invariant"
+                    }
+                ]
+            },
+            {
+                "kind": "exercise-set",
+                "title": "RRF Drills",
+                "exercises": [
+                    {
+                        "id": "rrf-core",
+                        "difficulty": "core",
+                        "runtime": "python-pyodide",
+                        "prompt": "Compute RRF score",
+                        "starterCode": "def rrf(ranks): return 0",
+                        "visibleTests": [
+                            {
+                                "id": "t1",
+                                "label": "Basic",
+                                "kind": "py-eval",
+                                "testCode": "assert rrf([1]) > 0"
+                            }
+                        ],
+                        "hiddenTests": [],
+                        "hintLadder": ["Sum 1/(60+r)"]
+                    }
+                ]
+            },
+            {
+                "kind": "design-drill",
+                "title": "Vector Index Sizing",
+                "scenario": "Size 10M vectors",
+                "estimator": {
+                    "inputs": [
+                        { "id": "chunks_m", "label": "Chunks", "default": 10, "min": 1, "max": 50, "step": 1 }
+                    ],
+                    "formulas": [
+                        { "id": "ram_gb", "label": "RAM", "expression": "chunks_m * 2.5", "minExpected": 5, "maxExpected": 64 }
+                    ]
+                },
+                "decisionCards": [
+                    {
+                        "id": "c1",
+                        "prompt": "Quantization?",
+                        "options": [
+                            {
+                                "id": "fp16",
+                                "label": "FP16",
+                                "tradeOffs": "Half RAM",
+                                "failureModes": "Build pause",
+                                "latencyImpact": "10ms",
+                                "costImpact": "1 node",
+                                "recommended": true
+                            },
+                            {
+                                "id": "fp32",
+                                "label": "FP32",
+                                "tradeOffs": "Exact",
+                                "failureModes": "OOM",
+                                "latencyImpact": "15ms",
+                                "costImpact": "2 nodes",
+                                "recommended": false
+                            }
+                        ]
+                    }
+                ]
+            }
+        ]);
+
+        let blocks: Vec<LessonBlock> =
+            serde_json::from_value(valid_json).expect("deserialize valid Phase B blocks");
+        let node = ConceptNode {
+            id: "phase-b-node".to_string(),
+            title: "Phase B Node".to_string(),
+            day_index: 1,
+            estimated_minutes: 20,
+            prerequisites: vec![],
+            pruned_by_time_budget: false,
+            prune_reason: None,
+            active_modes: vec![LearningModeId::Explorable],
+            position: NodePosition { x: 0.0, y: 0.0 },
+            blocks,
+        };
+        assert!(validate_nodes("test", &[node], &[], &[]).is_empty());
+
+        // Now verify semantic rejections
+        let bad_blocks: Vec<LessonBlock> = serde_json::from_value(serde_json::json!([
+            {
+                "kind": "worked-example",
+                "title": "Empty",
+                "steps": []
+            },
+            {
+                "kind": "design-drill",
+                "title": "Missing body",
+                "scenario": "No estimator or cards",
+                "decisionCards": []
+            },
+            {
+                "kind": "design-drill",
+                "title": "Bad bounds",
+                "scenario": "Default out of range",
+                "estimator": {
+                    "inputs": [
+                        { "id": "bad-id", "label": "X", "default": 100, "min": 1, "max": 10, "step": 1 }
+                    ],
+                    "formulas": [
+                        { "id": "ok_id", "label": "Y", "expression": "1" }
+                    ]
+                },
+                "decisionCards": []
+            }
+        ]))
+        .expect("deserialize invalid Phase B blocks");
+        let bad_node = ConceptNode {
+            id: "bad-node".to_string(),
+            title: "Bad Node".to_string(),
+            day_index: 1,
+            estimated_minutes: 15,
+            prerequisites: vec![],
+            pruned_by_time_budget: false,
+            prune_reason: None,
+            active_modes: vec![LearningModeId::Explorable],
+            position: NodePosition { x: 0.0, y: 0.0 },
+            blocks: bad_blocks,
+        };
+        let errs = validate_nodes("test", &[bad_node], &[], &[]).join("\n");
+        assert!(errs.contains("worked-example must have at least 1 step"));
+        assert!(errs.contains("must include an estimator or at least 1 decisionCard"));
+        assert!(errs.contains("must be a valid identifier"));
+        assert!(errs.contains("default must be within [min, max]"));
     }
 }

@@ -105,6 +105,18 @@ export function buildNodeTutorContext(
         proseParagraphs.push(
           `Sandbox invariant (${block.scenarioTitle}): ${block.assertionsDescription}`,
         );
+      } else if (block.kind === "worked-example") {
+        proseParagraphs.push(
+          `Worked example (${block.title}): ${block.steps.map((s) => `${s.title} — ${s.explanation}`).join(" ")}`,
+        );
+      } else if (block.kind === "exercise-set") {
+        proseParagraphs.push(
+          `Exercise bank (${block.title}): ${block.exercises.map((ex) => `[${ex.difficulty}] ${ex.prompt}`).join(" ")}`,
+        );
+      } else if (block.kind === "design-drill") {
+        proseParagraphs.push(
+          `Design drill (${block.title}): ${block.scenario}`,
+        );
       }
     }
   }

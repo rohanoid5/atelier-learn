@@ -103,9 +103,9 @@ describe("@atelier/player-app", () => {
 
     // Spatial filter chips narrow visible matches cleanly
     fireEvent.click(screen.getByRole("button", { name: "Mastered" }));
-    expect(screen.getByText(/NODES 00\/04/)).toBeInTheDocument();
+    expect(screen.getByText(/NODES 00\/05/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "All" }));
-    expect(screen.getByText(/NODES 04\/04/)).toBeInTheDocument();
+    expect(screen.getByText(/NODES 05\/05/)).toBeInTheDocument();
   });
 
   describe("study studio intake", () => {

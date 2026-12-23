@@ -35,6 +35,6 @@ Books compile in two separate steps. Never compile a whole book at once, and nev
 **Compile one chapter** (when asked to compile chapter `<chapterId>` of `book.json`):
 
 1. Read that chapter's outline and, if present, `chapters/<chapterId>/learner-context.json`. Open with retrieval on its `weakSpots`, confront its `misconceptions`, skip its `masteredConcepts`, and match its `explanationDepth`.
-2. Follow steps 2, 4, and 5 above, writing only `chapters/<chapterId>/manifest.json` (`ChapterManifestSchema`) and `chapters/<chapterId>/widgets/*.tsx`. Add `chapterSources` to the book's sources.
+2. Follow steps 2 and 4 above, writing only `chapters/<chapterId>/manifest.json` (`ChapterManifestSchema`) and `chapters/<chapterId>/widgets/*.tsx` (scoped to `plannedVisualizers` rather than one widget per lesson). Add `chapterSources` to the book's sources.
 3. Create one unpruned node per lesson outline, reusing its `id` exactly. Prerequisites stay within the chapter, `dayIndex` restarts at 1, and node ids never contain `::`.
-4. Set the chapter's `status` to `"ready"` in `book.json`.
+4. When compiling from a CLI coding harness in this repo, run `pnpm check` and set the chapter's `status` to `"ready"` in `book.json`. When compiling inside the Desktop Atelier compiler (`chapters/<chapterId>/`), skip `pnpm check`, `verify-course`, and `book.json` edits—the Desktop host validates with `serde` + `oxc` and updates `book.json` automatically.

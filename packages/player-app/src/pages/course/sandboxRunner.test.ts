@@ -1,8 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import bayesianManifest from "../../../../../courses/bayesian-ab-testing/manifest.json";
 import rateLimitingManifest from "../../../../../courses/distributed-rate-limiting/manifest.json";
 import type { CourseManifest } from "@atelier/schema";
-import { evaluateSandboxAssertions, stripTypeScriptToJs } from "./sandboxRunner";
+import {
+  setPyodideExecutorForTests,
+  type PyodideExecutor,
+} from "./pyodideClient";
+import {
+  evaluateExerciseAssertions,
+  evaluateSandboxAssertions,
+  stripTypeScriptToJs,
+} from "./sandboxRunner";
 
 function extractSandboxes(manifest: CourseManifest) {
   const out: Array<{
@@ -99,5 +107,100 @@ export async function check(c: Client, id: string): Promise<{ ok: boolean }> {
     );
     expect(results).toHaveLength(1);
     expect(results[0]?.passed).toBe(true);
+  });
+});
+
+describe("Python Pyodide & ExerciseSet assertions", () => {
+  afterEach(() => {
+    setPyodideExecutorForTests(null);
+  });
+
+  it("batches py-eval assertions in order, mixes with code-pattern, and ignores apostrophes inside Python # comments", async () => {
+    const mockExecutor = vi.fn<PyodideExecutor>(async (_code, tests) =>
+      tests.map((t) => ({
+        id: t.id,
+        label: t.label,
+        passed: t.id !== "py-edge",
+        message: t.id === "py-edge" ? "Failed on empty list" : "Python assertion passed.",
+        durationMs: 1.2,
+      })),
+    );
+    setPyodideExecutorForTests(mockExecutor);
+
+    const pythonCode = `# don't mutate caller's list\ndef double_all(xs):\n    return [x * 2 for x in xs]`;
+    const outcome = await evaluateExerciseAssertions(
+      "python-pyodide",
+      pythonCode,
+      "def double_all(xs): return []",
+      [
+        {
+          id: "no-global",
+          label: "Uses list comprehension",
+          kind: "code-pattern",
+          pattern: "\\[.*for\\s+.*in",
+        },
+        {
+          id: "py-basic",
+          label: "Doubles [1, 2, 3]",
+          kind: "py-eval",
+          testCode: "assert double_all([1, 2, 3]) == [2, 4, 6]",
+        },
+      ],
+      [
+        {
+          id: "py-edge",
+          label: "Handles empty input",
+          kind: "py-eval",
+          testCode: "assert double_all([]) == []",
+        },
+      ],
+    );
+
+    // Visible + hidden py-eval tests were batched into one worker round-trip
+    expect(mockExecutor).toHaveBeenCalledTimes(1);
+    expect(mockExecutor.mock.calls[0]?.[1].map((t) => t.id)).toEqual([
+      "py-basic",
+      "py-edge",
+    ]);
+    expect(outcome.visible.map((r) => [r.id, r.passed])).toEqual([
+      ["no-global", true],
+      ["py-basic", true],
+    ]);
+    expect(outcome.hidden.map((r) => [r.id, r.passed])).toEqual([
+      ["py-edge", false],
+    ]);
+  });
+
+  it("splits json-payload visible + hidden assertions cleanly accounting for the json-valid prefix", async () => {
+    const outcome = await evaluateExerciseAssertions(
+      "json-payload",
+      '{"maxRetries": 3, "jitter": "full"}',
+      '{"maxRetries": 9}',
+      [
+        {
+          id: "retries",
+          label: "maxRetries <= 3",
+          kind: "json-field",
+          path: "maxRetries",
+          op: "lte",
+          expected: 3,
+        },
+      ],
+      [
+        {
+          id: "jitter",
+          label: "jitter == full",
+          kind: "json-field",
+          path: "jitter",
+          op: "eq",
+          expected: "full",
+        },
+      ],
+    );
+
+    expect(outcome.visible.map((r) => r.id)).toEqual(["json-valid", "retries"]);
+    expect(outcome.hidden.map((r) => r.id)).toEqual(["jitter"]);
+    expect(outcome.visible.every((r) => r.passed)).toBe(true);
+    expect(outcome.hidden.every((r) => r.passed)).toBe(true);
   });
 });

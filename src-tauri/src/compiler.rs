@@ -2129,6 +2129,27 @@ Rules:
     )
 }
 
+const COMPACT_BLOCK_CONTRACT: &str = r#"Inline Schema & Widget Contract (do NOT scan the host repo to rediscover these):
+- ConceptNode: { id, title, dayIndex (>=1), estimatedMinutes (>=5), prerequisites: string[], prunedByTimeBudget?: false, activeModes: ("ultralearning"|"make-it-stick"|"deliberate-practice"|"explorable"|"teach-back"|"bloom-2sigma")[], position: { x, y }, blocks: LessonBlock[] }
+- LessonBlock (discriminated by "kind", deny unknown fields):
+  * prose: { kind, markdown, citationIds: string[] } (supports inline {{scrub:paramName}} tokens)
+  * retrieval-gate: { kind, modeOrigin: "make-it-stick", timing: "pre-test"|"interleaved-check", prompt, options: [{ id, label, diagnosticFeedback }], correctOptionId }
+  * interactive-widget: { kind, modeOrigin: "explorable"|"ultralearning", widgetComponent, caption, initialParams: Record<string, number>, paramSpecs?: Record<string, { min, max, step?, unit?, label?, precision? }> }
+  * fault-sandbox: { kind, modeOrigin: "deliberate-practice"|"ultralearning", runtime: "typescript"|"python-pyodide"|"sql"|"json-payload", scenarioTitle, brokenCode, hintLadder: string[1..3], assertionsDescription, assertions?: FaultAssertionSpec[], referenceSolution? }
+  * feynman-challenger: { kind, modeOrigin: "teach-back", persona, openingChallenge, edgeCaseProbes: string[>=2], rubricKeyPoints: string[>=2] }
+  * worked-example: { kind, modeOrigin?, title, language?, code?, steps: [{ title, explanation, highlightLines?: number[], annotations?: Record<string,string>, stateRows?: Record<string,string>[], callout? }] }
+  * exercise-set: { kind, modeOrigin?, title, exercises: [{ id, title?, difficulty: "warmup"|"core"|"edge-case"|"interview-twist", runtime, prompt, starterCode, visibleTests: FaultAssertionSpec[>=1], hiddenTests?: FaultAssertionSpec[], complexityHint?, hintLadder: string[1..3], referenceSolution? }] }
+  * design-drill: { kind, modeOrigin?, title, scenario, estimator?: { inputs: [{ id, label, default, min, max, step?, unit?, precision? }], formulas: [{ id, label, expression, unit?, precision?, minExpected?, maxExpected?, note? }] }, decisionCards?: [{ id, prompt, options: [{ id, label, tradeOffs, failureModes, latencyImpact, costImpact, recommended, rationale? }] }] }
+- FaultAssertionSpec:
+  * { id, label, kind: "json-field", path, op: "eq"|"neq"|"gt"|"gte"|"lt"|"lte"|"includes"|"matches"|"exists", expected?, failureMessage? }
+  * { id, label, kind: "code-pattern", pattern, flags?, negate?, failureMessage? }
+  * { id, label, kind: "ts-eval"|"py-eval", testCode, failureMessage? }
+- Citations: { id, sourceType: "confluence"|"jira"|"slack"|"github"|"google-doc"|"web"|"paper", title, uri?, timestamp, status: "authoritative"|"superseded-by-newer"|"tribal-override", conflictNote? }
+- CalibrationQuestion: { id, unlocksNodeId, question, options: string[], correctIndex }
+- Widgets (`widgets/<WidgetComponent>.tsx`, `widgets/` already exists):
+  * Named export `export function <WidgetComponent>({ params, setParam, resetParams, initialParams, caption }: { params: Record<string, number>; setParam: (k: string, v: number) => void; resetParams: () => void; initialParams: Record<string, number>; caption: string })`
+  * Import ONLY from `"react"`, `"react/jsx-runtime"`, or `"@atelier/ui-primitives"` (`SimulationFrame`, `ParameterBar`, `ScrubbableNumber`, `CodeSnippet`, `InlineCode`, `InlineFormattedText`, `ProvenancePopover`, `SYNTAX_TOKEN_VAR`, `tokenizeCodeLines`, `renderSyntaxTokens`). Never hardcode hex colors."#;
+
 fn build_chapter_prompt(
     book: &BookBlueprint,
     chapter: &BookChapter,
@@ -2152,12 +2173,20 @@ fn build_chapter_prompt(
         String::new()
     } else {
         format!(
-            "\nReuse or refine these existing files in `widgets/`: {}.\n",
+            "\nExisting widget file(s) already in `widgets/`: {}. Reuse them without rewriting unless needed, inspect their exported names/params briefly, and focus on writing `manifest.json`.\n",
             existing.join(", ")
         )
     };
+    let widget_budget = if chapter.planned_visualizers.is_empty() {
+        "Author 2-3 focused widgets in `widgets/` (do not create a separate widget for every lesson).".to_string()
+    } else {
+        format!(
+            "Author ONLY the {} widget(s) listed in `plannedVisualizers` (do not create extra widgets beyond those).",
+            chapter.planned_visualizers.len()
+        )
+    };
     format!(
-        r#"Compile Chapter {order} of an Interactive Book into `{dir}`. Write `manifest.json` and `widgets/*.tsx` there and nowhere else.
+        r#"Compile Chapter {order} of an Interactive Book into `{dir}`. Write `manifest.json` and `widgets/*.tsx` there and nowhere else (`widgets/` already exists).
 {resume_note}
 Book request:
 ```json
@@ -2185,19 +2214,40 @@ Adapt to the learner:
 
 `manifest.json` must have exactly these top-level keys:
 "version" ("1.0"), "compiledAt", "bookSlug" ("{slug}"), "chapterId" ("{chapter_id}"), "citations", "calibrationQuestions", "nodes".
-There is no "request" or "capstone" key. Nodes use the same ConceptNode and block schema as a sprint course.
+There is no "request" or "capstone" key.
 
-Rules:
+{COMPACT_BLOCK_CONTRACT}
+
+Execution & Budget Rules (critical for fast completion):
+- Do NOT search or inspect the host Atelier repository (`packages/schema`, `packages/ui-primitives`, etc.) — all schema & primitive contracts are inlined above.
+- Do NOT run `pnpm check`, `verify-course`, or edit `book.json` — the Desktop compiler validates with strict `serde` + `oxc` and updates `book.json` automatically once you finish.
+- {widget_budget} For other lessons, use native interactive blocks (`worked-example`, `exercise-set`, `design-drill`, `retrieval-gate`, `fault-sandbox`, `feynman-challenger`).
 - Create one unpruned node for every lesson outline, reusing its `id` exactly. Extra nodes are allowed only for remediation.
 - Node ids must not contain "::". Node prerequisites may only name nodes in this chapter.
-- `dayIndex` counts from 1 within this chapter.
-- Active node minutes must total at most {minutes}.
-- Discover sources in `request.sources` and `chapterSources` strictly read-only, and reconcile stale citations as usual."#,
+- `dayIndex` counts from 1 within this chapter. Active node minutes must total at most {minutes}.
+- Discover read-only sources matching `request.sources` and `chapterSources` quickly (2-4 targeted queries max), reconcile stale citations, write widgets, then write `manifest.json`."#,
         order = chapter.order,
         dir = target_dir.display(),
         slug = book.request.slug,
         chapter_id = chapter.id,
         minutes = chapter.estimated_minutes,
+    )
+}
+
+fn build_chapter_resume_prompt(
+    book: &BookBlueprint,
+    chapter: &BookChapter,
+    learner: &LearnerContext,
+    target_dir: &Path,
+    existing_widgets: &[String],
+) -> String {
+    format!(
+        "A previous compilation turn already wrote these widget file(s) into `{dir}/widgets/`: {widgets}.\n\
+Do NOT regenerate those widgets from scratch. Inspect their exported component names and parameter keys quickly, \
+add any still-missing planned widget only if required, and write the complete `{dir}/manifest.json` now.\n\n{base}",
+        dir = target_dir.display(),
+        widgets = existing_widgets.join(", "),
+        base = build_chapter_prompt(book, chapter, learner, target_dir),
     )
 }
 
@@ -2232,6 +2282,11 @@ fn is_cancelled(cancel_rx: &watch::Receiver<bool>) -> bool {
 }
 
 type ArtifactValidator<'a, T> = Box<dyn Fn() -> Result<T, Vec<String>> + Send + Sync + 'a>;
+type ResumePromptBuilder<'a> = Box<dyn Fn(&[String]) -> String + Send + Sync + 'a>;
+
+fn is_turn_timeout_error(err: &str) -> bool {
+    err.to_ascii_lowercase().contains("timed out")
+}
 
 /// Everything that differs between compiling a sprint, a book syllabus, and a chapter.
 struct CompileJobSpec<'a, T> {
@@ -2242,6 +2297,8 @@ struct CompileJobSpec<'a, T> {
     artifact_path: PathBuf,
     system_prompt: String,
     initial_prompt: String,
+    /// Optional continuation prompt used if turn 1 times out after writing widgets to disk.
+    resume_prompt: Option<ResumePromptBuilder<'a>>,
     planning_message: String,
     repair_notes: &'static str,
     materialize: fn(&Path, &str) -> Result<bool, String>,
@@ -2262,6 +2319,10 @@ where
     F: FnMut(CompileEvent),
 {
     write_request_file(&course_dir, &request)?;
+    fs::create_dir_all(course_dir.join("widgets"))
+        .map_err(|e| format!("Failed to create widgets directory: {e}"))?;
+    let resume_request = request.clone();
+    let resume_dir = course_dir.clone();
     let spec = CompileJobSpec {
         slug: request.slug.clone(),
         label: format!("\"{}\"", request.topic),
@@ -2269,6 +2330,9 @@ where
         artifact_path: course_dir.join("manifest.json"),
         system_prompt: build_compiler_system_prompt(&skills, COURSE_REPLY_CONTRACT),
         initial_prompt: build_initial_compile_prompt(&request, &course_dir),
+        resume_prompt: Some(Box::new(move |_| {
+            build_initial_compile_prompt(&resume_request, &resume_dir)
+        })),
         planning_message: format!(
             "Planning time-budgeted ConceptNode DAG ({}d x {}m).",
             request.time_budget.days, request.time_budget.minutes_per_day
@@ -2318,6 +2382,7 @@ where
         artifact_path: course_dir.join("book.json"),
         system_prompt: build_compiler_system_prompt(&skills, BLUEPRINT_REPLY_CONTRACT),
         initial_prompt: build_blueprint_prompt(&request),
+        resume_prompt: None,
         planning_message: format!(
             "Planning chapters and projects ({}d x {}m).",
             request.time_budget.days, request.time_budget.minutes_per_day
@@ -2362,10 +2427,14 @@ where
         .ok_or_else(|| format!("Chapter \"{chapter_id}\" is not in the syllabus"))?;
 
     let target_dir = chapter_dir(&course_dir, &chapter.id)?;
-    fs::create_dir_all(&target_dir)
-        .map_err(|e| format!("Failed to create chapter directory: {e}"))?;
+    fs::create_dir_all(target_dir.join("widgets"))
+        .map_err(|e| format!("Failed to create chapter widgets directory: {e}"))?;
     set_chapter_status(&course_dir, slug, &chapter.id, ChapterStatus::Compiling)?;
 
+    let resume_book = book.clone();
+    let resume_chapter = chapter.clone();
+    let resume_learner = learner.clone();
+    let resume_dir = target_dir.clone();
     let spec = CompileJobSpec {
         slug: slug.to_string(),
         label: format!("Chapter {}: {}", chapter.order, chapter.title),
@@ -2373,6 +2442,15 @@ where
         artifact_path: target_dir.join("manifest.json"),
         system_prompt: build_compiler_system_prompt(&skills, CHAPTER_REPLY_CONTRACT),
         initial_prompt: build_chapter_prompt(&book, &chapter, learner, &target_dir),
+        resume_prompt: Some(Box::new(move |widgets| {
+            build_chapter_resume_prompt(
+                &resume_book,
+                &resume_chapter,
+                &resume_learner,
+                &resume_dir,
+                widgets,
+            )
+        })),
         planning_message: format!(
             "Planning {} lesson(s) for Chapter {} ({}m).",
             chapter.lesson_outlines.len(),
@@ -2627,13 +2705,114 @@ where
             }
         }
         Err(err) => {
+            // If turn 1 timed out after writing widgets to disk but before finishing
+            // `manifest.json`, automatically continue in one fresh clean-context session
+            // instead of failing and forcing a manual retry.
+            let existing_widgets = list_existing_widget_files(&spec.working_dir);
+            let can_resume = is_turn_timeout_error(&err)
+                && !spec.artifact_path.exists()
+                && !existing_widgets.is_empty()
+                && spec.resume_prompt.is_some()
+                && !is_cancelled(&cancel_rx);
+
+            if !can_resume {
+                session.shutdown().await;
+                emit(CompileEvent::Failed {
+                    slug: slug.clone(),
+                    error: err.clone(),
+                    timestamp: now_timestamp(),
+                });
+                return Err(err);
+            }
+
+            session.abort().await;
             session.shutdown().await;
-            emit(CompileEvent::Failed {
+
+            emit(CompileEvent::Progress {
                 slug: slug.clone(),
-                error: err.clone(),
+                phase: CompilePhase::SynthesizingWidgets,
+                stage: CompilePhase::SynthesizingWidgets.stage_slug().to_string(),
+                percent: 82,
+                message: format!(
+                    "Initial turn timed out after writing {} widget(s); resuming in a fresh session to finish manifest.json.",
+                    existing_widgets.len()
+                ),
                 timestamp: now_timestamp(),
             });
-            return Err(err);
+
+            session = backend
+                .start_session(SessionLaunchOptions {
+                    working_dir: spec.working_dir.clone(),
+                    system_prompt: spec.system_prompt.clone(),
+                    model: None,
+                })
+                .await
+                .map_err(|start_err| {
+                    emit(CompileEvent::Failed {
+                        slug: slug.clone(),
+                        error: start_err.clone(),
+                        timestamp: now_timestamp(),
+                    });
+                    start_err
+                })?;
+
+            let resume_prompt = (spec.resume_prompt.as_ref().unwrap())(&existing_widgets);
+            let (resume_tx, mut resume_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+            let resume_reply = {
+                let mut resume_fut = std::pin::pin!(session.send_turn_with_activity(
+                    &resume_prompt,
+                    Some(resume_tx),
+                ));
+                loop {
+                    tokio::select! {
+                        res = &mut resume_fut => break Some(res),
+                        maybe_msg = resume_rx.recv() => {
+                            if let Some(activity) = maybe_msg {
+                                emit(CompileEvent::Log {
+                                    slug: slug.clone(),
+                                    level: "info".to_string(),
+                                    message: format!("[resume] {activity}"),
+                                    timestamp: now_timestamp(),
+                                });
+                            }
+                        }
+                        _ = cancel_rx.changed() => break None,
+                    }
+                }
+            };
+
+            let Some(resume_reply) = resume_reply else {
+                session.abort().await;
+                session.shutdown().await;
+                emit(CompileEvent::Cancelled {
+                    slug,
+                    message: "Compilation cancelled while resuming manifest synthesis.".to_string(),
+                    timestamp: now_timestamp(),
+                });
+                return Err("Compilation cancelled".to_string());
+            };
+
+            match resume_reply {
+                Ok(reply) => {
+                    if let Err(mat_err) = (spec.materialize)(&spec.working_dir, &reply) {
+                        emit(CompileEvent::Log {
+                            slug: slug.clone(),
+                            level: "warn".to_string(),
+                            message: format!("Artifact materialization note: {mat_err}"),
+                            timestamp: now_timestamp(),
+                        });
+                    }
+                }
+                Err(resume_err) => {
+                    session.shutdown().await;
+                    emit(CompileEvent::Failed {
+                        slug: slug.clone(),
+                        error: resume_err.clone(),
+                        timestamp: now_timestamp(),
+                    });
+                    return Err(resume_err);
+                }
+            }
         }
     }
 
@@ -3774,6 +3953,148 @@ export function HashRingSim({
         assert!(err.contains("cancelled"));
         let book = validate_blueprint_file(&course_dir, BOOK_SLUG).unwrap();
         assert_eq!(book.chapters[1].status, ChapterStatus::Planned);
+
+        let _ = fs::remove_dir_all(&course_dir);
+    }
+
+    struct TimeoutThenResumeBackend {
+        sessions_started: Arc<Mutex<usize>>,
+        prompts: Arc<Mutex<Vec<String>>>,
+        manifest_reply: String,
+    }
+
+    struct TimeoutThenResumeSession {
+        session_num: usize,
+        working_dir: PathBuf,
+        prompts: Arc<Mutex<Vec<String>>>,
+        manifest_reply: String,
+    }
+
+    #[async_trait]
+    impl CompilerSession for TimeoutThenResumeSession {
+        async fn send_turn(&mut self, prompt: &str) -> Result<String, String> {
+            self.prompts.lock().unwrap().push(prompt.to_string());
+            if self.session_num == 1 {
+                // Verify `widgets/` was pre-created before turn 1 ran.
+                let widgets_dir = self.working_dir.join("widgets");
+                assert!(widgets_dir.is_dir(), "widgets/ must be pre-created");
+                fs::write(widgets_dir.join("HashRingSim.tsx"), VALID_WIDGET_TSX).unwrap();
+                return Err("Copilot SDK turn failed: timed out after 900s".to_string());
+            }
+            Ok(self.manifest_reply.clone())
+        }
+
+        async fn abort(&mut self) {}
+        async fn shutdown(&mut self) {}
+    }
+
+    #[async_trait]
+    impl CompilerAgentBackend for TimeoutThenResumeBackend {
+        fn label(&self) -> String {
+            "Mock Timeout-Then-Resume Backend".to_string()
+        }
+
+        async fn start_session(
+            &self,
+            opts: SessionLaunchOptions,
+        ) -> Result<Box<dyn CompilerSession>, String> {
+            let mut count = self.sessions_started.lock().unwrap();
+            *count += 1;
+            let session_num = *count;
+            Ok(Box::new(TimeoutThenResumeSession {
+                session_num,
+                working_dir: opts.working_dir,
+                prompts: Arc::clone(&self.prompts),
+                manifest_reply: self.manifest_reply.clone(),
+            }))
+        }
+    }
+
+    #[tokio::test]
+    async fn auto_resumes_in_fresh_session_when_chapter_turn_times_out_after_writing_widgets() {
+        let course_dir = temp_course_dir("chapter-timeout-resume");
+        write_pretty_json(&course_dir.join("book.json"), &fixture_json("book.json")).unwrap();
+
+        let manifest_reply = serde_json::json!({
+            "manifest": {
+                "version": "1.0",
+                "compiledAt": "2026-12-23T00:00:00Z",
+                "bookSlug": BOOK_SLUG,
+                "chapterId": "ch-02-dense-retrieval",
+                "citations": [],
+                "calibrationQuestions": [],
+                "nodes": [
+                    {
+                        "id": "embedding-geometry",
+                        "title": "Embedding Geometry",
+                        "dayIndex": 1,
+                        "estimatedMinutes": 40,
+                        "prerequisites": [],
+                        "activeModes": ["explorable"],
+                        "position": { "x": 0, "y": 0 },
+                        "blocks": [
+                            { "kind": "prose", "markdown": "Dense vectors.", "citationIds": [] },
+                            {
+                                "kind": "interactive-widget",
+                                "modeOrigin": "explorable",
+                                "widgetComponent": "HashRingSim",
+                                "caption": "Interactive sim",
+                                "initialParams": { "vnodes": 12 }
+                            }
+                        ]
+                    },
+                    {
+                        "id": "ann-indexes",
+                        "title": "ANN Indexes",
+                        "dayIndex": 2,
+                        "estimatedMinutes": 40,
+                        "prerequisites": ["embedding-geometry"],
+                        "activeModes": ["explorable"],
+                        "position": { "x": 320, "y": 0 },
+                        "blocks": [{ "kind": "prose", "markdown": "HNSW graph.", "citationIds": [] }]
+                    }
+                ]
+            }
+        })
+        .to_string();
+
+        let sessions_started = Arc::new(Mutex::new(0usize));
+        let prompts = Arc::new(Mutex::new(Vec::new()));
+        let backend = TimeoutThenResumeBackend {
+            sessions_started: Arc::clone(&sessions_started),
+            prompts: Arc::clone(&prompts),
+            manifest_reply,
+        };
+
+        let (rx, _guard) = CompileCancelRegistry::default().register(BOOK_SLUG).unwrap();
+        let mut events = Vec::new();
+
+        let chapter = run_chapter_compile_pipeline(
+            BOOK_SLUG,
+            "ch-02-dense-retrieval",
+            &LearnerContext::default(),
+            course_dir.clone(),
+            BundledSkillSet::default(),
+            &backend,
+            rx,
+            |ev| events.push(ev),
+        )
+        .await
+        .expect("fresh-session auto-resume should complete chapter after turn-1 timeout");
+
+        assert_eq!(chapter.nodes.len(), 2);
+        assert_eq!(*sessions_started.lock().unwrap(), 2);
+        assert!(!events.iter().any(|e| matches!(e, CompileEvent::Failed { .. })));
+
+        let recorded = prompts.lock().unwrap();
+        assert_eq!(recorded.len(), 2);
+        assert!(recorded[0].contains("Do NOT search or inspect the host Atelier repository"));
+        assert!(recorded[0].contains("Author ONLY the 1 widget(s) listed in `plannedVisualizers`"));
+        assert!(recorded[1].contains("already wrote these widget file(s)"));
+        assert!(recorded[1].contains("HashRingSim.tsx"));
+
+        let book = validate_blueprint_file(&course_dir, BOOK_SLUG).unwrap();
+        assert_eq!(book.chapters[1].status, ChapterStatus::Ready);
 
         let _ = fs::remove_dir_all(&course_dir);
     }

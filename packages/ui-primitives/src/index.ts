@@ -36,6 +36,36 @@ export {
   type InlineFormattedTextProps,
 } from "./components/InlineFormattedText";
 export {
+  WorkedExampleStepper,
+  type WorkedExampleStepData,
+  type WorkedExampleStepperProps,
+} from "./components/WorkedExampleStepper";
+export {
+  ExerciseSet,
+  createDefaultExerciseItemState,
+  isExerciseItemSolved,
+  type ExerciseDifficultyKind,
+  type ExerciseItemState,
+  type ExerciseRunOutcome,
+  type ExerciseSetProblem,
+  type ExerciseSetProps,
+  type ExerciseSetState,
+} from "./components/ExerciseSet";
+export {
+  DesignDrill,
+  createDefaultDesignDrillState,
+  type DesignDecisionCardDef,
+  type DesignDecisionOptionDef,
+  type DesignDrillProps,
+  type DesignDrillState,
+  type DesignEstimatorFormulaDef,
+  type DesignEstimatorInputDef,
+} from "./components/DesignDrill";
+export {
+  evaluateEstimatorExpression,
+  formatEstimatorValue,
+} from "./estimatorMath";
+export {
   SYNTAX_TOKEN_VAR,
   detectLanguage,
   formatCompactCodeBlock,

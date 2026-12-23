@@ -1,14 +1,21 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
+  DesignDrill,
+  ExerciseSet,
   FaultSandbox,
   ParameterBar,
   ProvenancePopover,
   RetrievalGate,
   ScrubbableNumber,
   SimulationFrame,
+  WorkedExampleStepper,
+  type ExerciseSetProblem,
   type FaultAssertionResult,
   type ProvenanceCitation,
+  type WorkedExampleStepData,
 } from "@atelier/ui-primitives";
+import type { FaultAssertionSpec } from "@atelier/schema";
+import { evaluateExerciseAssertions } from "./course/sandboxRunner";
 import { useDesignSystem } from "../design-system";
 import {
   EditorialLayout,
@@ -133,6 +140,143 @@ function evaluateRetryPolicy(code: string): FaultAssertionResult[] {
     },
   ];
 }
+
+const WORKED_SLIDING_WINDOW_CODE = `function minSubarrayLen(target: number, nums: number[]): number {
+  let left = 0;
+  let sum = 0;
+  let best = Infinity;
+  for (let right = 0; right < nums.length; right++) {
+    sum += nums[right];
+    while (sum >= target) {
+      best = Math.min(best, right - left + 1);
+      sum -= nums[left++];
+    }
+  }
+  return best === Infinity ? 0 : best;
+}`;
+
+const WORKED_SLIDING_WINDOW_STEPS: WorkedExampleStepData[] = [
+  {
+    title: "Expand right pointer until window reaches target",
+    explanation:
+      "Start with an empty window `[0, 0)` and advance `right` across `[2, 3, 1, 2, 4, 3]` with `target = 7`. At `right = 3`, the cumulative sum first crosses `7`.",
+    highlightLines: [5, 6],
+    annotations: { "6": "sum = 2 + 3 + 1 + 2 = 8" },
+    stateRows: [
+      { Pointer: "left", Value: "0", Window: "[2, 3, 1, 2]", Sum: "8", Best: "∞" },
+      { Pointer: "right", Value: "3", Window: "len = 4", Sum: ">= 7", Best: "∞" },
+    ],
+    callout: "All values are positive, so expanding right monotonically increases sum.",
+  },
+  {
+    title: "Shrink left pointer while invariant holds",
+    explanation:
+      "Record candidate length `4`, subtract `nums[0] = 2`, and increment `left` to `1`. Now `sum = 6 < 7`, so the inner `while` loop exits cleanly.",
+    highlightLines: [7, 8, 9],
+    annotations: { "8": "best = min(∞, 4) = 4", "9": "sum = 8 - 2 = 6" },
+    stateRows: [
+      { Pointer: "left", Value: "1", Window: "[3, 1, 2]", Sum: "6", Best: "4" },
+      { Pointer: "right", Value: "3", Window: "len = 3", Sum: "< 7", Best: "4" },
+    ],
+  },
+  {
+    title: "Reach optimal 2-element window",
+    explanation:
+      "Advancing `right` to `5` pulls in `4` and `3`. Shrinking `left` up to `4` isolates `[4, 3]` with `sum = 7`, updating `best` to `2` in `O(n)` total pointer moves.",
+    highlightLines: [8, 9, 12],
+    annotations: { "8": "best = 2 ([4, 3])", "12": "returns 2" },
+    stateRows: [
+      { Pointer: "left", Value: "5", Window: "[3]", Sum: "3", Best: "2" },
+      { Pointer: "right", Value: "5", Window: "best = [4, 3]", Sum: "done", Best: "2" },
+    ],
+    callout: "Each pointer advances at most n times -> strict O(n) amortized time.",
+  },
+];
+
+const KS_EXERCISE_SPECS: Record<
+  string,
+  {
+    problem: ExerciseSetProblem;
+    visibleTests: FaultAssertionSpec[];
+    hiddenTests: FaultAssertionSpec[];
+  }
+> = {
+  "ts-clamp": {
+    problem: {
+      id: "ts-clamp",
+      title: "Bounded Retry Delay",
+      difficulty: "warmup",
+      runtime: "typescript",
+      prompt:
+        "Implement `computeBackoff(attempt, baseMs, capMs)` returning `Math.min(capMs, baseMs * 2 ** attempt)` for non-negative integer attempts.",
+      starterCode: `export function computeBackoff(attempt: number, baseMs: number, capMs: number): number {\n  // TODO: return exponential delay capped at capMs\n  return baseMs;\n}`,
+      visibleTestCount: 2,
+      hiddenTestCount: 1,
+      complexityHint: "O(1) time · O(1) space",
+      hintLadder: [
+        "Multiply `baseMs` by `2 ** attempt` for exponential growth.",
+        "Clamp the upper bound with `Math.min(capMs, ...)`.",
+      ],
+      referenceSolution: `export function computeBackoff(attempt: number, baseMs: number, capMs: number): number {\n  return Math.min(capMs, baseMs * 2 ** attempt);\n}`,
+    },
+    visibleTests: [
+      {
+        id: "exp-growth",
+        label: "Doubles delay on each attempt",
+        kind: "ts-eval",
+        testCode: `assert(exports.computeBackoff(0, 100, 1000) === 100, "attempt 0 should be 100ms");\nassert(exports.computeBackoff(2, 100, 1000) === 400, "attempt 2 should be 400ms");`,
+      },
+      {
+        id: "cap-enforced",
+        label: "Caps delay at capMs",
+        kind: "ts-eval",
+        testCode: `assert(exports.computeBackoff(5, 100, 1000) === 1000, "attempt 5 should cap at 1000ms");`,
+      },
+    ],
+    hiddenTests: [
+      {
+        id: "base-exceeds-cap",
+        label: "Handles baseMs larger than capMs",
+        kind: "ts-eval",
+        testCode: `assert(exports.computeBackoff(0, 1500, 1000) === 1000, "attempt 0 must still obey capMs");`,
+      },
+    ],
+  },
+  "py-rrf": {
+    problem: {
+      id: "py-rrf",
+      title: "Reciprocal Rank Fusion",
+      difficulty: "core",
+      runtime: "python-pyodide",
+      prompt:
+        "Implement `rrf_score(ranks, k=60)` in Python returning the sum of `1 / (k + r)` across a list of 1-based rank positions.",
+      starterCode: `def rrf_score(ranks, k=60):\n    # TODO: sum 1 / (k + r) for r in ranks\n    return 0.0`,
+      visibleTestCount: 1,
+      hiddenTestCount: 1,
+      complexityHint: "O(|ranks|) time · O(1) space",
+      hintLadder: [
+        "Use a generator expression: `sum(1.0 / (k + r) for r in ranks)`.",
+      ],
+      referenceSolution: `def rrf_score(ranks, k=60):\n    return sum(1.0 / (k + r) for r in ranks)`,
+    },
+    visibleTests: [
+      {
+        id: "py-rrf-basic",
+        label: "Computes RRF score for ranks [1, 3]",
+        kind: "py-eval",
+        testCode: `got = rrf_score([1, 3], k=60)\nexpected = 1/61 + 1/63\nassert abs(got - expected) < 1e-9, f"expected {expected}, got {got}"`,
+      },
+    ],
+    hiddenTests: [
+      {
+        id: "py-rrf-empty",
+        label: "Returns 0.0 for empty ranks",
+        kind: "py-eval",
+        testCode: `assert rrf_score([]) == 0.0`,
+      },
+    ],
+  },
+};
 
 function deterministicHash(seed: number): number {
   const x = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
@@ -751,6 +895,145 @@ export function KitchenSinkPage() {
             ))}
           </svg>
         </SimulationFrame>
+      ),
+    },
+    {
+      id: "book-primitives-lab",
+      index: 5,
+      code: "N-05",
+      title: "Book Primitives: Worked Example, Practice Bank & Design Drill",
+      subtitle:
+        "Phase B unified primitives supporting DSA traces, TypeScript/Python drills, and RAG capacity math.",
+      estimatedMinutes: 15,
+      prerequisites: ["littles-law-synthesis"],
+      position: { x: 1020, y: 140 },
+      tags: ["explorable", "deliberate-practice"],
+      narrative: (
+        <p>
+          Interactive Books pair step-by-step code &amp; state traces with graduated
+          visible/hidden test banks and back-of-the-envelope capacity estimators.
+        </p>
+      ),
+      stage: (
+        <>
+          <WorkedExampleStepper
+            title="Two-Pointer Sliding Window Trace"
+            language="typescript"
+            code={WORKED_SLIDING_WINDOW_CODE}
+            steps={WORKED_SLIDING_WINDOW_STEPS}
+          />
+          <ExerciseSet
+            title="Backoff & Hybrid Retrieval Practice Bank"
+            exercises={Object.values(KS_EXERCISE_SPECS).map((s) => s.problem)}
+            runExercise={(id, code) => {
+              const entry = KS_EXERCISE_SPECS[id];
+              if (!entry) return Promise.resolve({ visible: [], hidden: [] });
+              return evaluateExerciseAssertions(
+                entry.problem.runtime,
+                code,
+                entry.problem.starterCode,
+                entry.visibleTests,
+                entry.hiddenTests,
+              );
+            }}
+          />
+          <DesignDrill
+            title="Production RAG Vector Index Sizing"
+            scenario="Size an in-memory HNSW vector index serving 10M document chunks with a 64 GB RAM budget per shard and < 25 ms p99 retrieval."
+            estimator={{
+              inputs: [
+                {
+                  id: "chunks_m",
+                  label: "Chunks (millions)",
+                  default: 10,
+                  min: 1,
+                  max: 50,
+                  step: 1,
+                  unit: "M",
+                },
+                {
+                  id: "dim",
+                  label: "Embedding dim",
+                  default: 1024,
+                  min: 256,
+                  max: 3072,
+                  step: 128,
+                },
+                {
+                  id: "bytes_per_val",
+                  label: "Bytes / dim",
+                  default: 2,
+                  min: 1,
+                  max: 4,
+                  step: 1,
+                  unit: "B",
+                },
+                {
+                  id: "overhead",
+                  label: "HNSW graph factor",
+                  default: 1.5,
+                  min: 1.1,
+                  max: 2.5,
+                  step: 0.1,
+                  unit: "x",
+                  precision: 1,
+                },
+              ],
+              formulas: [
+                {
+                  id: "raw_gb",
+                  label: "Raw Vector Footprint",
+                  expression: "(chunks_m * 1e6 * dim * bytes_per_val) / (1024^3)",
+                  unit: "GB",
+                  precision: 1,
+                },
+                {
+                  id: "index_ram_gb",
+                  label: "Total HNSW RAM",
+                  expression: "raw_gb * overhead",
+                  unit: "GB",
+                  precision: 1,
+                  minExpected: 8,
+                  maxExpected: 64,
+                  note: "Must fit inside a single 64 GB memory-optimized node.",
+                },
+              ],
+            }}
+            decisionCards={[
+              {
+                id: "quantization-choice",
+                prompt:
+                  "Which storage strategy keeps p99 latency under 25 ms while fitting inside 64 GB RAM?",
+                options: [
+                  {
+                    id: "fp16-hnsw",
+                    label: "FP16 HNSW + Scalar Rescoring",
+                    tradeOffs:
+                      "Halves RAM vs FP32 with negligible (<0.5%) recall@10 loss.",
+                    failureModes:
+                      "Graph build stalls if efConstruction is too high during bulk backfill.",
+                    latencyImpact: "8–15 ms p99",
+                    costImpact: "1× 64 GB node (~$0.45/hr)",
+                    recommended: true,
+                    rationale:
+                      "At 10M × 1024d FP16, total HNSW memory stays around ~28.6 GB — well inside one node with headroom for OS page cache.",
+                  },
+                  {
+                    id: "fp32-flat",
+                    label: "Unquantized FP32 Brute-Force Scan",
+                    tradeOffs:
+                      "Exact recall (100%) and zero index build cost, but O(N) scan latency.",
+                    failureModes:
+                      "CPU saturation and >200 ms tail latency once corpus passes 1M chunks.",
+                    latencyImpact: "180–450 ms p99",
+                    costImpact: "2× memory nodes (~$0.90/hr)",
+                    recommended: false,
+                  },
+                ],
+              },
+            ]}
+          />
+        </>
       ),
     },
   ];

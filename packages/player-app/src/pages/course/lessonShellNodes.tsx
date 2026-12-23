@@ -3,10 +3,13 @@ import { RetrievalGate } from "@atelier/ui-primitives";
 import { MODE_META } from "../../intake/modes";
 import type { EditorialFlowSegment, ShellNode } from "../../layouts";
 import { makeBlockKey, useCourseRuntime } from "../../runtime/CourseRuntimeContext";
+import { DesignDrillBlock } from "./DesignDrillBlock";
+import { ExerciseSetBlock } from "./ExerciseSetBlock";
 import { FaultSandboxBlock } from "./FaultSandboxBlock";
 import { FeynmanChallengerBlock } from "./FeynmanChallengerBlock";
 import { InteractiveWidgetBlock } from "./InteractiveWidgetBlock";
 import { ProseBlock } from "./ProseBlock";
+import { WorkedExampleBlock } from "./WorkedExampleBlock";
 
 export interface LessonShellOptions {
   /** Numbers lessons "2.1" within a book instead of "N-01". */
@@ -144,6 +147,36 @@ export function useLessonShellNodes(
           pushStage(
             blockKey,
             <FaultSandboxBlock
+              key={blockKey}
+              nodeId={node.id}
+              blockKey={blockKey}
+              block={block}
+            />,
+          );
+        } else if (block.kind === "worked-example") {
+          pushStage(
+            blockKey,
+            <WorkedExampleBlock
+              key={blockKey}
+              nodeId={node.id}
+              blockKey={blockKey}
+              block={block}
+            />,
+          );
+        } else if (block.kind === "exercise-set") {
+          pushStage(
+            blockKey,
+            <ExerciseSetBlock
+              key={blockKey}
+              nodeId={node.id}
+              blockKey={blockKey}
+              block={block}
+            />,
+          );
+        } else if (block.kind === "design-drill") {
+          pushStage(
+            blockKey,
+            <DesignDrillBlock
               key={blockKey}
               nodeId={node.id}
               blockKey={blockKey}

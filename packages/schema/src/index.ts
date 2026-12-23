@@ -128,7 +128,114 @@ export const FaultAssertionSpecSchema = z.discriminatedUnion("kind", [
     testCode: z.string().min(1),
     failureMessage: z.string().optional(),
   }),
+  z.object({
+    id: z.string().min(1),
+    label: z.string().min(1),
+    kind: z.literal("py-eval"),
+    testCode: z.string().min(1),
+    failureMessage: z.string().optional(),
+  }),
 ]);
+
+export const SandboxRuntimeId = z.enum([
+  "typescript",
+  "python-pyodide",
+  "sql",
+  "json-payload",
+]);
+
+export const WorkedExampleStepSchema = z.object({
+  title: z.string().min(1),
+  explanation: z.string().min(1),
+  highlightLines: z.array(z.number().int().min(1)).default([]),
+  annotations: z.record(z.string(), z.string()).optional(),
+  stateRows: z.array(z.record(z.string(), z.string())).default([]),
+  callout: z.string().optional(),
+});
+
+export const ExerciseDifficultyId = z.enum([
+  "warmup",
+  "core",
+  "edge-case",
+  "interview-twist",
+]);
+
+export const ExerciseItemSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1).optional(),
+  difficulty: ExerciseDifficultyId,
+  runtime: SandboxRuntimeId,
+  prompt: z.string().min(1),
+  starterCode: z.string(),
+  visibleTests: z.array(FaultAssertionSpecSchema).min(1),
+  hiddenTests: z.array(FaultAssertionSpecSchema).default([]),
+  complexityHint: z.string().optional(),
+  hintLadder: z.array(z.string()).min(1).max(3),
+  referenceSolution: z.string().optional(),
+});
+
+const FORMULA_IDENT_RE = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
+
+export const EstimatorInputSchema = z
+  .object({
+    id: z.string().regex(FORMULA_IDENT_RE, "must be a valid identifier"),
+    label: z.string().min(1),
+    default: z.number(),
+    min: z.number(),
+    max: z.number(),
+    step: z.number().positive().default(1),
+    unit: z.string().optional(),
+    precision: z.number().int().min(0).max(6).optional(),
+  })
+  .superRefine((input, ctx) => {
+    if (input.min > input.max) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["min"],
+        message: "min must be <= max",
+      });
+    }
+    if (input.default < input.min || input.default > input.max) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["default"],
+        message: "default must be within [min, max]",
+      });
+    }
+  });
+
+export const EstimatorFormulaSchema = z.object({
+  id: z.string().regex(FORMULA_IDENT_RE, "must be a valid identifier"),
+  label: z.string().min(1),
+  expression: z.string().min(1),
+  unit: z.string().optional(),
+  precision: z.number().int().min(0).max(6).optional(),
+  minExpected: z.number().optional(),
+  maxExpected: z.number().optional(),
+  note: z.string().optional(),
+});
+
+export const DesignEstimatorSchema = z.object({
+  inputs: z.array(EstimatorInputSchema).min(1),
+  formulas: z.array(EstimatorFormulaSchema).min(1),
+});
+
+export const DesignDecisionOptionSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  tradeOffs: z.string().min(1),
+  failureModes: z.string().min(1),
+  latencyImpact: z.string().min(1),
+  costImpact: z.string().min(1),
+  recommended: z.boolean(),
+  rationale: z.string().optional(),
+});
+
+export const DesignDecisionCardSchema = z.object({
+  id: z.string().min(1),
+  prompt: z.string().min(1),
+  options: z.array(DesignDecisionOptionSchema).min(2),
+});
 
 export const LessonBlockSchema = z.discriminatedUnion("kind", [
   z.object({
@@ -161,7 +268,7 @@ export const LessonBlockSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("fault-sandbox"),
     modeOrigin: z.enum(["deliberate-practice", "ultralearning"]),
-    runtime: z.enum(["typescript", "python-pyodide", "sql", "json-payload"]),
+    runtime: SandboxRuntimeId,
     scenarioTitle: z.string(),
     brokenCode: z.string(),
     hintLadder: z.array(z.string()).min(1).max(3),
@@ -176,6 +283,28 @@ export const LessonBlockSchema = z.discriminatedUnion("kind", [
     openingChallenge: z.string(),
     edgeCaseProbes: z.array(z.string()).min(2),
     rubricKeyPoints: z.array(z.string()).min(2),
+  }),
+  z.object({
+    kind: z.literal("worked-example"),
+    modeOrigin: LearningModeId.optional(),
+    title: z.string().min(1),
+    language: z.string().optional(),
+    code: z.string().optional(),
+    steps: z.array(WorkedExampleStepSchema).min(1),
+  }),
+  z.object({
+    kind: z.literal("exercise-set"),
+    modeOrigin: LearningModeId.optional(),
+    title: z.string().min(1),
+    exercises: z.array(ExerciseItemSchema).min(1),
+  }),
+  z.object({
+    kind: z.literal("design-drill"),
+    modeOrigin: LearningModeId.optional(),
+    title: z.string().min(1),
+    scenario: z.string().min(1),
+    estimator: DesignEstimatorSchema.optional(),
+    decisionCards: z.array(DesignDecisionCardSchema).default([]),
   }),
 ]);
 
@@ -433,6 +562,14 @@ export type FaultAssertionSpec = z.infer<typeof FaultAssertionSpecSchema>;
 export type WidgetParamSpec = z.infer<typeof WidgetParamSpecSchema>;
 export type CourseFormat = z.infer<typeof CourseFormatId>;
 export type LessonBlock = z.infer<typeof LessonBlockSchema>;
+export type WorkedExampleStep = z.infer<typeof WorkedExampleStepSchema>;
+export type ExerciseDifficulty = z.infer<typeof ExerciseDifficultyId>;
+export type ExerciseItem = z.infer<typeof ExerciseItemSchema>;
+export type EstimatorInput = z.infer<typeof EstimatorInputSchema>;
+export type EstimatorFormula = z.infer<typeof EstimatorFormulaSchema>;
+export type DesignEstimator = z.infer<typeof DesignEstimatorSchema>;
+export type DesignDecisionOption = z.infer<typeof DesignDecisionOptionSchema>;
+export type DesignDecisionCard = z.infer<typeof DesignDecisionCardSchema>;
 export type LessonOutline = z.infer<typeof LessonOutlineSchema>;
 export type ChapterSources = z.infer<typeof ChapterSourcesSchema>;
 export type BookChapter = z.infer<typeof BookChapterSchema>;

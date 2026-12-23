@@ -92,12 +92,31 @@ function validateNodeGraph(
   const citationIds = new Set(manifest.citations.map((c) => c.id));
   for (const node of manifest.nodes) {
     for (const block of node.blocks) {
-      if (block.kind !== "prose") continue;
-      for (const cid of block.citationIds) {
-        if (!citationIds.has(cid)) {
+      if (block.kind === "prose") {
+        for (const cid of block.citationIds) {
+          if (!citationIds.has(cid)) {
+            issues.push({
+              scope,
+              message: `Node "${node.id}" references unknown citation id "${cid}"`,
+            });
+          }
+        }
+      } else if (block.kind === "exercise-set") {
+        const seen = new Set<string>();
+        for (const ex of block.exercises) {
+          if (seen.has(ex.id)) {
+            issues.push({
+              scope,
+              message: `Node "${node.id}" exercise-set "${block.title}" has duplicate exercise id "${ex.id}"`,
+            });
+          }
+          seen.add(ex.id);
+        }
+      } else if (block.kind === "design-drill") {
+        if (!block.estimator && block.decisionCards.length === 0) {
           issues.push({
             scope,
-            message: `Node "${node.id}" references unknown citation id "${cid}"`,
+            message: `Node "${node.id}" design-drill "${block.title}" must include an estimator or at least 1 decisionCard`,
           });
         }
       }
