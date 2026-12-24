@@ -1,7 +1,10 @@
+import fs from "node:fs";
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import bayesianManifest from "../../../../../courses/bayesian-ab-testing/manifest.json";
 import rateLimitingManifest from "../../../../../courses/distributed-rate-limiting/manifest.json";
-import type { CourseManifest } from "@atelier/schema";
+import { ChapterManifestSchema, type CourseManifest } from "@atelier/schema";
+import { evaluateEstimatorExpression } from "@atelier/ui-primitives";
 import {
   setPyodideExecutorForTests,
   type PyodideExecutor,
@@ -202,5 +205,110 @@ describe("Python Pyodide & ExerciseSet assertions", () => {
     expect(outcome.hidden.map((r) => r.id)).toEqual(["jitter"]);
     expect(outcome.visible.every((r) => r.passed)).toBe(true);
     expect(outcome.hidden.every((r) => r.passed)).toBe(true);
+  });
+
+  it("executes all TS/JSON exercises, fault sandboxes, and design-drill estimators in both flagship books", async () => {
+    const repoRoot = path.resolve(import.meta.dirname, "../../../../..");
+    const chapterManifestPaths = [
+      "courses/dsa-visual-mastery/chapters/ch-01-linear-invariants/manifest.json",
+      "courses/dsa-visual-mastery/chapters/ch-02-trees-tries-graphs/manifest.json",
+      "courses/production-llm-rag/chapters/ch-01-chunking-and-lexical/manifest.json",
+      "courses/production-llm-rag/chapters/ch-02-hybrid-retrieval-and-eval/manifest.json",
+    ];
+
+    let faultChecked = 0;
+    let exerciseChecked = 0;
+    let formulaChecked = 0;
+
+    for (const rel of chapterManifestPaths) {
+      const raw = JSON.parse(fs.readFileSync(path.join(repoRoot, rel), "utf8"));
+      const manifest = ChapterManifestSchema.parse(raw);
+
+      for (const node of manifest.nodes) {
+        for (const block of node.blocks) {
+          if (
+            block.kind === "fault-sandbox" &&
+            block.runtime !== "python-pyodide" &&
+            block.referenceSolution
+          ) {
+            const brokenRes = await evaluateSandboxAssertions(
+              block.runtime,
+              block.brokenCode,
+              block.brokenCode,
+              block.assertions,
+            );
+            expect(
+              brokenRes.some((r) => !r.passed),
+              `${rel}::${node.id} fault-sandbox brokenCode should fail at least one assertion`,
+            ).toBe(true);
+
+            const fixedRes = await evaluateSandboxAssertions(
+              block.runtime,
+              block.referenceSolution,
+              block.brokenCode,
+              block.assertions,
+            );
+            expect(
+              fixedRes.every((r) => r.passed),
+              `${rel}::${node.id} fault-sandbox referenceSolution failed: ${JSON.stringify(fixedRes)}`,
+            ).toBe(true);
+            faultChecked += 1;
+          }
+
+          if (block.kind === "exercise-set") {
+            for (const ex of block.exercises) {
+              if (ex.runtime === "python-pyodide" || !ex.referenceSolution) continue;
+              const starterOutcome = await evaluateExerciseAssertions(
+                ex.runtime,
+                ex.starterCode,
+                ex.starterCode,
+                ex.visibleTests,
+                ex.hiddenTests,
+              );
+              expect(
+                [...starterOutcome.visible, ...starterOutcome.hidden].some(
+                  (r) => !r.passed,
+                ),
+                `${rel}::${ex.id} starterCode should not pass all tests`,
+              ).toBe(true);
+
+              const refOutcome = await evaluateExerciseAssertions(
+                ex.runtime,
+                ex.referenceSolution,
+                ex.starterCode,
+                ex.visibleTests,
+                ex.hiddenTests,
+              );
+              expect(
+                refOutcome.visible.every((r) => r.passed) &&
+                  refOutcome.hidden.every((r) => r.passed),
+                `${rel}::${ex.id} referenceSolution failed: ${JSON.stringify(refOutcome)}`,
+              ).toBe(true);
+              exerciseChecked += 1;
+            }
+          }
+
+          if (block.kind === "design-drill" && block.estimator) {
+            const scope: Record<string, number> = {};
+            for (const inp of block.estimator.inputs) {
+              scope[inp.id] = inp.default;
+            }
+            for (const f of block.estimator.formulas) {
+              const val = evaluateEstimatorExpression(f.expression, scope);
+              expect(
+                val,
+                `${rel}::${node.id} formula ${f.id} (${f.expression}) returned null`,
+              ).not.toBeNull();
+              scope[f.id] = val!;
+              formulaChecked += 1;
+            }
+          }
+        }
+      }
+    }
+
+    expect(faultChecked).toBeGreaterThanOrEqual(4);
+    expect(exerciseChecked).toBeGreaterThanOrEqual(10);
+    expect(formulaChecked).toBeGreaterThanOrEqual(12);
   });
 });

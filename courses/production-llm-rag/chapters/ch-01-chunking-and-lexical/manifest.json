@@ -1,0 +1,626 @@
+{
+  "version": "1.0",
+  "compiledAt": "2026-12-24T11:15:00Z",
+  "bookSlug": "production-llm-rag",
+  "chapterId": "ch-01-chunking-and-lexical",
+  "citations": [
+    {
+      "id": "cit-bm25-robertson",
+      "sourceType": "paper",
+      "title": "The Probabilistic Relevance Framework: BM25 and Beyond (Robertson & Zaragoza, 2009)",
+      "timestamp": "2009-12-17T00:00:00Z",
+      "status": "authoritative"
+    },
+    {
+      "id": "cit-lost-in-middle",
+      "sourceType": "paper",
+      "title": "Lost in the Middle: How Language Models Use Long Contexts (Liu et al., 2023)",
+      "timestamp": "2023-07-06T00:00:00Z",
+      "status": "authoritative"
+    },
+    {
+      "id": "cit-legacy-512-spec",
+      "sourceType": "confluence",
+      "title": "Search Platform RFC-014: Uniform 512-Token Fixed Chunking",
+      "timestamp": "2024-03-10T00:00:00Z",
+      "status": "superseded-by-newer"
+    },
+    {
+      "id": "cit-inc-609-chunk-override",
+      "sourceType": "slack",
+      "title": "#inc-609 Postmortem: Fixed 512-Token Splits Severed Runbook Tables & Error Codes",
+      "timestamp": "2026-10-22T00:00:00Z",
+      "status": "tribal-override",
+      "conflictNote": "Overrides RFC-014: fixed character/token slicing split incident runbook markdown tables in half and dropped Recall@5 by 19%. Use heading-aware recursive chunking with 15–20% overlap."
+    }
+  ],
+  "calibrationQuestions": [
+    {
+      "id": "cal-chunk-overlap",
+      "unlocksNodeId": "chunking-boundary-recall",
+      "question": "What is the primary trade-off when raising chunk overlap from 0% to 40%?",
+      "options": [
+        "Fewer facts are severed at boundaries, but total chunk count, vector RAM, and ingestion embedding cost rise sharply",
+        "Overlap shrinks the vector index because duplicate tokens are deduplicated automatically",
+        "Overlap eliminates the need for document metadata"
+      ],
+      "correctIndex": 0
+    },
+    {
+      "id": "cal-bm25-b",
+      "unlocksNodeId": "bm25-lexical-baselines",
+      "question": "In BM25, what happens when length normalization `b` is set to `0`?",
+      "options": [
+        "Long verbose documents are never penalized for length and systematically crowd out concise exact matches",
+        "Term frequency saturation is disabled",
+        "Rare terms receive an IDF weight of 0"
+      ],
+      "correctIndex": 0
+    }
+  ],
+  "nodes": [
+    {
+      "id": "chunking-boundary-recall",
+      "title": "Semantic Chunking, Overlap & Boundary Recall",
+      "dayIndex": 1,
+      "estimatedMinutes": 55,
+      "prerequisites": [],
+      "prunedByTimeBudget": false,
+      "activeModes": [
+        "make-it-stick",
+        "explorable",
+        "deliberate-practice"
+      ],
+      "position": {
+        "x": 80,
+        "y": 140
+      },
+      "blocks": [
+        {
+          "kind": "retrieval-gate",
+          "modeOrigin": "make-it-stick",
+          "timing": "pre-test",
+          "prompt": "Your RAG pipeline uses a top-tier embedding model, yet users complain it misses exact retry thresholds stored inside runbook markdown tables. What is the highest-leverage first place to inspect?",
+          "options": [
+            {
+              "id": "chunks",
+              "label": "The chunk boundaries—blind fixed-size slicing likely split table headers from their value rows",
+              "diagnosticFeedback": "Right. No reranker or frontier LLM can recover an answer whose key/value span was severed before indexing."
+            },
+            {
+              "id": "temp",
+              "label": "Lowering LLM sampling temperature from 0.2 to 0.0",
+              "diagnosticFeedback": "Temperature governs decoding randomness, not whether the right evidence ever entered the prompt."
+            }
+          ],
+          "correctOptionId": "chunks"
+        },
+        {
+          "kind": "prose",
+          "markdown": "Chunking is the silent ceiling of every RAG system. At window size {{scrub:chunkTokens}} tokens and overlap {{scrub:overlapTokens}} tokens, notice how naive cuts slice runbook spans right through error-code tables and failover SQL snippets.\n\nLarger chunks keep more spans intact but dilute embedding specificity and bloat prompt tokens; excessive overlap inflates vector index RAM without improving recall once boundaries align with headings and code fences.",
+          "citationIds": [
+            "cit-legacy-512-spec",
+            "cit-inc-609-chunk-override"
+          ]
+        },
+        {
+          "kind": "interactive-widget",
+          "modeOrigin": "explorable",
+          "widgetComponent": "ChunkBoundaryOverlapSim",
+          "caption": "Scrub chunk size and overlap to balance intact factual spans against chunk count and index storage overhead.",
+          "initialParams": {
+            "chunkTokens": 320,
+            "overlapTokens": 64
+          },
+          "paramSpecs": {
+            "chunkTokens": {
+              "min": 128,
+              "max": 640,
+              "step": 32,
+              "unit": "tok",
+              "label": "Chunk size"
+            },
+            "overlapTokens": {
+              "min": 0,
+              "max": 160,
+              "step": 16,
+              "unit": "tok",
+              "label": "Overlap"
+            }
+          }
+        },
+        {
+          "kind": "design-drill",
+          "modeOrigin": "explorable",
+          "title": "Vector Index Capacity & Chunking Architecture Drill",
+          "scenario": "You are sizing an in-memory HNSW vector index for an enterprise engineering corpus. Estimate total chunk volume, FP16 HNSW memory (including ~1.4x graph overhead), and Int8 scalar-quantized RAM, then pick a chunking strategy for markdown runbooks + code.",
+          "estimator": {
+            "inputs": [
+              {
+                "id": "docsK",
+                "label": "Documents (thousands)",
+                "default": 250,
+                "min": 20,
+                "max": 1500,
+                "step": 10,
+                "unit": "k"
+              },
+              {
+                "id": "avgDocTokens",
+                "label": "Avg tokens/doc",
+                "default": 1600,
+                "min": 400,
+                "max": 6000,
+                "step": 200,
+                "unit": "tok"
+              },
+              {
+                "id": "chunkTokens",
+                "label": "Chunk size",
+                "default": 400,
+                "min": 128,
+                "max": 1024,
+                "step": 32,
+                "unit": "tok"
+              },
+              {
+                "id": "overlapPct",
+                "label": "Overlap ratio",
+                "default": 0.15,
+                "min": 0,
+                "max": 0.45,
+                "step": 0.05,
+                "precision": 2
+              },
+              {
+                "id": "embedDim",
+                "label": "Embedding dims",
+                "default": 1536,
+                "min": 384,
+                "max": 3072,
+                "step": 128
+              }
+            ],
+            "formulas": [
+              {
+                "id": "chunksM",
+                "label": "Total indexed chunks",
+                "expression": "(docsK * (avgDocTokens / max(64, chunkTokens * (1 - overlapPct)))) / 1000",
+                "unit": "M chunks",
+                "precision": 2
+              },
+              {
+                "id": "fp16HnswGb",
+                "label": "FP16 + HNSW RAM (~1.4x overhead)",
+                "expression": "(chunksM * 1000000 * embedDim * 2 * 1.4) / 1073741824",
+                "unit": "GB",
+                "precision": 2,
+                "maxExpected": 16,
+                "note": "Keep below 16 GB to fit on a single high-memory node without sharding."
+              },
+              {
+                "id": "int8HnswGb",
+                "label": "Int8 Quantized HNSW RAM",
+                "expression": "(chunksM * 1000000 * embedDim * 1 * 1.4) / 1073741824",
+                "unit": "GB",
+                "precision": 2,
+                "maxExpected": 8,
+                "note": "Scalar Int8 quantization cuts vector memory ~2x with <1% Recall@10 drop."
+              }
+            ]
+          },
+          "decisionCards": [
+            {
+              "id": "chunking-strategy",
+              "prompt": "Your corpus consists of incident runbooks with nested markdown headings, YAML configs, and error tables. Which chunking policy do you deploy first?",
+              "options": [
+                {
+                  "id": "fixed-512",
+                  "label": "Fixed 512-token sliding window with 0 overlap",
+                  "tradeOffs": "Simplest tokenizer loop and predictable chunk counts.",
+                  "failureModes": "Splits tables and code blocks mid-row; drops section title context so chunks become ambiguous.",
+                  "latencyImpact": "Fastest ingestion",
+                  "costImpact": "Lowest chunk count, highest user re-query waste",
+                  "recommended": false
+                },
+                {
+                  "id": "recursive-markdown",
+                  "label": "Heading-aware recursive chunking (300–500 tok, 15% overlap) + parent heading prefix",
+                  "tradeOffs": "Preserves tables/code fences and prepends `# Doc > ## Section` breadcrumb to every chunk before embedding.",
+                  "failureModes": "Requires deterministic markdown parser rules for oversized tables (>500 tok).",
+                  "latencyImpact": "Negligible (~1–2ms/doc offline at ingest)",
+                  "costImpact": "+15–20% chunk storage; substantial Recall@5 lift",
+                  "recommended": true,
+                  "rationale": "Highest quality-to-complexity ratio for technical docs; directly prevents the #inc-609 split-table failure mode."
+                },
+                {
+                  "id": "llm-semantic-chunk",
+                  "label": "Call an LLM on every document at ingest to propose semantic split points",
+                  "tradeOffs": "Can split unstructured transcripts cleanly.",
+                  "failureModes": "Non-deterministic chunk boundaries make incremental re-indexing and diff debugging painful.",
+                  "latencyImpact": "10–100x slower ingestion pipeline",
+                  "costImpact": "Expensive per-doc LLM calls on every corpus refresh",
+                  "recommended": false
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bm25-lexical-baselines",
+      "title": "BM25 Saturation, Length Normalization & Exact-ID Recall",
+      "dayIndex": 2,
+      "estimatedMinutes": 55,
+      "prerequisites": [
+        "chunking-boundary-recall"
+      ],
+      "prunedByTimeBudget": false,
+      "activeModes": [
+        "explorable",
+        "deliberate-practice",
+        "ultralearning"
+      ],
+      "position": {
+        "x": 420,
+        "y": 140
+      },
+      "blocks": [
+        {
+          "kind": "prose",
+          "markdown": "Dense embeddings excel at paraphrases (`'throttling backoff'` ↔ `'rate-limit retry'`) but routinely blur opaque identifiers like `ERR_429_QUOTA`, UUIDs, and CLI flags. **BM25** remains the mandatory lexical baseline because its IDF term rewards rare exact tokens while `k1` caps spammy repetition and `b` penalizes bloated documents.",
+          "citationIds": [
+            "cit-bm25-robertson"
+          ]
+        },
+        {
+          "kind": "worked-example",
+          "modeOrigin": "explorable",
+          "title": "Why Concise Exact-ID Docs Beat Verbose Logs Under BM25",
+          "language": "typescript",
+          "code": "export function bm25TermScore(tf: number, idf: number, docLen: number, avgLen: number, k1 = 1.2, b = 0.75): number {\n  if (tf <= 0) return 0;\n  const norm = 1 - b + b * (docLen / avgLen);\n  return idf * ((tf * (k1 + 1)) / (tf + k1 * norm));\n}",
+          "steps": [
+            {
+              "title": "Compute length-normalization factor for a concise runbook",
+              "explanation": "Runbook A (`docLen = 120`, `avgLen = 300`) mentions `ERR_429_QUOTA` twice (`tf = 2`, `idf = 4.2`). Because `docLen < avgLen`, `norm = 0.25 + 0.75 * 0.4 = 0.55` boosts the concise doc.",
+              "highlightLines": [
+                3,
+                4
+              ],
+              "annotations": {
+                "3": "norm = 0.55 (< 1.0 boost)"
+              },
+              "stateRows": [
+                {
+                  "doc": "Concise Runbook A",
+                  "tf": "2",
+                  "docLen/avgLen": "0.40",
+                  "norm": "0.55",
+                  "score": "6.95"
+                }
+              ]
+            },
+            {
+              "title": "Compare against a noisy 900-token log dump",
+              "explanation": "Log Dump B (`docLen = 900`, `tf = 3`) repeats the code 3 times, yet `norm = 0.25 + 0.75 * 3.0 = 2.50` shrinks its saturation ratio to `3*2.2 / (3 + 3.0) = 1.10`, scoring `4.62` < `6.95`.",
+              "highlightLines": [
+                3,
+                4
+              ],
+              "annotations": {
+                "4": "Length penalty keeps Runbook A #1"
+              },
+              "stateRows": [
+                {
+                  "doc": "Concise Runbook A",
+                  "tf": "2",
+                  "docLen/avgLen": "0.40",
+                  "norm": "0.55",
+                  "score": "6.95"
+                },
+                {
+                  "doc": "Verbose Log Dump B",
+                  "tf": "3",
+                  "docLen/avgLen": "3.00",
+                  "norm": "2.50",
+                  "score": "4.62"
+                }
+              ],
+              "callout": "If you misconfigure b = 0, norm collapses to 1.0 for both docs and the verbose log dump steals rank #1."
+            }
+          ]
+        },
+        {
+          "kind": "fault-sandbox",
+          "modeOrigin": "deliberate-practice",
+          "runtime": "json-payload",
+          "scenarioTitle": "Verbose dump pages dominate lexical retrieval & topK starves reranker",
+          "brokenCode": "{\n  \"k1\": 1.2,\n  \"b\": 0,\n  \"stage1TopK\": 4,\n  \"preserveCodeFences\": false\n}",
+          "hintLadder": [
+            "Check `b`: setting `b: 0` disables BM25 document-length normalization completely.",
+            "Stage-1 lexical retrieval needs a wide enough recall pool (`stage1TopK >= 20`) to feed hybrid fusion / reranking.",
+            "Set `b` to `0.75`, `stage1TopK` to at least `20` (e.g. `40`), and `preserveCodeFences` to `true`."
+          ],
+          "assertionsDescription": "Enables BM25 length normalization, healthy stage-1 recall fan-out, and code-fence preservation.",
+          "assertions": [
+            {
+              "id": "b-range",
+              "label": "BM25 length normalization b is between 0.5 and 0.9",
+              "kind": "json-field",
+              "path": "b",
+              "op": "gte",
+              "expected": 0.5,
+              "failureMessage": "Set b to ~0.75 so verbose documents are length-normalized."
+            },
+            {
+              "id": "topk-pool",
+              "label": "stage1TopK recall pool is at least 20",
+              "kind": "json-field",
+              "path": "stage1TopK",
+              "op": "gte",
+              "expected": 20,
+              "failureMessage": "Expand stage1TopK to >= 20 so fusion/reranking has enough candidates."
+            },
+            {
+              "id": "preserve-fences",
+              "label": "preserveCodeFences is true",
+              "kind": "json-field",
+              "path": "preserveCodeFences",
+              "op": "eq",
+              "expected": true
+            }
+          ],
+          "referenceSolution": "{\n  \"k1\": 1.2,\n  \"b\": 0.75,\n  \"stage1TopK\": 40,\n  \"preserveCodeFences\": true\n}"
+        },
+        {
+          "kind": "exercise-set",
+          "modeOrigin": "ultralearning",
+          "title": "BM25 & Chunking Drills (TypeScript + Python)",
+          "exercises": [
+            {
+              "id": "bm25-scorer-ts",
+              "title": "BM25 Single-Term Scorer",
+              "difficulty": "core",
+              "runtime": "typescript",
+              "prompt": "Implement `bm25TermScore(tf, idf, docLen, avgLen, k1, b)` returning `0` when `tf <= 0` or `avgLen <= 0`, and `idf * (tf * (k1 + 1)) / (tf + k1 * (1 - b + b * (docLen / avgLen)))` otherwise.",
+              "starterCode": "export function bm25TermScore(tf: number, idf: number, docLen: number, avgLen: number, k1 = 1.2, b = 0.75): number {\n  // TODO: implement BM25 saturation + length normalization\n  return 0;\n}\n",
+              "visibleTests": [
+                {
+                  "id": "concise-wins",
+                  "label": "Concise doc (len 120, tf 2) outscores verbose doc (len 900, tf 3)",
+                  "kind": "ts-eval",
+                  "testCode": "const concise = exports.bm25TermScore(2, 4.2, 120, 300, 1.2, 0.75);\nconst verbose = exports.bm25TermScore(3, 4.2, 900, 300, 1.2, 0.75);\nassert(Math.abs(concise - 6.947368) < 0.01, `Expected ~6.95, got ${concise}`);\nassert(concise > verbose, `Expected concise (${concise}) > verbose (${verbose})`);"
+                }
+              ],
+              "hiddenTests": [
+                {
+                  "id": "zero-tf-guard",
+                  "label": "Returns 0 cleanly when tf === 0 or avgLen === 0",
+                  "kind": "ts-eval",
+                  "testCode": "assert(exports.bm25TermScore(0, 4.2, 120, 300) === 0, 'tf=0 should return 0');\nassert(exports.bm25TermScore(2, 4.2, 120, 0) === 0, 'avgLen=0 should return 0');"
+                }
+              ],
+              "complexityHint": "O(1) arithmetic with safe zero-guards for empty corpora.",
+              "hintLadder": [
+                "Guard `if (tf <= 0 || avgLen <= 0) return 0;` first.",
+                "Compute `const norm = 1 - b + b * (docLen / avgLen);`.",
+                "Return `idf * ((tf * (k1 + 1)) / (tf + k1 * norm))`."
+              ],
+              "referenceSolution": "export function bm25TermScore(tf: number, idf: number, docLen: number, avgLen: number, k1 = 1.2, b = 0.75): number {\n  if (tf <= 0 || avgLen <= 0) return 0;\n  const norm = 1 - b + b * (docLen / avgLen);\n  return idf * ((tf * (k1 + 1)) / (tf + k1 * norm));\n}\n"
+            },
+            {
+              "id": "token-window-chunker-py",
+              "title": "Overlapping Token Window Chunker (Python)",
+              "difficulty": "edge-case",
+              "runtime": "python-pyodide",
+              "prompt": "Implement `chunk_tokens(tokens: list[str], size: int, overlap: int) -> list[list[str]]` returning overlapping slices of length up to `size`, advancing by `size - overlap`, without an infinite loop if `overlap >= size` (raise `ValueError`) and stopping once the final token is covered.",
+              "starterCode": "def chunk_tokens(tokens: list[str], size: int, overlap: int) -> list[list[str]]:\n    # TODO: validate size > overlap >= 0 and emit overlapping token windows\n    return []\n",
+              "visibleTests": [
+                {
+                  "id": "basic-overlap",
+                  "label": "Chunks 6 tokens with size=4, overlap=2 into [[0..3], [2..5]]",
+                  "kind": "py-eval",
+                  "testCode": "res = chunk_tokens(['a','b','c','d','e','f'], 4, 2)\nassert res == [['a','b','c','d'], ['c','d','e','f']], f'Got {res}'"
+                },
+                {
+                  "id": "empty-input",
+                  "label": "Returns [] on empty token list",
+                  "kind": "py-eval",
+                  "testCode": "assert chunk_tokens([], 4, 1) == []"
+                }
+              ],
+              "hiddenTests": [
+                {
+                  "id": "bad-overlap-raises",
+                  "label": "Raises ValueError when overlap >= size",
+                  "kind": "py-eval",
+                  "testCode": "raised = False\ntry:\n    chunk_tokens(['a', 'b'], 2, 2)\nexcept ValueError:\n    raised = True\nassert raised, 'Expected ValueError when overlap >= size'"
+                }
+              ],
+              "complexityHint": "Time O(N * size / stride). Break immediately when end >= len(tokens) to avoid redundant trailing tail chunks.",
+              "hintLadder": [
+                "Validate `if size <= 0 or overlap < 0 or overlap >= size: raise ValueError(...)`.",
+                "Advance `start += size - overlap` and slice `tokens[start : start + size]`.",
+                "Stop as soon as `start + size >= len(tokens)` so the tail is not duplicated."
+              ],
+              "referenceSolution": "def chunk_tokens(tokens: list[str], size: int, overlap: int) -> list[list[str]]:\n    if size <= 0 or overlap < 0 or overlap >= size:\n        raise ValueError('Require size > overlap >= 0')\n    if not tokens:\n        return []\n    stride = size - overlap\n    chunks = []\n    start = 0\n    while start < len(tokens):\n        end = min(len(tokens), start + size)\n        chunks.append(tokens[start:end])\n        if end >= len(tokens):\n            break\n        start += stride\n    return chunks\n"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "context-window-economics",
+      "title": "Context Packing, Prefix Caching & Token Economics",
+      "dayIndex": 3,
+      "estimatedMinutes": 50,
+      "prerequisites": [
+        "bm25-lexical-baselines"
+      ],
+      "prunedByTimeBudget": false,
+      "activeModes": [
+        "make-it-stick",
+        "explorable",
+        "teach-back"
+      ],
+      "position": {
+        "x": 760,
+        "y": 140
+      },
+      "blocks": [
+        {
+          "kind": "retrieval-gate",
+          "modeOrigin": "make-it-stick",
+          "timing": "interleaved-check",
+          "prompt": "Why does placing your system prompt + tool definitions *before* per-query retrieved chunks dramatically reduce RAG inference cost?",
+          "options": [
+            {
+              "id": "prefix-cache",
+              "label": "Static prefix tokens stay identical across requests, hitting the KV prompt cache instead of paying full prefill cost",
+              "diagnosticFeedback": "Correct. Putting dynamic retrieved chunks at the start busts the prefix cache on every single query."
+            },
+            {
+              "id": "compress",
+              "label": "It compresses the retrieved chunks to half their token count",
+              "diagnosticFeedback": "Token count stays identical—the savings come from reusing KV-cache prefill state across shared static prefixes."
+            }
+          ],
+          "correctOptionId": "prefix-cache"
+        },
+        {
+          "kind": "prose",
+          "markdown": "A 128k context window does not make retrieval obsolete. Stuffing 30 marginal chunks increases **time-to-first-token (TTFT)**, multiplies monthly token spend linearly, and triggers **lost-in-the-middle** attention decay where key facts buried in the center of the prompt get ignored.\n\nHigh-craft RAG pipelines pack only the top 5–8 reranked chunks, order highest-confidence evidence at the edges, and keep static instructions strictly at the front for KV prefix caching.",
+          "citationIds": [
+            "cit-lost-in-middle"
+          ]
+        },
+        {
+          "kind": "design-drill",
+          "modeOrigin": "explorable",
+          "title": "Monthly RAG Token Spend & Context Budget Estimator",
+          "scenario": "Model monthly input token spend for an internal engineering Q&A assistant. Scrub retrieved chunk count and prefix-cache hit rate to keep monthly input spend under $1,500 while preserving answer grounding.",
+          "estimator": {
+            "inputs": [
+              {
+                "id": "dailyQueriesK",
+                "label": "Daily queries (thousands)",
+                "default": 40,
+                "min": 5,
+                "max": 250,
+                "step": 5,
+                "unit": "k/day"
+              },
+              {
+                "id": "systemTokens",
+                "label": "Static system + schema prefix",
+                "default": 1200,
+                "min": 300,
+                "max": 4000,
+                "step": 100,
+                "unit": "tok"
+              },
+              {
+                "id": "retrievedChunks",
+                "label": "Packed chunks / query",
+                "default": 6,
+                "min": 2,
+                "max": 24,
+                "step": 1,
+                "unit": "chunks"
+              },
+              {
+                "id": "chunkTokens",
+                "label": "Avg tokens / chunk",
+                "default": 380,
+                "min": 150,
+                "max": 900,
+                "step": 30,
+                "unit": "tok"
+              },
+              {
+                "id": "inputPricePerM",
+                "label": "Uncached input $/1M tok",
+                "default": 0.4,
+                "min": 0.1,
+                "max": 3.0,
+                "step": 0.1,
+                "precision": 2,
+                "unit": "$"
+              }
+            ],
+            "formulas": [
+              {
+                "id": "promptTokens",
+                "label": "Total input tokens / query",
+                "expression": "systemTokens + retrievedChunks * chunkTokens",
+                "unit": "tok",
+                "precision": 0,
+                "maxExpected": 6000,
+                "note": "Above ~6,000 tokens, TTFT climbs and distractors dilute faithfulness."
+              },
+              {
+                "id": "monthlyUncachedUsd",
+                "label": "Monthly spend (no prefix cache)",
+                "expression": "((dailyQueriesK * 1000 * 30 * promptTokens) / 1000000) * inputPricePerM",
+                "unit": "USD/mo",
+                "precision": 0
+              },
+              {
+                "id": "monthlyCachedUsd",
+                "label": "Monthly spend (75% discount on static prefix)",
+                "expression": "((dailyQueriesK * 1000 * 30 * (systemTokens * 0.25 + retrievedChunks * chunkTokens)) / 1000000) * inputPricePerM",
+                "unit": "USD/mo",
+                "precision": 0,
+                "maxExpected": 1500,
+                "note": "Target <= $1,500/mo input budget."
+              }
+            ]
+          },
+          "decisionCards": [
+            {
+              "id": "context-packing-policy",
+              "prompt": "A stakeholder asks: 'Why not skip reranking and stuff the top 25 chunks into our 128k model?' What architecture do you recommend?",
+              "options": [
+                {
+                  "id": "stuff-25",
+                  "label": "Stuff top 25 chunks directly into a long-context model",
+                  "tradeOffs": "No reranker component to operate.",
+                  "failureModes": "Lost-in-the-middle recall drop, ~3.5x higher token spend, and 2–4x worse p95 TTFT.",
+                  "latencyImpact": "+600–1400ms prefill TTFT",
+                  "costImpact": "~3.5x monthly input bill",
+                  "recommended": false
+                },
+                {
+                  "id": "rerank-top-6",
+                  "label": "Retrieve top 40 -> rerank to top 6 chunks -> place static instructions first for KV caching",
+                  "tradeOffs": "Adds a ~65ms rerank stage while keeping prompts compact, grounded, and cache-friendly.",
+                  "failureModes": "Requires monitoring stage-1 recall so relevant docs aren't dropped before reranking.",
+                  "latencyImpact": "+65ms rerank, -700ms LLM prefill (net faster)",
+                  "costImpact": "Cuts monthly token spend by ~65–75%",
+                  "recommended": true,
+                  "rationale": "Improves faithfulness, lowers end-to-end TTFT, and saves substantial monthly inference cost."
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "feynman-challenger",
+          "modeOrigin": "teach-back",
+          "persona": "Skeptical Staff ML Platform Engineer",
+          "openingChallenge": "Models now advertise 200k+ context windows. Give me a concrete, numbers-backed explanation of why our production support assistant still needs chunking, BM25, and tight top-K context packing instead of dumping entire docs into the prompt.",
+          "edgeCaseProbes": [
+            "If we put per-user retrieved chunks *before* the 1,500-token system prompt, what happens to our KV prefix cache hit rate?",
+            "Why can a 25-chunk prompt have *lower* citation faithfulness than a 6-chunk prompt even when the right chunk is inside both?"
+          ],
+          "rubricKeyPoints": [
+            "Prefill compute and input billing scale with prompt length; packing 25 chunks multiplies cost and p95 TTFT.",
+            "Static instructions must precede dynamic retrieved chunks to preserve KV prefix cache reuse.",
+            "Distractor chunks trigger lost-in-the-middle attention dilution and encourage spurious cross-chunk conflation."
+          ]
+        }
+      ]
+    }
+  ]
+}

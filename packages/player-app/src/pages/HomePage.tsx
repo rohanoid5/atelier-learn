@@ -613,9 +613,12 @@ function AuthoringHomePage({
       const savePath = await exporter.pickAtelierArchiveSavePath(slug);
       if (!savePath) return;
       const report = await exporter.exportAtelierArchive(slug, savePath);
+      const chapterPart = report.hasBook
+        ? `${report.chapterCount ?? 0} chapter${report.chapterCount === 1 ? "" : "s"}, `
+        : "";
       setArchiveNotice({
         tone: "pass",
-        message: `Exported "${report.slug}" (${report.widgetCount} widget${report.widgetCount === 1 ? "" : "s"}, ${Math.max(1, Math.round(report.bytesWritten / 1024))} KB) to ${report.archivePath}.`,
+        message: `Exported "${report.slug}" (${chapterPart}${report.widgetCount} widget${report.widgetCount === 1 ? "" : "s"}, ${Math.max(1, Math.round(report.bytesWritten / 1024))} KB) to ${report.archivePath}.`,
       });
     } catch (err) {
       setArchiveNotice({
@@ -1514,7 +1517,7 @@ function AuthoringHomePage({
                         >
                           Cancel
                         </button>
-                      ) : desktopRuntime && !c.hasBook ? (
+                      ) : desktopRuntime ? (
                         <button
                           type="button"
                           className="al-intake-btn al-home__archive-btn"
@@ -1656,7 +1659,7 @@ function AuthoringHomePage({
         <ExportStaticSiteModal
           open={exportModalOpen}
           onClose={() => setExportModalOpen(false)}
-          courses={compiledCourses.filter((c) => !c.hasBook)}
+          courses={compiledCourses}
         />
       ) : null}
     </main>

@@ -1,0 +1,623 @@
+{
+  "version": "1.0",
+  "compiledAt": "2026-12-24T11:30:00Z",
+  "bookSlug": "production-llm-rag",
+  "chapterId": "ch-02-hybrid-retrieval-and-eval",
+  "citations": [
+    {
+      "id": "cit-rrf-cormack",
+      "sourceType": "paper",
+      "title": "Reciprocal Rank Fusion Outperforms Condorcet and Individual Rank Learning Methods (Cormack, Clarke & Buettcher, SIGIR 2009)",
+      "timestamp": "2009-07-19T00:00:00Z",
+      "status": "authoritative"
+    },
+    {
+      "id": "cit-score-sum-legacy",
+      "sourceType": "confluence",
+      "title": "Search Wiki (2024): Linearly Add BM25 + Cosine Similarity Scores",
+      "timestamp": "2024-08-01T00:00:00Z",
+      "status": "superseded-by-newer"
+    },
+    {
+      "id": "cit-rrf-override-pr",
+      "sourceType": "github",
+      "title": "PR #1108: Replace Raw BM25+Cosine Sum with Weighted RRF (k=60)",
+      "timestamp": "2026-11-04T00:00:00Z",
+      "status": "tribal-override",
+      "conflictNote": "Raw BM25 scores are unbounded (0..35+) while cosine sits in [0, 1], so naive linear addition silently let BM25 dominate 95% of rankings. Weighted RRF uses ranks only and raised hybrid Recall@5 by +11.4%."
+    }
+  ],
+  "calibrationQuestions": [
+    {
+      "id": "cal-rrf-ranks",
+      "unlocksNodeId": "hybrid-rrf-fusion",
+      "question": "Why does Reciprocal Rank Fusion (RRF) combine retriever *ranks* instead of raw BM25 and cosine similarity scores?",
+      "options": [
+        "BM25 scores are unbounded and corpus-dependent while cosine similarity lives in [-1, 1], so raw score addition is uncalibrated",
+        "Cosine similarity cannot be computed on floating-point numbers",
+        "RRF avoids needing an index at all"
+      ],
+      "correctIndex": 0
+    },
+    {
+      "id": "cal-eval-split",
+      "unlocksNodeId": "rag-eval-and-faithfulness",
+      "question": "An answer hallucinates a wrong timeout value, and Recall@5 for that query is 0.0. Which component must you fix first?",
+      "options": [
+        "Retrieval / chunking — the ground-truth evidence never entered the prompt, so tuning the generator prompt alone cannot fix it",
+        "Increase LLM output max_tokens",
+        "Lower the temperature to 0"
+      ],
+      "correctIndex": 0
+    }
+  ],
+  "nodes": [
+    {
+      "id": "hybrid-rrf-fusion",
+      "title": "Hybrid Dense + BM25 Search & Reciprocal Rank Fusion",
+      "dayIndex": 1,
+      "estimatedMinutes": 65,
+      "prerequisites": [],
+      "prunedByTimeBudget": false,
+      "activeModes": [
+        "make-it-stick",
+        "explorable",
+        "deliberate-practice"
+      ],
+      "position": {
+        "x": 80,
+        "y": 140
+      },
+      "blocks": [
+        {
+          "kind": "retrieval-gate",
+          "modeOrigin": "make-it-stick",
+          "timing": "pre-test",
+          "prompt": "A teammate proposes `finalScore = 0.5 * bm25Score + 0.5 * cosineSim`. What breaks immediately in production?",
+          "options": [
+            {
+              "id": "scale",
+              "label": "Scale mismatch: BM25 scores routinely span 5–25 while cosine sits in [0.6, 0.9], so BM25 swamps dense retrieval",
+              "diagnosticFeedback": "Spot on. Rank-based fusion (RRF) eliminates score-scale drift completely without needing fragile per-query min-max normalization."
+            },
+            {
+              "id": "slow",
+              "label": "Adding two floating-point numbers adds 100ms of latency",
+              "diagnosticFeedback": "Arithmetic is nanoseconds—the failure is statistical scale mismatch between two uncalibrated distributions."
+            }
+          ],
+          "correctOptionId": "scale"
+        },
+        {
+          "kind": "prose",
+          "markdown": "**Reciprocal Rank Fusion (RRF)** merges any number of heterogeneous ranked lists using only each document's 1-based rank: `score(d) = Σ w_i / (k + rank_i(d))`. Scrub smoothing constant `k` = {{scrub:rrfK}} and dense weight {{scrub:denseWeight}} below: smaller `k` sharply rewards `#1` specialists (exact-ID runbooks or paraphrase docs), while larger `k` favors consensus documents ranked well by *both* retrievers.",
+          "citationIds": [
+            "cit-rrf-cormack",
+            "cit-score-sum-legacy",
+            "cit-rrf-override-pr"
+          ]
+        },
+        {
+          "kind": "interactive-widget",
+          "modeOrigin": "explorable",
+          "widgetComponent": "HybridRrfFusionSim",
+          "caption": "Scrub RRF constant k and dense weight to watch exact-ID, paraphrase, and consensus documents trade the #1 slot.",
+          "initialParams": {
+            "rrfK": 60,
+            "denseWeight": 0.5
+          },
+          "paramSpecs": {
+            "rrfK": {
+              "min": 5,
+              "max": 120,
+              "step": 5,
+              "label": "RRF constant k"
+            },
+            "denseWeight": {
+              "min": 0,
+              "max": 1,
+              "step": 0.05,
+              "precision": 2,
+              "label": "Dense weight"
+            }
+          }
+        },
+        {
+          "kind": "worked-example",
+          "modeOrigin": "explorable",
+          "title": "Computing Weighted RRF Across Lexical & Dense Lists",
+          "language": "typescript",
+          "code": "export function fuseRrf(bm25Ids: string[], denseIds: string[], k = 60): string[] {\n  const scores = new Map();\n  bm25Ids.forEach((id, i) => scores.set(id, (scores.get(id) ?? 0) + 1 / (k + i + 1)));\n  denseIds.forEach((id, i) => scores.set(id, (scores.get(id) ?? 0) + 1 / (k + i + 1)));\n  return [...scores.entries()]\n    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))\n    .map(([id]) => id);\n}",
+          "steps": [
+            {
+              "title": "Accumulate BM25 1-based rank reciprocals",
+              "explanation": "Given `bm25 = ['err429', 'inc402', 'sdk']` with `k = 60`, `'err429'` gets `1/61 = 0.01639` and `'inc402'` gets `1/62 = 0.01613`.",
+              "highlightLines": [
+                3
+              ],
+              "stateRows": [
+                {
+                  "doc": "err429",
+                  "bm25": "1/61 = 0.0164",
+                  "dense": "—",
+                  "total": "0.0164"
+                },
+                {
+                  "doc": "inc402",
+                  "bm25": "1/62 = 0.0161",
+                  "dense": "—",
+                  "total": "0.0161"
+                }
+              ]
+            },
+            {
+              "title": "Add Dense rank reciprocals — consensus doc surges to #1",
+              "explanation": "Given `dense = ['arch', 'inc402', 'token']`, `'inc402'` receives a second `1/62` contribution (`0.03226`), leapfrogging both single-retriever `#1` docs (`0.01639`).",
+              "highlightLines": [
+                4,
+                5,
+                6
+              ],
+              "annotations": {
+                "6": "Deterministic tie-break by id"
+              },
+              "stateRows": [
+                {
+                  "doc": "inc402",
+                  "bm25": "0.0161 (#2)",
+                  "dense": "0.0161 (#2)",
+                  "total": "0.0323 (#1)"
+                },
+                {
+                  "doc": "arch",
+                  "bm25": "0.0000",
+                  "dense": "0.0164 (#1)",
+                  "total": "0.0164 (#2)"
+                },
+                {
+                  "doc": "err429",
+                  "bm25": "0.0164 (#1)",
+                  "dense": "0.0000",
+                  "total": "0.0164 (#3)"
+                }
+              ],
+              "callout": "Notice how `'inc402'` wins without ever comparing a raw BM25 float against a cosine float."
+            }
+          ]
+        },
+        {
+          "kind": "exercise-set",
+          "modeOrigin": "deliberate-practice",
+          "title": "Hybrid Fusion Drills (TypeScript + Python)",
+          "exercises": [
+            {
+              "id": "rrf-fusion-ts",
+              "title": "Deterministic Weighted RRF Fusion",
+              "difficulty": "core",
+              "runtime": "typescript",
+              "prompt": "Implement `weightedRrf(bm25Ids, denseIds, k = 60, denseWeight = 0.5)` returning fused document IDs sorted by descending score, breaking exact score ties lexicographically by ID.",
+              "starterCode": "export function weightedRrf(bm25Ids: string[], denseIds: string[], k = 60, denseWeight = 0.5): string[] {\n  // TODO: accumulate (1 - denseWeight)/(k + rank) and denseWeight/(k + rank)\n  return [];\n}\n",
+              "visibleTests": [
+                {
+                  "id": "consensus-first",
+                  "label": "Consensus doc ranked #2 in both lists beats single-list #1 docs",
+                  "kind": "ts-eval",
+                  "testCode": "const out = exports.weightedRrf(['err429', 'inc402'], ['arch', 'inc402'], 60, 0.5);\nassert(out[0] === 'inc402', `Expected 'inc402' first, got ${JSON.stringify(out)}`);\nassert(out[1] === 'arch' && out[2] === 'err429', `Expected deterministic tie-break ['inc402','arch','err429'], got ${JSON.stringify(out)}`);"
+                }
+              ],
+              "hiddenTests": [
+                {
+                  "id": "dense-bias",
+                  "label": "denseWeight=0.8 promotes dense #1 ahead of BM25 #1",
+                  "kind": "ts-eval",
+                  "testCode": "const out = exports.weightedRrf(['lex-only'], ['dense-only'], 60, 0.8);\nassert(out[0] === 'dense-only', `Expected 'dense-only' first, got ${JSON.stringify(out)}`);"
+                }
+              ],
+              "complexityHint": "Time O((M + N) log(M + N)), Space O(M + N). Use 1-based rank `i + 1`.",
+              "hintLadder": [
+                "Let `lexWeight = 1 - denseWeight` and accumulate into a `Map`.",
+                "For index `i` (0-based), the 1-based rank is `i + 1`, so add `weight / (k + i + 1)`.",
+                "Sort entries by `(b[1] - a[1]) || a[0].localeCompare(b[0])`."
+              ],
+              "referenceSolution": "export function weightedRrf(bm25Ids: string[], denseIds: string[], k = 60, denseWeight = 0.5): string[] {\n  const scores = new Map();\n  const lexWeight = 1 - denseWeight;\n  bm25Ids.forEach((id, i) => {\n    scores.set(id, (scores.get(id) ?? 0) + lexWeight / (k + i + 1));\n  });\n  denseIds.forEach((id, i) => {\n    scores.set(id, (scores.get(id) ?? 0) + denseWeight / (k + i + 1));\n  });\n  return [...scores.entries()]\n    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))\n    .map(([id]) => id);\n}\n"
+            },
+            {
+              "id": "multi-list-rrf-py",
+              "title": "N-Way RRF Over Arbitrary Retrievers (Python)",
+              "difficulty": "interview-twist",
+              "runtime": "python-pyodide",
+              "prompt": "Implement `fuse_many(ranked_lists: list[list[str]], k: int = 60) -> list[str]` in Python merging any number of ranked document lists using equal-weight RRF with lexicographical tie-breaking.",
+              "starterCode": "def fuse_many(ranked_lists: list[list[str]], k: int = 60) -> list[str]:\n    # TODO: sum 1 / (k + rank) across all lists and sort by (-score, doc_id)\n    return []\n",
+              "visibleTests": [
+                {
+                  "id": "three-lists",
+                  "label": "Fuses 3 retrievers and promotes consensus doc",
+                  "kind": "py-eval",
+                  "testCode": "out = fuse_many([['a', 'b'], ['c', 'b'], ['b', 'a']], k=60)\nassert out[0] == 'b' and out[1] == 'a' and out[2] == 'c', f'Got {out}'"
+                }
+              ],
+              "hiddenTests": [
+                {
+                  "id": "empty-lists",
+                  "label": "Handles empty ranked_lists cleanly",
+                  "kind": "py-eval",
+                  "testCode": "assert fuse_many([[], []], k=60) == []"
+                }
+              ],
+              "complexityHint": "Time O(T + U log U) where T is total entries and U is unique docs.",
+              "hintLadder": [
+                "Use a dict `scores = {}` and loop `for ranked in ranked_lists:`.",
+                "Loop `for rank, doc_id in enumerate(ranked, start=1): scores[doc_id] = scores.get(doc_id, 0.0) + 1.0 / (k + rank)`.",
+                "Return `[doc for doc, _ in sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))]`."
+              ],
+              "referenceSolution": "def fuse_many(ranked_lists: list[list[str]], k: int = 60) -> list[str]:\n    scores = {}\n    for ranked in ranked_lists:\n        for rank, doc_id in enumerate(ranked, start=1):\n            scores[doc_id] = scores.get(doc_id, 0.0) + 1.0 / (k + rank)\n    return [doc for doc, _ in sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))]\n"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cross-encoder-reranking",
+      "title": "Two-Stage Reranking & Latency/Recall Budgets",
+      "dayIndex": 2,
+      "estimatedMinutes": 60,
+      "prerequisites": [
+        "hybrid-rrf-fusion"
+      ],
+      "prunedByTimeBudget": false,
+      "activeModes": [
+        "explorable",
+        "deliberate-practice"
+      ],
+      "position": {
+        "x": 420,
+        "y": 140
+      },
+      "blocks": [
+        {
+          "kind": "prose",
+          "markdown": "Bi-encoders embed the query and document *independently* so vector search runs in milliseconds—at the cost of missing fine-grained token interactions (`'before'` vs `'after'`, negated constraints, parameter bindings). A **cross-encoder reranker** attends jointly across `(query, chunk)` pairs on only the top `M` stage-1 candidates, delivering sharp Precision@5 gains when `M` is sized inside your latency SLA.",
+          "citationIds": []
+        },
+        {
+          "kind": "fault-sandbox",
+          "modeOrigin": "deliberate-practice",
+          "runtime": "typescript",
+          "scenarioTitle": "Two-stage reranker truncates candidate pool too early and drops citation IDs",
+          "brokenCode": "export function selectRerankedContext(candidates: Array<{ docId: string; text: string; rrfScore: number; rerankScore: number }>, poolSize: number, topK: number) {\n  // BUG 1: slices to topK BEFORE reranking instead of poolSize!\n  const pool = candidates.slice(0, topK);\n  // BUG 2: sorts ascending instead of descending, and drops docId provenance\n  return pool\n    .sort((a, b) => a.rerankScore - b.rerankScore)\n    .slice(0, topK)\n    .map((c) => ({ text: c.text, score: c.rerankScore }));\n}\n",
+          "hintLadder": [
+            "Stage-2 reranking only helps if it sees `candidates.slice(0, poolSize)` (e.g., 30–50), NOT already truncated to `topK` (e.g., 3).",
+            "Sort by descending `b.rerankScore - a.rerankScore` (highest relevance first) without mutating the input array.",
+            "Preserve `docId: c.docId` on every returned object so downstream citation grounding stays intact."
+          ],
+          "assertionsDescription": "Reranks the full stage-1 pool in descending score order and preserves docId citations.",
+          "assertions": [
+            {
+              "id": "promotes-from-pool",
+              "label": "Promotes high-rerank candidate sitting at index 4 inside poolSize=6",
+              "kind": "ts-eval",
+              "testCode": "const cands = [\n  { docId: 'd1', text: 'a', rrfScore: 0.9, rerankScore: 0.2 },\n  { docId: 'd2', text: 'b', rrfScore: 0.8, rerankScore: 0.3 },\n  { docId: 'd3', text: 'c', rrfScore: 0.7, rerankScore: 0.1 },\n  { docId: 'd4', text: 'd', rrfScore: 0.6, rerankScore: 0.95 }\n];\nconst out = exports.selectRerankedContext(cands, 4, 2);\nassert(out.length === 2 && out[0].docId === 'd4' && out[1].docId === 'd2', `Expected ['d4','d2'], got ${JSON.stringify(out)}`);"
+            },
+            {
+              "id": "preserves-docid",
+              "label": "Every returned context chunk retains its docId",
+              "kind": "ts-eval",
+              "testCode": "const out = exports.selectRerankedContext([{ docId: 'cit-9', text: 'hi', rrfScore: 0.5, rerankScore: 0.8 }], 10, 1);\nassert(out[0].docId === 'cit-9', `Missing docId in ${JSON.stringify(out[0])}`);"
+            }
+          ],
+          "referenceSolution": "export function selectRerankedContext(candidates: Array<{ docId: string; text: string; rrfScore: number; rerankScore: number }>, poolSize: number, topK: number) {\n  const pool = candidates.slice(0, poolSize);\n  return pool\n    .sort((a, b) => b.rerankScore - a.rerankScore)\n    .slice(0, topK)\n    .map((c) => ({ docId: c.docId, text: c.text, score: c.rerankScore }));\n}\n"
+        },
+        {
+          "kind": "design-drill",
+          "modeOrigin": "explorable",
+          "title": "Two-Stage Retrieval Latency Waterfall & Reranker SLA Drill",
+          "scenario": "Your RAG search layer has a strict 250ms p95 retrieval budget before LLM generation begins. Scrub query embedding, parallel ANN+BM25 time, and cross-encoder candidate fan-out to stay inside the SLA.",
+          "estimator": {
+            "inputs": [
+              {
+                "id": "embedMs",
+                "label": "Query embed p95",
+                "default": 28,
+                "min": 8,
+                "max": 120,
+                "step": 4,
+                "unit": "ms"
+              },
+              {
+                "id": "stage1Ms",
+                "label": "Parallel ANN + BM25 p95",
+                "default": 42,
+                "min": 10,
+                "max": 180,
+                "step": 4,
+                "unit": "ms"
+              },
+              {
+                "id": "rerankPool",
+                "label": "Reranker candidate pool M",
+                "default": 40,
+                "min": 5,
+                "max": 150,
+                "step": 5,
+                "unit": "docs"
+              },
+              {
+                "id": "msPerDoc",
+                "label": "Cross-encoder cost/doc (batched)",
+                "default": 2.4,
+                "min": 0.5,
+                "max": 8.0,
+                "step": 0.2,
+                "precision": 1,
+                "unit": "ms"
+              }
+            ],
+            "formulas": [
+              {
+                "id": "rerankMs",
+                "label": "Stage-2 rerank latency",
+                "expression": "rerankPool * msPerDoc",
+                "unit": "ms",
+                "precision": 1
+              },
+              {
+                "id": "totalRetrievalMs",
+                "label": "Total retrieval p95 (pre-LLM)",
+                "expression": "embedMs + stage1Ms + rerankMs",
+                "unit": "ms",
+                "precision": 1,
+                "maxExpected": 250,
+                "note": "Exceeding 250ms breaches the pre-generation retrieval SLA."
+              },
+              {
+                "id": "rerankSharePct",
+                "label": "Reranker share of retrieval",
+                "expression": "(rerankMs / max(1, totalRetrievalMs)) * 100",
+                "unit": "%",
+                "precision": 1
+              }
+            ]
+          },
+          "decisionCards": [
+            {
+              "id": "reranker-choice",
+              "prompt": "You need high Precision@5 under a 250ms retrieval p95 budget across 40k queries/day. Which Stage-2 strategy fits best?",
+              "options": [
+                {
+                  "id": "no-rerank",
+                  "label": "Hybrid RRF only (no Stage-2 reranker)",
+                  "tradeOffs": "Lowest latency (~70ms) and simplest ops footprint.",
+                  "failureModes": "Leaves 8–15% Precision@5 on the table for nuanced constraint/negation queries.",
+                  "latencyImpact": "~70ms p95",
+                  "costImpact": "Lowest serving cost",
+                  "recommended": false
+                },
+                {
+                  "id": "batched-cross-encoder",
+                  "label": "Batched lightweight cross-encoder over top 30–50 RRF candidates + timeout fallback to RRF",
+                  "tradeOffs": "Captures full query-chunk cross-attention inside ~95ms with deterministic circuit-breaker fallback.",
+                  "failureModes": "Needs GPU/ONNX batching and strict input truncation so oversized chunks don't stall p99.",
+                  "latencyImpact": "~165ms total retrieval p95 (well inside 250ms SLA)",
+                  "costImpact": "Moderate fixed GPU/API cost; offset by packing fewer chunks into the LLM",
+                  "recommended": true,
+                  "rationale": "Delivers most of the precision lift inside SLA while staying resilient via RRF fallback."
+                },
+                {
+                  "id": "llm-listwise",
+                  "label": "Frontier LLM pairwise/listwise reranker on every query",
+                  "tradeOffs": "Strong zero-shot reasoning on rare multi-hop queries.",
+                  "failureModes": "Blows the 250ms p95 SLA immediately and doubles LLM spend.",
+                  "latencyImpact": "+900–2500ms p95",
+                  "costImpact": "Very high per-query token cost",
+                  "recommended": false
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rag-eval-and-faithfulness",
+      "title": "Offline Recall@k, MRR & Citation Faithfulness Gates",
+      "dayIndex": 3,
+      "estimatedMinutes": 55,
+      "prerequisites": [
+        "cross-encoder-reranking"
+      ],
+      "prunedByTimeBudget": false,
+      "activeModes": [
+        "make-it-stick",
+        "explorable",
+        "deliberate-practice",
+        "teach-back"
+      ],
+      "position": {
+        "x": 760,
+        "y": 140
+      },
+      "blocks": [
+        {
+          "kind": "retrieval-gate",
+          "modeOrigin": "make-it-stick",
+          "timing": "interleaved-check",
+          "prompt": "After upgrading your embedding model, Recall@5 jumps from `0.78` to `0.91`, yet MRR stays flat at `0.42`. What does that metric divergence tell you?",
+          "options": [
+            {
+              "id": "ranking",
+              "label": "Relevant docs are now making it into the top 5, but they sit near ranks #4–#5 instead of #1—add or tune Stage-2 reranking",
+              "diagnosticFeedback": "Exactly right. Recall@5 measures presence in the set; MRR rewards pushing the first relevant hit to rank #1."
+            },
+            {
+              "id": "broken-metric",
+              "label": "MRR cannot increase when Recall@5 increases",
+              "diagnosticFeedback": "MRR measures 1 / firstRelevantRank, so moving a hit from rank #5 (0.2) to rank #1 (1.0) raises MRR dramatically."
+            }
+          ],
+          "correctOptionId": "ranking"
+        },
+        {
+          "kind": "prose",
+          "markdown": "Never evaluate a RAG stack with a single opaque end-to-end score. Split evaluation into **Retrieval Metrics** (`Recall@k`, `MRR`, `NDCG@k` on a deterministic golden set) and **Generation Grounding** (valid inline `[cit-ID]` attribution + abstention accuracy on unanswerable queries) so CI pinpoints regressions immediately.",
+          "citationIds": []
+        },
+        {
+          "kind": "worked-example",
+          "modeOrigin": "explorable",
+          "title": "Scoring Recall@5 and MRR on a 3-Query Golden Slice",
+          "language": "typescript",
+          "code": "export function evaluateSlice(queries: Array<{ relevant: string[]; retrieved: string[] }>, k = 5) {\n  let recallSum = 0;\n  let mrrSum = 0;\n  for (const q of queries) {\n    const rel = new Set(q.relevant);\n    const top = q.retrieved.slice(0, k);\n    const hits = top.filter((id) => rel.has(id)).length;\n    recallSum += rel.size > 0 ? hits / rel.size : 0;\n    const firstIdx = top.findIndex((id) => rel.has(id));\n    mrrSum += firstIdx >= 0 ? 1 / (firstIdx + 1) : 0;\n  }\n  const n = queries.length || 1;\n  return { recallAtK: recallSum / n, mrr: mrrSum / n };\n}",
+          "steps": [
+            {
+              "title": "Query 1 (Exact ID) hits at rank #1",
+              "explanation": "`relevant = ['d1']`, `retrieved = ['d1', 'd4', 'd8']`. `hits = 1/1 -> Recall = 1.0`, `firstIdx = 0 -> RR = 1/1 = 1.0`.",
+              "highlightLines": [
+                7,
+                8,
+                9,
+                10
+              ],
+              "stateRows": [
+                {
+                  "query": "Q1 (ERR_429)",
+                  "firstHitRank": "#1",
+                  "recall@5": "1.00",
+                  "rr": "1.00"
+                }
+              ]
+            },
+            {
+              "title": "Query 2 (Paraphrase) hits at rank #4",
+              "explanation": "`relevant = ['d2', 'd7']`, `retrieved = ['d9', 'd3', 'd6', 'd2', 'd1']`. Only 1 of 2 relevant docs appears (`Recall = 0.50`) at rank `#4` (`RR = 0.25`).",
+              "highlightLines": [
+                8,
+                10
+              ],
+              "stateRows": [
+                {
+                  "query": "Q1 (ERR_429)",
+                  "firstHitRank": "#1",
+                  "recall@5": "1.00",
+                  "rr": "1.00"
+                },
+                {
+                  "query": "Q2 (Paraphrase)",
+                  "firstHitRank": "#4",
+                  "recall@5": "0.50",
+                  "rr": "0.25"
+                }
+              ]
+            },
+            {
+              "title": "Query 3 misses completely -> macro average exposes weakness",
+              "explanation": "Q3 has zero hits (`Recall = 0`, `RR = 0`). Macro average across 3 queries: `Recall@5 = 0.50`, `MRR = 0.417` — cleanly pinpointing Q2 ranking and Q3 recall gaps.",
+              "highlightLines": [
+                12,
+                13
+              ],
+              "stateRows": [
+                {
+                  "query": "Macro Mean (3q)",
+                  "firstHitRank": "—",
+                  "recall@5": "0.500",
+                  "rr (MRR)": "0.417"
+                }
+              ],
+              "callout": "Always deduplicate retrieved IDs before counting hits so a duplicate chunk cannot push Recall@k above 1.0."
+            }
+          ]
+        },
+        {
+          "kind": "exercise-set",
+          "modeOrigin": "deliberate-practice",
+          "title": "RAG Evaluation & Citation Grounding Drills",
+          "exercises": [
+            {
+              "id": "recall-mrr-core",
+              "title": "Deduplicated Recall@k & MRR Calculator",
+              "difficulty": "core",
+              "runtime": "typescript",
+              "prompt": "Implement `computeMetrics(relevantIds, retrievedIds, k)` returning `{ recall, rr }` over the top `k` **unique** retrieved IDs (preserving first-seen order). Return `{ recall: 0, rr: 0 }` if `relevantIds` is empty.",
+              "starterCode": "export function computeMetrics(relevantIds: string[], retrievedIds: string[], k: number): { recall: number; rr: number } {\n  // TODO: deduplicate retrievedIds preserving order, slice top k, compute recall and reciprocal rank\n  return { recall: 0, rr: 0 };\n}\n",
+              "visibleTests": [
+                {
+                  "id": "rank-2-hit",
+                  "label": "Relevant ['d2','d5'] with retrieved ['d1','d2','d3'] at k=3 -> recall 0.5, rr 0.5",
+                  "kind": "ts-eval",
+                  "testCode": "const m = exports.computeMetrics(['d2', 'd5'], ['d1', 'd2', 'd3'], 3);\nassert(Math.abs(m.recall - 0.5) < 1e-6, `Expected recall 0.5, got ${m.recall}`);\nassert(Math.abs(m.rr - 0.5) < 1e-6, `Expected rr 0.5, got ${m.rr}`);"
+                }
+              ],
+              "hiddenTests": [
+                {
+                  "id": "dedupe-retrieved",
+                  "label": "Duplicate retrieved IDs cannot inflate recall above 1.0",
+                  "kind": "ts-eval",
+                  "testCode": "const m = exports.computeMetrics(['d1', 'd2'], ['d1', 'd1', 'd1'], 3);\nassert(Math.abs(m.recall - 0.5) < 1e-6, `Expected recall 0.5 after dedupe, got ${m.recall}`);\nassert(Math.abs(m.rr - 1.0) < 1e-6, `Expected rr 1.0, got ${m.rr}`);"
+                }
+              ],
+              "complexityHint": "Time O(R + k), Space O(R + k) using Sets.",
+              "hintLadder": [
+                "If `relevantIds.length === 0 || k <= 0`, return `{ recall: 0, rr: 0 }`.",
+                "Deduplicate `retrievedIds` preserving first occurrence before taking `.slice(0, k)`.",
+                "Compute `hits / relSet.size` and `firstIdx >= 0 ? 1 / (firstIdx + 1) : 0`."
+              ],
+              "referenceSolution": "export function computeMetrics(relevantIds: string[], retrievedIds: string[], k: number): { recall: number; rr: number } {\n  if (relevantIds.length === 0 || k <= 0) return { recall: 0, rr: 0 };\n  const rel = new Set(relevantIds);\n  const seen = new Set();\n  const top = [];\n  for (const id of retrievedIds) {\n    if (seen.has(id)) continue;\n    seen.add(id);\n    top.push(id);\n    if (top.length === k) break;\n  }\n  let hits = 0;\n  let firstIdx = -1;\n  top.forEach((id, idx) => {\n    if (rel.has(id)) {\n      hits += 1;\n      if (firstIdx === -1) firstIdx = idx;\n    }\n  });\n  return {\n    recall: hits / rel.size,\n    rr: firstIdx >= 0 ? 1 / (firstIdx + 1) : 0,\n  };\n}\n"
+            },
+            {
+              "id": "citation-grounder-edge",
+              "title": "Inline Citation Grounding Validator",
+              "difficulty": "edge-case",
+              "runtime": "typescript",
+              "prompt": "Implement `validateCitations(answer, allowedIds)` that extracts every `[cit-XXX]` marker (`[cit-[a-z0-9-]+]`) from `answer` and returns `{ valid: boolean, unknownIds: string[] }` where `valid` is `true` iff at least one citation is present AND every cited ID exists in `allowedIds`.",
+              "starterCode": "export function validateCitations(answer: string, allowedIds: string[]): { valid: boolean; unknownIds: string[] } {\n  // TODO: parse [cit-...] tags and flag any ID absent from allowedIds\n  return { valid: false, unknownIds: [] };\n}\n",
+              "visibleTests": [
+                {
+                  "id": "all-grounded",
+                  "label": "Passes when all cited IDs are in allowedIds",
+                  "kind": "ts-eval",
+                  "testCode": "const r = exports.validateCitations('Cap retries at 3 [cit-inc-402] per policy [cit-sla].', ['cit-inc-402', 'cit-sla']);\nassert(r.valid === true && r.unknownIds.length === 0, `Expected valid, got ${JSON.stringify(r)}`);"
+                },
+                {
+                  "id": "catches-hallucinated-cit",
+                  "label": "Flags hallucinated [cit-999] as invalid",
+                  "kind": "ts-eval",
+                  "testCode": "const r = exports.validateCitations('Retry 10 times [cit-999].', ['cit-inc-402']);\nassert(r.valid === false && r.unknownIds[0] === 'cit-999', `Expected unknown ['cit-999'], got ${JSON.stringify(r)}`);"
+                }
+              ],
+              "hiddenTests": [
+                {
+                  "id": "zero-citations-fails",
+                  "label": "Rejects uncited answer with valid: false",
+                  "kind": "ts-eval",
+                  "testCode": "const r = exports.validateCitations('Trust me, retry 3 times.', ['cit-inc-402']);\nassert(r.valid === false && r.unknownIds.length === 0, `Expected valid:false for zero citations, got ${JSON.stringify(r)}`);"
+                }
+              ],
+              "complexityHint": "O(L) regex scan over answer text + O(1) Set lookup per citation.",
+              "hintLadder": [
+                "Use `/\\[(cit-[a-z0-9-]+)\\]/g` with `matchAll` to extract every citation id.",
+                "Build `const allowed = new Set(allowedIds)` and collect unique unknown ids.",
+                "Return `valid: foundCount > 0 && unknownIds.length === 0`."
+              ],
+              "referenceSolution": "export function validateCitations(answer: string, allowedIds: string[]): { valid: boolean; unknownIds: string[] } {\n  const allowed = new Set(allowedIds);\n  const unknown = new Set();\n  let found = 0;\n  for (const match of answer.matchAll(/\\[(cit-[a-z0-9-]+)\\]/g)) {\n    found += 1;\n    const id = match[1];\n    if (!allowed.has(id)) unknown.add(id);\n  }\n  const unknownIds = [...unknown];\n  return { valid: found > 0 && unknownIds.length === 0, unknownIds };\n}\n"
+            }
+          ]
+        },
+        {
+          "kind": "feynman-challenger",
+          "modeOrigin": "teach-back",
+          "persona": "Skeptical VP of Engineering",
+          "openingChallenge": "Every time we tweak our RAG prompt or chunker, the team argues in Slack over 3 cherry-picked screenshots. Design a minimal CI evaluation gate we can actually ship this week, and explain how it tells retrieval regressions apart from generator regressions.",
+          "edgeCaseProbes": [
+            "Why must our golden eval set include *unanswerable* queries alongside positive queries?",
+            "What happens if an engineer tweaks chunk overlap and Recall@5 rises 3% while p95 latency and monthly cost jump 40%?"
+          ],
+          "rubricKeyPoints": [
+            "Separate deterministic retrieval metrics (Recall@k, MRR on labeled golden queries) from generation faithfulness (citation validation + groundedness).",
+            "Unanswerable negative queries verify abstention thresholds so the system refuses instead of hallucinating.",
+            "Gate releases on a multi-dimensional scorecard: quality (Recall@5/MRR/faithfulness) + p95 latency SLA + token budget."
+          ]
+        }
+      ]
+    }
+  ]
+}

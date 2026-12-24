@@ -34,6 +34,7 @@ export interface ExportableCourseOption {
   slug: string;
   topic?: string;
   preferredStudio?: string;
+  hasBook?: boolean;
 }
 
 export function ExportStaticSiteModal({
@@ -287,6 +288,7 @@ export function ExportStaticSiteModal({
                             {course.topic ?? course.slug}
                           </span>
                           <span className="al-export-list__meta">
+                            {course.hasBook ? "Book · " : ""}
                             {course.slug} · {studioLabel}
                           </span>
                         </span>

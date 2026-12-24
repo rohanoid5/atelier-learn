@@ -1,0 +1,304 @@
+{
+  "version": "1.0",
+  "compiledAt": "2026-12-24T11:00:00Z",
+  "request": {
+    "slug": "production-llm-rag",
+    "format": "book",
+    "topic": "Production LLMs & RAG Systems: Architecture, Retrieval & Evaluation",
+    "goal": "on-call-readiness",
+    "timeBudget": {
+      "days": 28,
+      "minutesPerDay": 45
+    },
+    "priorKnowledge": "intermediate",
+    "modeWeights": {
+      "explorable": 30,
+      "deliberate-practice": 25,
+      "make-it-stick": 20,
+      "ultralearning": 10,
+      "teach-back": 10,
+      "bloom-2sigma": 5
+    },
+    "sources": {
+      "useWebSearch": true,
+      "useContext7": true,
+      "confluenceSpaces": [],
+      "jiraProjects": [],
+      "slackChannels": [],
+      "githubRepos": [],
+      "localPaths": []
+    },
+    "preferredStudio": "editorial",
+    "allowDynamicStudioSwitch": true
+  },
+  "chapters": [
+    {
+      "id": "ch-01-chunking-and-lexical",
+      "order": 1,
+      "title": "Document Chunking, BM25 & Context Economics",
+      "summary": "Preserve factual spans across chunk boundaries, establish strong BM25 lexical baselines, and size prompt budgets before deploying embeddings.",
+      "estimatedMinutes": 165,
+      "prerequisites": [],
+      "status": "ready",
+      "lessonOutlines": [
+        {
+          "id": "chunking-boundary-recall",
+          "title": "Semantic Chunking, Overlap & Boundary Recall",
+          "objective": "Quantify how chunk size and overlap govern fact-span splitting, vector RAM, and ingestion cost.",
+          "estimatedMinutes": 55
+        },
+        {
+          "id": "bm25-lexical-baselines",
+          "title": "BM25 Saturation, Length Normalization & Exact-ID Recall",
+          "objective": "Build and tune a BM25 baseline that catches error codes, SKUs, and identifiers dense models miss.",
+          "estimatedMinutes": 55
+        },
+        {
+          "id": "context-window-economics",
+          "title": "Context Packing, Prefix Caching & Token Economics",
+          "objective": "Model monthly RAG inference spend, prefix-cache hit rates, and lost-in-the-middle recall trade-offs.",
+          "estimatedMinutes": 50
+        }
+      ],
+      "plannedVisualizers": [
+        "ChunkBoundaryOverlapSim: interactive document span splitter showing intact vs. severed facts and storage overhead as chunk size and overlap change"
+      ]
+    },
+    {
+      "id": "ch-02-hybrid-retrieval-and-eval",
+      "order": 2,
+      "title": "Hybrid Retrieval, Reranking & Evaluation Harnesses",
+      "summary": "Fuse BM25 and dense vector rankings via Reciprocal Rank Fusion, budget two-stage cross-encoder reranking, and gate releases on Recall@k, MRR, and faithfulness.",
+      "estimatedMinutes": 185,
+      "prerequisites": [
+        "ch-01-chunking-and-lexical"
+      ],
+      "status": "ready",
+      "lessonOutlines": [
+        {
+          "id": "hybrid-rrf-fusion",
+          "title": "Hybrid Dense + BM25 Search & Reciprocal Rank Fusion",
+          "objective": "Combine uncalibrated lexical and vector scores cleanly using weighted RRF and diagnose rank dominance.",
+          "estimatedMinutes": 65
+        },
+        {
+          "id": "cross-encoder-reranking",
+          "title": "Two-Stage Reranking & Latency/Recall Budgets",
+          "objective": "Size candidate recall pools and cross-encoder fan-out to maximize precision@5 inside a strict p95 latency SLA.",
+          "estimatedMinutes": 60
+        },
+        {
+          "id": "rag-eval-and-faithfulness",
+          "title": "Offline Recall@k, MRR & Citation Faithfulness Gates",
+          "objective": "Separate retrieval misses from generator hallucinations using automated golden-set metrics and citation checks.",
+          "estimatedMinutes": 55
+        }
+      ],
+      "plannedVisualizers": [
+        "HybridRrfFusionSim: live BM25 + Dense leaderboard merger showing weighted RRF rank shifts as k and dense weight vary"
+      ]
+    },
+    {
+      "id": "ch-03-grounded-generation-guardrails",
+      "order": 3,
+      "title": "Grounded Generation, Citations & Failure Guardrails",
+      "summary": "Enforce structured citation attribution, abstention under low retrieval confidence, and prompt-injection isolation for untrusted documents.",
+      "estimatedMinutes": 180,
+      "prerequisites": [
+        "ch-02-hybrid-retrieval-and-eval"
+      ],
+      "status": "planned",
+      "lessonOutlines": [
+        {
+          "id": "attribution-and-abstention",
+          "title": "Strict Citation Attribution & Abstention Thresholds",
+          "objective": "Calibrate similarity/reranker cutoffs so the generator refuses unsupported claims instead of fabricating answers.",
+          "estimatedMinutes": 60
+        },
+        {
+          "id": "indirect-prompt-injection",
+          "title": "Indirect Prompt Injection & Data-Plane Isolation",
+          "objective": "Defend RAG pipelines against hostile instructions embedded inside retrieved web pages or tickets.",
+          "estimatedMinutes": 60
+        },
+        {
+          "id": "query-rewriting-and-hyde",
+          "title": "Query Decomposition, Multi-Query & HyDE Trade-Offs",
+          "objective": "Decide when extra query-rewrite LLM hops justify their added tail latency.",
+          "estimatedMinutes": 60
+        }
+      ],
+      "plannedVisualizers": [
+        "AbstentionCalibrationSim: precision-coverage curve as reranker confidence threshold shifts"
+      ]
+    },
+    {
+      "id": "ch-04-serving-observability-cost",
+      "order": 4,
+      "title": "Production Serving, Drift Monitoring & Cost Control",
+      "summary": "Keep indices fresh under document churn, operate semantic caches safely, and trace end-to-end RAG regressions in production.",
+      "estimatedMinutes": 180,
+      "prerequisites": [
+        "ch-02-hybrid-retrieval-and-eval"
+      ],
+      "status": "planned",
+      "lessonOutlines": [
+        {
+          "id": "incremental-index-freshness",
+          "title": "Incremental Re-Indexing, Tombstones & ACL Filtering",
+          "objective": "Prevent stale chunks and permission leaks via pre-filtering and content-hash upserts.",
+          "estimatedMinutes": 60
+        },
+        {
+          "id": "semantic-caching-and-routing",
+          "title": "Semantic Caching & Small-to-Large Model Routing",
+          "objective": "Cut serving costs without serving false-positive cached answers across subtle query deltas.",
+          "estimatedMinutes": 60
+        },
+        {
+          "id": "production-telemetry-drift",
+          "title": "Online Telemetry, Drift Alerts & Shadow Eval",
+          "objective": "Correlate user thumbs-down feedback with retrieval score collapse and corpus drift.",
+          "estimatedMinutes": 60
+        }
+      ],
+      "plannedVisualizers": [
+        "RagLatencyWaterfallSim: interactive p50/p95 stage breakdown across embed, ANN, rerank, and TTFT"
+      ]
+    }
+  ],
+  "projects": [
+    {
+      "id": "proj-01-rag-eval-harness",
+      "title": "Deterministic RAG Retrieval Eval Harness",
+      "unlocksAfterChapterId": "ch-01-chunking-and-lexical",
+      "estimatedMinutes": 165,
+      "brief": "Build a repeatable local evaluation harness in TypeScript or Python that chunks a markdown runbook corpus, indexes it with BM25, scores Recall@5 / MRR / NDCG@5 on a labeled query suite, and fails CI on metric regressions.",
+      "supportsLocalWorkspace": true,
+      "milestones": [
+        {
+          "id": "golden-dataset-schema",
+          "title": "Golden Query Set & Ground-Truth Schema",
+          "brief": "Define a validated JSON/JSONL schema for >= 25 evaluation queries spanning exact error codes, conceptual questions, and unanswerable negatives, each linked to authoritative doc/span IDs.",
+          "acceptanceChecks": [
+            "Schema validator rejects queries missing ids, intent tags, or relevant doc references",
+            "Dataset includes at least 3 distinct query categories (exact-ID, paraphrase, unanswerable)",
+            "Automated test suite validates the golden file cleanly"
+          ],
+          "rubric": [
+            "Clear separation of positive vs. abstention/unanswerable test cases",
+            "Deterministic fixture paths with zero external network calls during tests"
+          ]
+        },
+        {
+          "id": "chunker-and-bm25-baseline",
+          "title": "Structure-Aware Chunker & BM25 Scorer",
+          "brief": "Implement a markdown heading-aware chunker with configurable token window and overlap, paired with a BM25 index supporting tunable `k1` and `b`.",
+          "acceptanceChecks": [
+            "Fenced code blocks and markdown tables are preserved intact when smaller than max chunk size",
+            "BM25 length normalization (`b = 0.75`) prevents verbose pages from crowding out concise exact matches",
+            "Unit tests verify tokenization, IDF stability, and overlap offsets"
+          ],
+          "rubric": [
+            "Chunk metadata retains `docId`, `sectionTitle`, and character/token span offsets",
+            "No division-by-zero on empty documents or unseen query terms"
+          ]
+        },
+        {
+          "id": "recall-mrr-ndcg-reporter",
+          "title": "Recall@k, MRR & Per-Slice Breakdown Report",
+          "brief": "Compute macro-averaged Recall@5, MRR, and NDCG@5 plus a per-intent slice table so teams immediately see whether exact-ID or paraphrase queries regressed.",
+          "acceptanceChecks": [
+            "Recall@5, MRR, and NDCG@5 match hand-computed fixture values to 4 decimal places",
+            "Queries with zero relevant hits score 0 without NaN propagation",
+            "CLI/test prints a readable tabular summary grouped by query intent"
+          ],
+          "rubric": [
+            "Metric functions are pure, composable, and tested on edge cases (empty hits, duplicate IDs)",
+            "Output includes worst-performing queries for fast error analysis"
+          ]
+        },
+        {
+          "id": "ci-regression-gate",
+          "title": "Experiment Diff & CI Regression Gate",
+          "brief": "Compare two chunking/BM25 configs side-by-side against a saved baseline JSON and return a non-zero exit code if Recall@5 or MRR drops beyond a configurable tolerance.",
+          "acceptanceChecks": [
+            "Detects an intentional degradation (e.g., setting b = 0 or shrinking chunks to 64 tokens) and fails the gate",
+            "Passes cleanly when the candidate equals or beats baseline within tolerance",
+            "All workspace tests pass and git diff is clean for AI rubric review"
+          ],
+          "rubric": [
+            "Reports exact delta per metric and lists newly regressed query IDs",
+            "Threshold configuration is explicit and documented in README"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "proj-02-cited-hybrid-rag",
+      "title": "Cited Hybrid RAG Pipeline with Reranker & Faithfulness Gate",
+      "unlocksAfterChapterId": "ch-02-hybrid-retrieval-and-eval",
+      "estimatedMinutes": 195,
+      "brief": "Upgrade your retrieval stack into a two-stage hybrid pipeline (BM25 + dense cosine vectors fused via weighted RRF, cross-encoder/heuristic reranker, strict inline citation grounder, and failure-injection test suite).",
+      "supportsLocalWorkspace": true,
+      "milestones": [
+        {
+          "id": "hybrid-rrf-retriever",
+          "title": "Weighted RRF Fusion of Lexical + Dense Candidates",
+          "brief": "Implement normalized cosine vector search alongside BM25 and merge their top-N lists with configurable weighted Reciprocal Rank Fusion (`k`, `denseWeight`).",
+          "acceptanceChecks": [
+            "Hybrid RRF outperforms standalone BM25 and standalone dense search on mixed exact-ID + paraphrase queries",
+            "Missing candidates in one retriever receive 0 contribution without crashing",
+            "Tie-breaking is deterministic across repeated runs"
+          ],
+          "rubric": [
+            "Never adds uncalibrated raw BM25 and cosine scores directly",
+            "Exposes per-retriever rank provenance for debugging"
+          ]
+        },
+        {
+          "id": "two-stage-reranker-budget",
+          "title": "Two-Stage Reranking & Latency Budget Guard",
+          "brief": "Add a pluggable stage-2 reranker interface over the top-M RRF pool with a strict timeout/fan-out cap that gracefully falls back to RRF ordering if the reranker stalls.",
+          "acceptanceChecks": [
+            "Reranker improves Precision@3 on ambiguous queries in the golden suite",
+            "Simulated reranker timeout falls back cleanly to RRF without failing the request",
+            "Latency breakdown (lexical, dense, fusion, rerank) is recorded per query"
+          ],
+          "rubric": [
+            "Stage-1 candidate pool size M is decoupled from final context size K (e.g., M=40 -> K=5)",
+            "Graceful degradation path is tested under injected latency faults"
+          ]
+        },
+        {
+          "id": "inline-citation-grounder",
+          "title": "Strict Citation Verification & Abstention Guard",
+          "brief": "Validate that every `[cit-N]` tag in a generated answer maps to a retrieved chunk ID in the active context and enforce abstention when top reranker score falls below threshold.",
+          "acceptanceChecks": [
+            "Catches hallucinated or out-of-range citation IDs and flags the response as ungrounded",
+            "Triggers abstention on out-of-domain negative queries from the golden set",
+            "Preserves source metadata (`docId`, `section`, `timestamp`) for every valid citation"
+          ],
+          "rubric": [
+            "Zero false passes on fabricated citation markers",
+            "Abstention threshold is tunable and reported alongside precision/coverage"
+          ]
+        },
+        {
+          "id": "failure-injection-report",
+          "title": "Failure-Injection Suite & Production Readiness Report",
+          "brief": "Run end-to-end tests injecting stale duplicate docs, long noisy logs, and prompt-injection strings inside corpus chunks, documenting metric deltas in an architecture report.",
+          "acceptanceChecks": [
+            "Embedded prompt-injection payload in a chunk is isolated and does not override system instructions",
+            "Stale vs. newer doc timestamp conflict surfaces provenance metadata clearly",
+            "Full workspace test suite passes with a reproducible evaluation summary"
+          ],
+          "rubric": [
+            "Covers both retrieval quality (Recall@5, MRR) and grounding safety (citation validity, abstention)",
+            "Clear operational recommendations on memory, latency SLA, and monthly token cost"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -12,8 +12,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::compiler::now_timestamp;
 use crate::manifest_schema::{
-    validate_manifest_semantics, CitationSourceType, CourseGoal, CourseManifest, DesignStudioId,
-    LearningModeId, LessonBlock, PriorKnowledge,
+    is_valid_book_entity_id, validate_blueprint_semantics, validate_chapter_semantics,
+    validate_manifest_semantics, BookBlueprint, ChapterManifest, ChapterStatus, CitationSourceType,
+    ConceptNode, CourseFormat, CourseGoal, CourseManifest, DesignStudioId, LearningModeId,
+    LessonBlock, PriorKnowledge, ProvenanceCitation,
 };
 use crate::widget_compiler::compile_tsx_widget;
 
@@ -47,6 +49,8 @@ pub struct ExportSiteOptions {
 #[serde(rename_all = "camelCase")]
 pub struct ExportedCourseSummary {
     pub slug: String,
+    #[serde(default)]
+    pub format: CourseFormat,
     pub title: String,
     pub goal: CourseGoal,
     pub prior_knowledge: PriorKnowledge,
@@ -61,6 +65,12 @@ pub struct ExportedCourseSummary {
     pub mode_weights: HashMap<LearningModeId, f64>,
     pub compiled_at: String,
     pub widget_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chapter_count: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compiled_chapter_count: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_count: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -199,12 +209,9 @@ fn is_private_uri(uri: &str) -> bool {
     false
 }
 
-/// Strips raw internal Slack/Jira/Confluence/GoogleDoc (and private-host) `uri`
-/// fields from `citations` while preserving source titles, timestamps, status,
-/// and `conflictNote` lessons verbatim.
-pub fn sanitize_private_citation_uris(manifest: &mut CourseManifest) -> usize {
+fn sanitize_private_citations(citations: &mut [ProvenanceCitation]) -> usize {
     let mut scrubbed = 0usize;
-    for citation in &mut manifest.citations {
+    for citation in citations {
         let is_internal_source = matches!(
             citation.source_type,
             CitationSourceType::Slack
@@ -224,6 +231,13 @@ pub fn sanitize_private_citation_uris(manifest: &mut CourseManifest) -> usize {
         }
     }
     scrubbed
+}
+
+/// Strips raw internal Slack/Jira/Confluence/GoogleDoc (and private-host) `uri`
+/// fields from `citations` while preserving source titles, timestamps, status,
+/// and `conflictNote` lessons verbatim.
+pub fn sanitize_private_citation_uris(manifest: &mut CourseManifest) -> usize {
+    sanitize_private_citations(&mut manifest.citations)
 }
 
 fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
@@ -305,21 +319,28 @@ fn resolve_confined_course_dir(course_roots: &[PathBuf], slug: &str) -> Result<P
         let canonical_root = fs::canonicalize(root)
             .map_err(|e| format!("Failed to canonicalize courses root: {e}"))?;
         let candidate_dir = canonical_root.join(slug);
-        let manifest_path = candidate_dir.join("manifest.json");
-        match fs::symlink_metadata(&manifest_path) {
-            Err(err) if err.kind() == ErrorKind::NotFound => continue,
-            Err(err) => {
-                return Err(format!(
-                    "Failed to inspect manifest for course \"{slug}\": {err}"
-                ));
-            }
-            Ok(_) => {}
-        }
-        let canonical_manifest = fs::canonicalize(&manifest_path)
-            .map_err(|e| format!("Failed to canonicalize manifest path: {e}"))?;
-        if !canonical_manifest.starts_with(&canonical_root) {
+
+        let entry_file = if candidate_dir.join("book.json").exists()
+            || fs::symlink_metadata(candidate_dir.join("book.json")).is_ok()
+        {
+            Some(candidate_dir.join("book.json"))
+        } else if candidate_dir.join("manifest.json").exists()
+            || fs::symlink_metadata(candidate_dir.join("manifest.json")).is_ok()
+        {
+            Some(candidate_dir.join("manifest.json"))
+        } else {
+            None
+        };
+
+        let Some(entry_path) = entry_file else {
+            continue;
+        };
+
+        let canonical_entry = fs::canonicalize(&entry_path)
+            .map_err(|e| format!("Failed to canonicalize course file path: {e}"))?;
+        if !canonical_entry.starts_with(&canonical_root) {
             return Err(format!(
-                "Course \"{slug}\" manifest path escapes confined courses directory"
+                "Course \"{slug}\" manifest/book path escapes confined courses directory"
             ));
         }
         let canonical_dir = fs::canonicalize(&candidate_dir)
@@ -333,8 +354,96 @@ fn resolve_confined_course_dir(course_roots: &[PathBuf], slug: &str) -> Result<P
     }
 
     Err(format!(
-        "Compiled course \"{slug}\" not found (missing manifest.json)"
+        "Compiled course \"{slug}\" not found (missing manifest.json or book.json)"
     ))
+}
+
+fn transpile_widgets_in_dir(
+    course_dir: &Path,
+    widgets_dir: &Path,
+    display_prefix: &str,
+    nodes: &[ConceptNode],
+) -> Result<Vec<(String, String)>, String> {
+    let mut referenced_widgets = HashSet::new();
+    for node in nodes {
+        for block in &node.blocks {
+            if let LessonBlock::InteractiveWidget {
+                widget_component, ..
+            } = block
+            {
+                referenced_widgets.insert(widget_component.clone());
+            }
+        }
+    }
+
+    let mut transpiled_widgets = Vec::<(String, String)>::new();
+    let mut transpiled_names = HashSet::<String>::new();
+
+    if widgets_dir.is_dir() {
+        let mut widget_paths: Vec<PathBuf> = fs::read_dir(widgets_dir)
+            .map_err(|e| format!("Failed to read {display_prefix}widgets directory: {e}"))?
+            .filter_map(|res| res.ok().map(|e| e.path()))
+            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("tsx"))
+            .collect();
+        widget_paths.sort();
+
+        for widget_path in widget_paths {
+            let canonical_widget = fs::canonicalize(&widget_path).map_err(|e| {
+                format!(
+                    "Failed to canonicalize widget {}: {e}",
+                    widget_path.display()
+                )
+            })?;
+            if !canonical_widget.starts_with(course_dir) || !canonical_widget.is_file() {
+                return Err(format!(
+                    "Widget path escapes course directory ({display_prefix}): {}",
+                    widget_path.display()
+                ));
+            }
+
+            let stem = widget_path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .ok_or_else(|| format!("Invalid widget filename: {}", widget_path.display()))?;
+            if !is_valid_widget_ident(stem) {
+                return Err(format!(
+                    "Invalid widget identifier \"{stem}\" under {display_prefix}widgets"
+                ));
+            }
+
+            let filename = format!("{stem}.tsx");
+            let source_tsx = fs::read_to_string(&canonical_widget)
+                .map_err(|e| format!("Failed to read {display_prefix}widgets/{filename}: {e}"))?;
+
+            let compiled_js = compile_tsx_widget(&source_tsx, &filename).map_err(|diags| {
+                format!(
+                    "Widget transpilation failed for {display_prefix}widgets/{filename}:\n{}",
+                    diags.join("\n")
+                )
+            })?;
+
+            transpiled_names.insert(stem.to_string());
+            transpiled_widgets.push((format!("{stem}.js"), compiled_js));
+        }
+    }
+
+    let mut missing_widgets: Vec<String> = referenced_widgets
+        .difference(&transpiled_names)
+        .cloned()
+        .collect();
+    missing_widgets.sort();
+    if !missing_widgets.is_empty() {
+        return Err(format!(
+            "{display_prefix} references missing widget file(s): {}",
+            missing_widgets
+                .iter()
+                .map(|w| format!("widgets/{w}.tsx"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+
+    Ok(transpiled_widgets)
 }
 
 /// Resolves the bundled `player-template` directory from candidate roots.
@@ -388,13 +497,29 @@ pub fn export_static_site_with_roots(
         }
     }
 
-    // Phase 1: Validate every course manifest & transpile all widgets in memory
-    // before mutating output_dir so partial/broken exports never land on disk.
+    // Phase 1: Validate every course manifest / book blueprint & transpile all widgets
+    // in memory before mutating output_dir so partial/broken exports never land on disk.
+    struct PreparedChapter {
+        chapter_id: String,
+        manifest_json: String,
+        transpiled_widgets: Vec<(String, String)>,
+    }
+
+    enum PreparedPayload {
+        Sprint {
+            manifest_json: String,
+            transpiled_widgets: Vec<(String, String)>,
+        },
+        Book {
+            book_json: String,
+            chapters: Vec<PreparedChapter>,
+        },
+    }
+
     struct PreparedCourse {
         slug: String,
-        manifest_json: String,
+        payload: PreparedPayload,
         summary: ExportedCourseSummary,
-        transpiled_widgets: Vec<(String, String)>,
         sanitized_uris: usize,
     }
 
@@ -404,7 +529,211 @@ pub fn export_static_site_with_roots(
 
     for slug in &unique_slugs {
         let course_dir = resolve_confined_course_dir(course_roots, slug)?;
+        let book_path = course_dir.join("book.json");
         let manifest_path = course_dir.join("manifest.json");
+
+        if book_path.is_file() {
+            if manifest_path.is_file() {
+                return Err(format!(
+                    "Course \"{slug}\" cannot contain both book.json and manifest.json"
+                ));
+            }
+            let raw_book = fs::read_to_string(&book_path)
+                .map_err(|e| format!("Failed to read courses/{slug}/book.json: {e}"))?;
+            let mut book: BookBlueprint = serde_json::from_str(&raw_book).map_err(|e| {
+                format!(
+                    "Invalid book.json schema for \"{slug}\" at line {} col {}: {e}",
+                    e.line(),
+                    e.column()
+                )
+            })?;
+            let blueprint_errors = validate_blueprint_semantics(&book, slug);
+            if !blueprint_errors.is_empty() {
+                return Err(format!(
+                    "Book blueprint validation failed for \"{slug}\": {}",
+                    blueprint_errors.join("; ")
+                ));
+            }
+
+            let mut prepared_chapters = Vec::<PreparedChapter>::new();
+            let mut book_widget_count = 0usize;
+            let mut book_sanitized_uris = 0usize;
+            let mut compiled_node_count = 0usize;
+            let total_planned_lessons: usize = book
+                .chapters
+                .iter()
+                .map(|c| c.lesson_outlines.len())
+                .sum();
+
+            for chapter in &mut book.chapters {
+                if !is_valid_book_entity_id(&chapter.id) {
+                    return Err(format!(
+                        "Invalid chapter id \"{}\" in book \"{slug}\"",
+                        chapter.id
+                    ));
+                }
+                let chapter_dir = course_dir.join("chapters").join(&chapter.id);
+                let chapter_manifest_path = chapter_dir.join("manifest.json");
+                let has_chapter_manifest = match fs::symlink_metadata(&chapter_manifest_path) {
+                    Ok(_) => true,
+                    Err(err) if err.kind() == ErrorKind::NotFound => false,
+                    Err(err) => {
+                        return Err(format!(
+                            "Failed to inspect courses/{slug}/chapters/{}/manifest.json: {err}",
+                            chapter.id
+                        ));
+                    }
+                };
+
+                if !has_chapter_manifest {
+                    if chapter.status == ChapterStatus::Ready {
+                        return Err(format!(
+                            "Book \"{slug}\" chapter \"{}\" is marked ready but chapters/{}/manifest.json is missing",
+                            chapter.id, chapter.id
+                        ));
+                    }
+                    chapter.status = ChapterStatus::Planned;
+                    continue;
+                }
+
+                let canonical_chapter_manifest =
+                    fs::canonicalize(&chapter_manifest_path).map_err(|e| {
+                        format!(
+                            "Failed to canonicalize courses/{slug}/chapters/{}/manifest.json: {e}",
+                            chapter.id
+                        )
+                    })?;
+                if !canonical_chapter_manifest.starts_with(&course_dir)
+                    || !canonical_chapter_manifest.is_file()
+                {
+                    return Err(format!(
+                        "Chapter manifest escapes course directory for \"{slug}\" chapter \"{}\"",
+                        chapter.id
+                    ));
+                }
+
+                let raw_ch = fs::read_to_string(&canonical_chapter_manifest).map_err(|e| {
+                    format!(
+                        "Failed to read courses/{slug}/chapters/{}/manifest.json: {e}",
+                        chapter.id
+                    )
+                })?;
+                let mut ch_manifest: ChapterManifest =
+                    serde_json::from_str(&raw_ch).map_err(|e| {
+                        format!(
+                            "Invalid chapter manifest for \"{slug}\" chapter \"{}\" at line {} col {}: {e}",
+                            chapter.id,
+                            e.line(),
+                            e.column()
+                        )
+                    })?;
+
+                let ch_errors = validate_chapter_semantics(&ch_manifest, slug, chapter);
+                if !ch_errors.is_empty() {
+                    if chapter.status == ChapterStatus::Ready {
+                        return Err(format!(
+                            "Chapter validation failed for \"{slug}\" chapter \"{}\": {}",
+                            chapter.id,
+                            ch_errors.join("; ")
+                        ));
+                    }
+                    // Stale manifest after a syllabus edit: keep chapter as planned and skip bundling it.
+                    chapter.status = ChapterStatus::Planned;
+                    continue;
+                }
+
+                if options.sanitize_private_uris {
+                    book_sanitized_uris += sanitize_private_citations(&mut ch_manifest.citations);
+                }
+
+                let prefix = format!("courses/{slug}/chapters/{}/", chapter.id);
+                let transpiled_widgets = transpile_widgets_in_dir(
+                    &course_dir,
+                    &chapter_dir.join("widgets"),
+                    &prefix,
+                    &ch_manifest.nodes,
+                )?;
+                book_widget_count += transpiled_widgets.len();
+                compiled_node_count += ch_manifest
+                    .nodes
+                    .iter()
+                    .filter(|n| !n.pruned_by_time_budget)
+                    .count();
+
+                let ch_manifest_json = serde_json::to_string_pretty(&ch_manifest).map_err(|e| {
+                    format!(
+                        "Failed to serialize chapter manifest for \"{slug}\" chapter \"{}\": {e}",
+                        chapter.id
+                    )
+                })?;
+
+                chapter.status = ChapterStatus::Ready;
+                prepared_chapters.push(PreparedChapter {
+                    chapter_id: chapter.id.clone(),
+                    manifest_json: format!("{ch_manifest_json}\n"),
+                    transpiled_widgets,
+                });
+            }
+
+            total_sanitized_uris += book_sanitized_uris;
+            total_widgets_transpiled += book_widget_count;
+
+            let total_minutes = book
+                .chapters
+                .iter()
+                .map(|c| c.estimated_minutes)
+                .chain(book.projects.iter().map(|p| p.estimated_minutes))
+                .fold(0u32, u32::saturating_add);
+            let budget_minutes = book
+                .request
+                .time_budget
+                .days
+                .saturating_mul(book.request.time_budget.minutes_per_day);
+            let chapter_count = book.chapters.len();
+            let compiled_chapter_count = prepared_chapters.len();
+            let project_count = book.projects.len();
+
+            let summary = ExportedCourseSummary {
+                slug: slug.clone(),
+                format: CourseFormat::Book,
+                title: book.request.topic.clone(),
+                goal: book.request.goal,
+                prior_knowledge: book.request.prior_knowledge,
+                total_minutes,
+                budget_minutes,
+                days: book.request.time_budget.days,
+                minutes_per_day: book.request.time_budget.minutes_per_day,
+                node_count: if compiled_node_count > 0 {
+                    compiled_node_count
+                } else {
+                    total_planned_lessons
+                },
+                total_node_count: total_planned_lessons,
+                preferred_studio: book.request.preferred_studio,
+                allow_dynamic_studio_switch: book.request.allow_dynamic_studio_switch,
+                mode_weights: book.request.mode_weights.clone(),
+                compiled_at: book.compiled_at.clone(),
+                widget_count: book_widget_count,
+                chapter_count: Some(chapter_count),
+                compiled_chapter_count: Some(compiled_chapter_count),
+                project_count: Some(project_count),
+            };
+
+            let book_json = serde_json::to_string_pretty(&book)
+                .map_err(|e| format!("Failed to serialize book.json for \"{slug}\": {e}"))?;
+
+            prepared_courses.push(PreparedCourse {
+                slug: slug.clone(),
+                payload: PreparedPayload::Book {
+                    book_json: format!("{book_json}\n"),
+                    chapters: prepared_chapters,
+                },
+                summary,
+                sanitized_uris: book_sanitized_uris,
+            });
+            continue;
+        }
+
         let raw_manifest = fs::read_to_string(&manifest_path)
             .map_err(|e| format!("Failed to read courses/{slug}/manifest.json: {e}"))?;
         let mut manifest: CourseManifest = serde_json::from_str(&raw_manifest).map_err(|e| {
@@ -430,89 +759,13 @@ pub fn export_static_site_with_roots(
         };
         total_sanitized_uris += sanitized_uris;
 
-        // Gather all widget names referenced by the manifest.
-        let mut referenced_widgets = HashSet::new();
-        for node in &manifest.nodes {
-            for block in &node.blocks {
-                if let LessonBlock::InteractiveWidget {
-                    widget_component, ..
-                } = block
-                {
-                    referenced_widgets.insert(widget_component.clone());
-                }
-            }
-        }
-
-        // Transpile every widgets/*.tsx in the course directory via oxc.
-        let widgets_dir = course_dir.join("widgets");
-        let mut transpiled_widgets = Vec::<(String, String)>::new();
-        let mut transpiled_names = HashSet::<String>::new();
-
-        if widgets_dir.is_dir() {
-            let mut widget_paths: Vec<PathBuf> = fs::read_dir(&widgets_dir)
-                .map_err(|e| format!("Failed to read widgets directory for \"{slug}\": {e}"))?
-                .filter_map(|res| res.ok().map(|e| e.path()))
-                .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("tsx"))
-                .collect();
-            widget_paths.sort();
-
-            for widget_path in widget_paths {
-                let canonical_widget = fs::canonicalize(&widget_path).map_err(|e| {
-                    format!(
-                        "Failed to canonicalize widget {}: {e}",
-                        widget_path.display()
-                    )
-                })?;
-                if !canonical_widget.starts_with(&course_dir) || !canonical_widget.is_file() {
-                    return Err(format!(
-                        "Widget path escapes course directory for \"{slug}\": {}",
-                        widget_path.display()
-                    ));
-                }
-
-                let stem = widget_path
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .ok_or_else(|| format!("Invalid widget filename: {}", widget_path.display()))?;
-                if !is_valid_widget_ident(stem) {
-                    return Err(format!(
-                        "Invalid widget identifier \"{stem}\" in course \"{slug}\""
-                    ));
-                }
-
-                let filename = format!("{stem}.tsx");
-                let source_tsx = fs::read_to_string(&canonical_widget).map_err(|e| {
-                    format!("Failed to read courses/{slug}/widgets/{filename}: {e}")
-                })?;
-
-                let compiled_js = compile_tsx_widget(&source_tsx, &filename).map_err(|diags| {
-                    format!(
-                        "Widget transpilation failed for courses/{slug}/widgets/{filename}:\n{}",
-                        diags.join("\n")
-                    )
-                })?;
-
-                transpiled_names.insert(stem.to_string());
-                transpiled_widgets.push((format!("{stem}.js"), compiled_js));
-            }
-        }
-
-        // Verify every referenced widget in manifest.json was transpiled cleanly.
-        let mut missing_widgets: Vec<String> = referenced_widgets
-            .difference(&transpiled_names)
-            .cloned()
-            .collect();
-        missing_widgets.sort();
-        if !missing_widgets.is_empty() {
-            return Err(format!(
-                "Course \"{slug}\" references missing widget file(s): {}",
-                missing_widgets
-                    .iter()
-                    .map(|w| format!("widgets/{w}.tsx"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
-        }
+        let prefix = format!("courses/{slug}/");
+        let transpiled_widgets = transpile_widgets_in_dir(
+            &course_dir,
+            &course_dir.join("widgets"),
+            &prefix,
+            &manifest.nodes,
+        )?;
 
         let active_nodes: Vec<_> = manifest
             .nodes
@@ -535,6 +788,7 @@ pub fn export_static_site_with_roots(
 
         let summary = ExportedCourseSummary {
             slug: slug.clone(),
+            format: CourseFormat::Sprint,
             title: manifest.request.topic.clone(),
             goal: manifest.request.goal,
             prior_knowledge: manifest.request.prior_knowledge,
@@ -549,6 +803,9 @@ pub fn export_static_site_with_roots(
             mode_weights: manifest.request.mode_weights.clone(),
             compiled_at: manifest.compiled_at.clone(),
             widget_count,
+            chapter_count: None,
+            compiled_chapter_count: None,
+            project_count: None,
         };
 
         let manifest_json = serde_json::to_string_pretty(&manifest)
@@ -556,9 +813,11 @@ pub fn export_static_site_with_roots(
 
         prepared_courses.push(PreparedCourse {
             slug: slug.clone(),
-            manifest_json: format!("{manifest_json}\n"),
+            payload: PreparedPayload::Sprint {
+                manifest_json: format!("{manifest_json}\n"),
+                transpiled_widgets,
+            },
             summary,
-            transpiled_widgets,
             sanitized_uris,
         });
     }
@@ -613,7 +872,7 @@ pub fn export_static_site_with_roots(
     fs::create_dir_all(&exported_courses_root)
         .map_err(|e| format!("Failed to create output courses directory: {e}"))?;
 
-    // Phase 3: Write sanitized manifests and transpiled ESM widget modules.
+    // Phase 3: Write sanitized manifests/books and transpiled ESM widget modules.
     let mut summaries = Vec::with_capacity(prepared_courses.len());
     for prepared in prepared_courses {
         let _ = prepared.sanitized_uris;
@@ -621,21 +880,74 @@ pub fn export_static_site_with_roots(
         fs::create_dir_all(&out_course_dir)
             .map_err(|e| format!("Failed to create courses/{}: {e}", prepared.slug))?;
 
-        fs::write(out_course_dir.join("manifest.json"), &prepared.manifest_json)
-            .map_err(|e| format!("Failed to write courses/{}/manifest.json: {e}", prepared.slug))?;
-
-        if !prepared.transpiled_widgets.is_empty() {
-            let out_widgets_dir = out_course_dir.join("widgets");
-            fs::create_dir_all(&out_widgets_dir).map_err(|e| {
-                format!("Failed to create courses/{}/widgets: {e}", prepared.slug)
-            })?;
-            for (js_name, js_code) in prepared.transpiled_widgets {
-                fs::write(out_widgets_dir.join(&js_name), js_code).map_err(|e| {
-                    format!(
-                        "Failed to write courses/{}/widgets/{js_name}: {e}",
-                        prepared.slug
-                    )
+        match prepared.payload {
+            PreparedPayload::Sprint {
+                manifest_json,
+                transpiled_widgets,
+            } => {
+                fs::write(out_course_dir.join("manifest.json"), &manifest_json).map_err(|e| {
+                    format!("Failed to write courses/{}/manifest.json: {e}", prepared.slug)
                 })?;
+
+                if !transpiled_widgets.is_empty() {
+                    let out_widgets_dir = out_course_dir.join("widgets");
+                    fs::create_dir_all(&out_widgets_dir).map_err(|e| {
+                        format!("Failed to create courses/{}/widgets: {e}", prepared.slug)
+                    })?;
+                    for (js_name, js_code) in transpiled_widgets {
+                        fs::write(out_widgets_dir.join(&js_name), js_code).map_err(|e| {
+                            format!(
+                                "Failed to write courses/{}/widgets/{js_name}: {e}",
+                                prepared.slug
+                            )
+                        })?;
+                    }
+                }
+            }
+            PreparedPayload::Book {
+                book_json,
+                chapters,
+            } => {
+                fs::write(out_course_dir.join("book.json"), &book_json).map_err(|e| {
+                    format!("Failed to write courses/{}/book.json: {e}", prepared.slug)
+                })?;
+
+                for chapter in chapters {
+                    let out_chapter_dir = out_course_dir
+                        .join("chapters")
+                        .join(&chapter.chapter_id);
+                    fs::create_dir_all(&out_chapter_dir).map_err(|e| {
+                        format!(
+                            "Failed to create courses/{}/chapters/{}: {e}",
+                            prepared.slug, chapter.chapter_id
+                        )
+                    })?;
+                    fs::write(out_chapter_dir.join("manifest.json"), &chapter.manifest_json)
+                        .map_err(|e| {
+                            format!(
+                                "Failed to write courses/{}/chapters/{}/manifest.json: {e}",
+                                prepared.slug, chapter.chapter_id
+                            )
+                        })?;
+
+                    if !chapter.transpiled_widgets.is_empty() {
+                        let out_widgets_dir = out_chapter_dir.join("widgets");
+                        fs::create_dir_all(&out_widgets_dir).map_err(|e| {
+                            format!(
+                                "Failed to create courses/{}/chapters/{}/widgets: {e}",
+                                prepared.slug, chapter.chapter_id
+                            )
+                        })?;
+                        for (js_name, js_code) in chapter.transpiled_widgets {
+                            fs::write(out_widgets_dir.join(&js_name), js_code).map_err(|e| {
+                                format!(
+                                    "Failed to write courses/{}/chapters/{}/widgets/{js_name}: {e}",
+                                    prepared.slug, chapter.chapter_id
+                                )
+                            })?;
+                        }
+                    }
+                }
             }
         }
 
@@ -674,7 +986,7 @@ pub fn export_static_site_with_roots(
                 .map_err(|e| format!("Failed to write Netlify _redirects: {e}"))?;
             fs::write(
                 canonical_output.join("_headers"),
-                "/courses/*.json\n  Cache-Control: no-store\n",
+                "/courses/*.json\n  Cache-Control: no-store\n\n/courses/*/*.json\n  Cache-Control: no-store\n\n/courses/*/chapters/*/*.json\n  Cache-Control: no-store\n",
             )
             .map_err(|e| format!("Failed to write Netlify _headers: {e}"))?;
             format!(
@@ -1332,5 +1644,134 @@ mod tests {
 
         assert!(server.stop().unwrap());
         assert!(server.current().is_none());
+    }
+
+    #[test]
+    fn exports_multi_chapter_books_alongside_sprints_with_chapter_widgets_and_sanitization() {
+        let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("workspace parent")
+            .to_path_buf();
+        let courses_root = workspace_root.join("courses");
+
+        let temp = TempDir::new("book-export");
+        let template_dir = temp.path.join("template");
+        let staged_courses = temp.path.join("courses");
+        let output_dir = temp.path.join("dist-site");
+        create_mock_template(&template_dir);
+
+        // Copy production-llm-rag into a temp root and inject a private Slack URI to verify chapter citation sanitization.
+        copy_dir_recursive(
+            &courses_root.join("production-llm-rag"),
+            &staged_courses.join("production-llm-rag"),
+        )
+        .unwrap();
+        let ch1_manifest_path = staged_courses
+            .join("production-llm-rag")
+            .join("chapters")
+            .join("ch-01-chunking-and-lexical")
+            .join("manifest.json");
+        let mut ch1_manifest: ChapterManifest =
+            serde_json::from_str(&fs::read_to_string(&ch1_manifest_path).unwrap()).unwrap();
+        let slack_cit = ch1_manifest
+            .citations
+            .iter_mut()
+            .find(|c| c.id == "cit-inc-609-chunk-override")
+            .expect("slack citation exists");
+        slack_cit.uri = Some("https://acme.slack.com/archives/C09/p1700000".to_string());
+        fs::write(
+            &ch1_manifest_path,
+            serde_json::to_string_pretty(&ch1_manifest).unwrap(),
+        )
+        .unwrap();
+
+        let report = export_static_site_with_roots(
+            &ExportSiteOptions {
+                course_slugs: vec![
+                    "production-llm-rag".to_string(),
+                    "dsa-visual-mastery".to_string(),
+                    "bayesian-ab-testing".to_string(),
+                ],
+                output_dir: output_dir.clone(),
+                site_title: "Atelier Engineering Academy".to_string(),
+                default_studio: None,
+                sanitize_private_uris: true,
+                deploy_preset: Some(DeployPreset::GithubPages),
+            },
+            &template_dir,
+            &[staged_courses, courses_root],
+        )
+        .expect("mixed book + sprint export should succeed");
+
+        assert_eq!(report.courses_exported, 3);
+        assert!(report.widgets_transpiled >= 5);
+        assert!(report.sanitized_uri_count >= 1);
+
+        let catalog: StaticCatalog = serde_json::from_str(
+            &fs::read_to_string(output_dir.join("courses").join("catalog.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(catalog.courses.len(), 3);
+
+        let rag = &catalog.courses[0];
+        assert_eq!(rag.slug, "production-llm-rag");
+        assert_eq!(rag.format, CourseFormat::Book);
+        assert_eq!(rag.chapter_count, Some(4));
+        assert_eq!(rag.compiled_chapter_count, Some(2));
+        assert_eq!(rag.project_count, Some(2));
+        assert_eq!(rag.widget_count, 2);
+
+        let dsa = &catalog.courses[1];
+        assert_eq!(dsa.slug, "dsa-visual-mastery");
+        assert_eq!(dsa.format, CourseFormat::Book);
+        assert_eq!(dsa.chapter_count, Some(4));
+        assert_eq!(dsa.compiled_chapter_count, Some(2));
+        assert_eq!(dsa.project_count, Some(2));
+
+        let bayes = &catalog.courses[2];
+        assert_eq!(bayes.format, CourseFormat::Sprint);
+        assert_eq!(bayes.chapter_count, None);
+
+        // Verify book.json, compiled chapter manifests, and transpiled chapter widgets exist
+        assert!(output_dir.join("courses/production-llm-rag/book.json").is_file());
+        assert!(output_dir
+            .join("courses/production-llm-rag/chapters/ch-01-chunking-and-lexical/manifest.json")
+            .is_file());
+        assert!(output_dir
+            .join("courses/production-llm-rag/chapters/ch-02-hybrid-retrieval-and-eval/widgets/HybridRrfFusionSim.js")
+            .is_file());
+        assert!(output_dir
+            .join("courses/dsa-visual-mastery/chapters/ch-01-linear-invariants/widgets/SlidingWindowInvariantSim.js")
+            .is_file());
+        assert!(output_dir
+            .join("courses/dsa-visual-mastery/chapters/ch-02-trees-tries-graphs/widgets/DijkstraFrontierSim.js")
+            .is_file());
+
+        // Verify private Slack URI in chapter 1 manifest was scrubbed
+        let exported_ch1: ChapterManifest = serde_json::from_str(
+            &fs::read_to_string(
+                output_dir.join(
+                    "courses/production-llm-rag/chapters/ch-01-chunking-and-lexical/manifest.json",
+                ),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let exported_slack = exported_ch1
+            .citations
+            .iter()
+            .find(|c| c.id == "cit-inc-609-chunk-override")
+            .unwrap();
+        assert!(exported_slack.uri.is_none());
+        assert!(exported_slack
+            .conflict_note
+            .as_deref()
+            .unwrap_or("")
+            .contains("Overrides RFC-014"));
+
+        // Verify planned chapter 3 was NOT falsely emitted as a ready manifest
+        assert!(!output_dir
+            .join("courses/production-llm-rag/chapters/ch-03-grounded-generation-guardrails/manifest.json")
+            .exists());
     }
 }

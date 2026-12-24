@@ -1,10 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import type { CourseManifest, LearningMode } from "@atelier/schema";
+import {
+  totalBookMinutes,
+  type BookBlueprint,
+  type CourseManifest,
+  type LearningMode,
+} from "@atelier/schema";
 import { readUrlStudioParam, useDesignSystem } from "../design-system";
 import { MODE_META } from "../intake/modes";
 import { STUDIO_META } from "../intake/studios";
 import { formatRouteHref, getStorageAdapter } from "../platform";
-import { listCompiledCourses } from "../runtime/courseRegistry";
+import { listBooks, listCompiledCourses } from "../runtime/courseRegistry";
 import {
   buildProgressBackupBundle,
   importProgressBackupJson,
@@ -49,6 +54,7 @@ function catalogEntryFromManifest(manifest: CourseManifest): StaticCatalogCourse
   }
   return {
     slug: manifest.request.slug,
+    format: "sprint",
     title: manifest.request.topic,
     goal: manifest.request.goal,
     priorKnowledge: manifest.request.priorKnowledge,
@@ -65,6 +71,44 @@ function catalogEntryFromManifest(manifest: CourseManifest): StaticCatalogCourse
     modeWeights: manifest.request.modeWeights,
     compiledAt: manifest.compiledAt,
     widgetCount: widgetNames.size,
+  };
+}
+
+function catalogEntryFromBook(book: BookBlueprint): StaticCatalogCourse {
+  const readyChapters = book.chapters.filter((c) => c.status === "ready");
+  const totalLessons = book.chapters.reduce(
+    (sum, c) => sum + c.lessonOutlines.length,
+    0,
+  );
+  const compiledLessons = readyChapters.reduce(
+    (sum, c) => sum + c.lessonOutlines.length,
+    0,
+  );
+  const widgetCount = readyChapters.reduce(
+    (sum, c) => sum + c.plannedVisualizers.length,
+    0,
+  );
+  return {
+    slug: book.request.slug,
+    format: "book",
+    title: book.request.topic,
+    goal: book.request.goal,
+    priorKnowledge: book.request.priorKnowledge,
+    totalMinutes: totalBookMinutes(book),
+    budgetMinutes:
+      book.request.timeBudget.days * book.request.timeBudget.minutesPerDay,
+    days: book.request.timeBudget.days,
+    minutesPerDay: book.request.timeBudget.minutesPerDay,
+    nodeCount: compiledLessons > 0 ? compiledLessons : totalLessons,
+    totalNodeCount: totalLessons,
+    preferredStudio: book.request.preferredStudio,
+    allowDynamicStudioSwitch: book.request.allowDynamicStudioSwitch,
+    modeWeights: book.request.modeWeights,
+    compiledAt: book.compiledAt,
+    widgetCount,
+    chapterCount: book.chapters.length,
+    compiledChapterCount: readyChapters.length,
+    projectCount: book.projects.length,
   };
 }
 
@@ -145,9 +189,12 @@ export function StaticAcademyHome({
     if (catalog) {
       return catalog.courses;
     }
-    return listCompiledCourses().map((entry) =>
-      catalogEntryFromManifest(entry.manifest),
-    );
+    return [
+      ...listBooks().map((entry) => catalogEntryFromBook(entry.book)),
+      ...listCompiledCourses().map((entry) =>
+        catalogEntryFromManifest(entry.manifest),
+      ),
+    ];
   }, [catalog]);
 
   // Hydrate per-course progress badges from visitor's IndexedDB.
@@ -250,6 +297,7 @@ export function StaticAcademyHome({
       const haystack = [
         course.title,
         course.slug,
+        course.format === "book" ? "book interactive book" : "sprint",
         GOAL_LABELS[course.goal] ?? course.goal,
         course.priorKnowledge,
         studioLabel,
@@ -448,6 +496,15 @@ export function StaticAcademyHome({
                 <div className="al-academy__row-main">
                   <div className="al-academy__row-top">
                     <span className="al-home__slug">{course.slug}</span>
+                    {course.format === "book" ? (
+                      <span
+                        className="al-intake-badge"
+                        data-tone="pass"
+                        data-testid={`academy-book-badge-${course.slug}`}
+                      >
+                        Book
+                      </span>
+                    ) : null}
                     <span className="al-academy__goal">
                       {GOAL_LABELS[course.goal] ?? course.goal}
                     </span>
@@ -472,9 +529,28 @@ export function StaticAcademyHome({
                       {course.totalMinutes} min ({course.days}d ×{" "}
                       {course.minutesPerDay}m)
                     </span>
+                    {course.format === "book" &&
+                    typeof course.chapterCount === "number" ? (
+                      <span>
+                        {String(course.compiledChapterCount ?? course.chapterCount).padStart(
+                          2,
+                          "0",
+                        )}
+                        /{String(course.chapterCount).padStart(2, "0")} chapters
+                      </span>
+                    ) : null}
                     <span>
-                      {String(course.nodeCount).padStart(2, "0")} nodes
+                      {String(course.nodeCount).padStart(2, "0")}{" "}
+                      {course.format === "book" ? "lessons" : "nodes"}
                     </span>
+                    {course.format === "book" &&
+                    typeof course.projectCount === "number" &&
+                    course.projectCount > 0 ? (
+                      <span>
+                        {String(course.projectCount).padStart(2, "0")}{" "}
+                        {course.projectCount === 1 ? "project" : "projects"}
+                      </span>
+                    ) : null}
                     {course.widgetCount > 0 ? (
                       <span>
                         {String(course.widgetCount).padStart(2, "0")}{" "}

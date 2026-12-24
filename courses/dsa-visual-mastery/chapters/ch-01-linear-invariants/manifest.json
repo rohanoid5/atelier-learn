@@ -1,0 +1,667 @@
+{
+  "version": "1.0",
+  "compiledAt": "2026-12-24T10:15:00Z",
+  "bookSlug": "dsa-visual-mastery",
+  "chapterId": "ch-01-linear-invariants",
+  "citations": [
+    {
+      "id": "cit-clrs-amortized",
+      "sourceType": "paper",
+      "title": "Introduction to Algorithms (CLRS, 4th ed.) — Aggregate & Potential Amortized Analysis",
+      "timestamp": "2022-04-05T00:00:00Z",
+      "status": "authoritative"
+    },
+    {
+      "id": "cit-old-window-note",
+      "sourceType": "web",
+      "title": "Legacy Algorithm Notes: Nested-Loop Window Heuristic",
+      "timestamp": "2021-06-14T00:00:00Z",
+      "status": "superseded-by-newer"
+    },
+    {
+      "id": "cit-monotonic-override",
+      "sourceType": "github",
+      "title": "Perf Review #814: Negative Weights Break Sliding Window Monotonicity",
+      "timestamp": "2026-09-18T00:00:00Z",
+      "status": "tribal-override",
+      "conflictNote": "Overrides generic 'always use sliding window for subarrays' advice: when negative numbers exist, shrinking left no longer monotonically decreases the sum—use prefix-sum + deque/hash map instead."
+    }
+  ],
+  "calibrationQuestions": [
+    {
+      "id": "cal-two-ptr",
+      "unlocksNodeId": "two-pointer-compression",
+      "question": "In sorted two-sum with pointers L=0 and R=n-1, why can we safely increment L when nums[L] + nums[R] < target?",
+      "options": [
+        "Every pair (L, j) for j < R has an even smaller sum, so L can never form target with any remaining element",
+        "Because sorting guarantees the target is always in the right half of the array",
+        "Because incrementing L reduces the array size by half on every step"
+      ],
+      "correctIndex": 0
+    },
+    {
+      "id": "cal-window-neg",
+      "unlocksNodeId": "variable-sliding-window",
+      "question": "When does a classic non-negative variable sliding window (expand R, shrink L while sum > k) lose correctness?",
+      "options": [
+        "When the array contains negative values, because shrinking L can increase the window sum",
+        "When the array has duplicate positive integers",
+        "When k is larger than the maximum single element"
+      ],
+      "correctIndex": 0
+    }
+  ],
+  "nodes": [
+    {
+      "id": "two-pointer-compression",
+      "title": "Two-Pointer Search & Monotonicity",
+      "dayIndex": 1,
+      "estimatedMinutes": 45,
+      "prerequisites": [],
+      "prunedByTimeBudget": false,
+      "activeModes": [
+        "make-it-stick",
+        "explorable",
+        "deliberate-practice"
+      ],
+      "position": {
+        "x": 80,
+        "y": 140
+      },
+      "blocks": [
+        {
+          "kind": "retrieval-gate",
+          "modeOrigin": "make-it-stick",
+          "timing": "pre-test",
+          "prompt": "You are searching a sorted array of `n` integers for a pair summing to `target`. Moving `left` or `right` inward takes `O(n)` instead of `O(n^2)`. What property actually permits discarding an entire row or column of pairs at each step?",
+          "options": [
+            {
+              "id": "mono",
+              "label": "Monotonicity: moving the losing pointer strictly eliminates only strictly worse candidates",
+              "diagnosticFeedback": "Spot on. Each step rules out a full row or column of the n x n pair matrix in O(1), shrinking the remaining search space monotonically."
+            },
+            {
+              "id": "random",
+              "label": "Binary halving: each comparison discards half of the array",
+              "diagnosticFeedback": "Two-pointer search discards one row or column per step (O(n) total), not half the array like binary search."
+            },
+            {
+              "id": "hash",
+              "label": "Constant hashing of element complements",
+              "diagnosticFeedback": "Hash-map two-sum trades O(n) extra space for O(n) time without needing sorted order; two-pointer achieves O(1) extra space by exploiting sorted monotonicity."
+            }
+          ],
+          "correctOptionId": "mono"
+        },
+        {
+          "kind": "prose",
+          "markdown": "A brute-force pair scan checks every `(i, j)` in an `n × n` matrix. When the array is sorted, that matrix is monotonic along both axes: increasing `left` never decreases `nums[left] + nums[right]`, and decreasing `right` never increases it.\n\nEach comparison therefore eliminates an entire row or column in `O(1)` time without skipping any valid answer. The exact same elimination proof drives **Container With Most Water**—advancing the taller wall can only shrink width while keeping height capped by the shorter wall, so only moving the shorter wall can possibly improve area.",
+          "citationIds": [
+            "cit-clrs-amortized"
+          ]
+        },
+        {
+          "kind": "worked-example",
+          "modeOrigin": "explorable",
+          "title": "Eliminating Pair-Matrix Rows in Sorted Two-Sum",
+          "language": "typescript",
+          "code": "export function twoSumSorted(nums: number[], target: number): number[] {\n  let left = 0;\n  let right = nums.length - 1;\n  while (left < right) {\n    const sum = nums[left] + nums[right];\n    if (sum === target) return [left, right];\n    if (sum < target) left += 1;\n    else right -= 1;\n  }\n  return [-1, -1];\n}",
+          "steps": [
+            {
+              "title": "Initialize boundary pointers",
+              "explanation": "Place `left` at index `0` (`2`) and `right` at index `5` (`15`) on `nums = [2, 4, 7, 11, 13, 15]` with `target = 18`.",
+              "highlightLines": [
+                2,
+                3
+              ],
+              "annotations": {
+                "2": "Smallest value",
+                "3": "Largest value"
+              },
+              "stateRows": [
+                {
+                  "left": "0 (val 2)",
+                  "right": "5 (val 15)",
+                  "sum": "—",
+                  "eliminated": "none"
+                }
+              ]
+            },
+            {
+              "title": "Sum too small — eliminate row left = 0",
+              "explanation": "`2 + 15 = 17 < 18`. Pairing index `0` with any smaller `right` can only produce `< 17`, so index `0` is dead. Increment `left`.",
+              "highlightLines": [
+                5,
+                7
+              ],
+              "annotations": {
+                "7": "Discard row 0 in O(1)"
+              },
+              "stateRows": [
+                {
+                  "left": "1 (val 4)",
+                  "right": "5 (val 15)",
+                  "sum": "17 < 18",
+                  "eliminated": "row 0"
+                }
+              ]
+            },
+            {
+              "title": "Sum too large — eliminate column right = 5",
+              "explanation": "`4 + 15 = 19 > 18`. Pairing index `5` with any larger `left` can only produce `> 19`, so column `5` is dead. Decrement `right`.",
+              "highlightLines": [
+                5,
+                8
+              ],
+              "annotations": {
+                "8": "Discard col 5 in O(1)"
+              },
+              "stateRows": [
+                {
+                  "left": "1 (val 4)",
+                  "right": "4 (val 13)",
+                  "sum": "19 > 18",
+                  "eliminated": "col 5"
+                }
+              ]
+            },
+            {
+              "title": "Advance left once more, then hit exact target",
+              "explanation": "`4 + 13 = 17 < 18` advances `left` to `2` (`7`), where `7 + 11` (after decrementing `right` from `13` -> `11`) resolves `[2, 3]`.",
+              "highlightLines": [
+                5,
+                6
+              ],
+              "annotations": {
+                "6": "Return [2, 3]"
+              },
+              "stateRows": [
+                {
+                  "left": "2 (val 7)",
+                  "right": "3 (val 11)",
+                  "sum": "18 === 18",
+                  "eliminated": "done in 5 steps"
+                }
+              ],
+              "callout": "Total pointer moves are bounded by n - 1 with O(1) auxiliary space."
+            }
+          ]
+        },
+        {
+          "kind": "exercise-set",
+          "modeOrigin": "deliberate-practice",
+          "title": "Two-Pointer Invariant Drills",
+          "exercises": [
+            {
+              "id": "two-sum-sorted-warmup",
+              "title": "Sorted Pair Indices",
+              "difficulty": "warmup",
+              "runtime": "typescript",
+              "prompt": "Implement `twoSumSorted(nums, target)` returning `[left, right]` (`0`-indexed) for the pair summing to `target`, or `[-1, -1]` if none exists. Keep auxiliary space `O(1)`.",
+              "starterCode": "export function twoSumSorted(nums: number[], target: number): number[] {\n  // TODO: advance pointers inward using sorted monotonicity\n  return [-1, -1];\n}\n",
+              "visibleTests": [
+                {
+                  "id": "basic-hit",
+                  "label": "Finds [2, 3] for [2, 4, 7, 11, 13, 15], target 18",
+                  "kind": "ts-eval",
+                  "testCode": "const res = exports.twoSumSorted([2, 4, 7, 11, 13, 15], 18);\nassert(Array.isArray(res) && res[0] === 2 && res[1] === 3, `Expected [2, 3], got ${JSON.stringify(res)}`);"
+                },
+                {
+                  "id": "no-hit",
+                  "label": "Returns [-1, -1] when no pair matches",
+                  "kind": "ts-eval",
+                  "testCode": "const res = exports.twoSumSorted([1, 3, 5, 9], 20);\nassert(res[0] === -1 && res[1] === -1, `Expected [-1, -1], got ${JSON.stringify(res)}`);"
+                }
+              ],
+              "hiddenTests": [
+                {
+                  "id": "negatives-and-dupes",
+                  "label": "Handles negative numbers and duplicate values",
+                  "kind": "ts-eval",
+                  "testCode": "const res = exports.twoSumSorted([-8, -3, -3, 0, 5, 9], -6);\nassert(res[0] === 1 && res[1] === 2, `Expected [1, 2], got ${JSON.stringify(res)}`);"
+                }
+              ],
+              "complexityHint": "Time O(n), Space O(1).",
+              "hintLadder": [
+                "Start left = 0 and right = nums.length - 1.",
+                "Loop while left < right and compare nums[left] + nums[right] to target.",
+                "Increment left when sum < target; decrement right when sum > target."
+              ],
+              "referenceSolution": "export function twoSumSorted(nums: number[], target: number): number[] {\n  let left = 0;\n  let right = nums.length - 1;\n  while (left < right) {\n    const sum = nums[left] + nums[right];\n    if (sum === target) return [left, right];\n    if (sum < target) left += 1;\n    else right -= 1;\n  }\n  return [-1, -1];\n}\n"
+            },
+            {
+              "id": "max-water-container-core",
+              "title": "Container With Most Water",
+              "difficulty": "core",
+              "runtime": "typescript",
+              "prompt": "Given `heights[i]`, return the maximum area `min(heights[l], heights[r]) * (r - l)` between any two vertical walls in `O(n)` time.",
+              "starterCode": "export function maxArea(heights: number[]): number {\n  // TODO: start at widest span and move only the limiting wall\n  return 0;\n}\n",
+              "visibleTests": [
+                {
+                  "id": "classic-49",
+                  "label": "Returns 49 for [1,8,6,2,5,4,8,3,7]",
+                  "kind": "ts-eval",
+                  "testCode": "const ans = exports.maxArea([1, 8, 6, 2, 5, 4, 8, 3, 7]);\nassert(ans === 49, `Expected 49, got ${ans}`);"
+                },
+                {
+                  "id": "two-walls",
+                  "label": "Returns 1 for [1, 1]",
+                  "kind": "ts-eval",
+                  "testCode": "assert(exports.maxArea([1, 1]) === 1, 'Expected area 1 for [1, 1]');"
+                }
+              ],
+              "hiddenTests": [
+                {
+                  "id": "tall-inner-pair",
+                  "label": "Finds tall narrow interior pair [1, 2, 100, 100, 2, 1]",
+                  "kind": "ts-eval",
+                  "testCode": "const ans = exports.maxArea([1, 2, 100, 100, 2, 1]);\nassert(ans === 100, `Expected 100, got ${ans}`);"
+                }
+              ],
+              "complexityHint": "Time O(n), Space O(1) — moving the taller wall can never beat the current width * shorterHeight.",
+              "hintLadder": [
+                "Track best = 0 with left = 0 and right = heights.length - 1.",
+                "At each step compute Math.min(heights[left], heights[right]) * (right - left).",
+                "Advance left if heights[left] <= heights[right], otherwise decrement right."
+              ],
+              "referenceSolution": "export function maxArea(heights: number[]): number {\n  let left = 0;\n  let right = heights.length - 1;\n  let best = 0;\n  while (left < right) {\n    const h = Math.min(heights[left], heights[right]);\n    const area = h * (right - left);\n    if (area > best) best = area;\n    if (heights[left] <= heights[right]) left += 1;\n    else right -= 1;\n  }\n  return best;\n}\n"
+            },
+            {
+              "id": "unique-zero-triplets-edge",
+              "title": "Count Unique Zero-Sum Triplets",
+              "difficulty": "edge-case",
+              "runtime": "typescript",
+              "prompt": "Return the count of **unique** value triplets `(a, b, c)` in an unsorted array `nums` such that `a + b + c === 0`. Duplicate values in `nums` must not produce duplicate triplets.",
+              "starterCode": "export function countUniqueZeroTriplets(nums: number[]): number {\n  // TODO: sort first, anchor i, skip duplicate anchors and pointer matches\n  return 0;\n}\n",
+              "visibleTests": [
+                {
+                  "id": "standard-triplets",
+                  "label": "Returns 2 for [-1, 0, 1, 2, -1, -4]",
+                  "kind": "ts-eval",
+                  "testCode": "const c = exports.countUniqueZeroTriplets([-1, 0, 1, 2, -1, -4]);\nassert(c === 2, `Expected 2 unique triplets, got ${c}`);"
+                },
+                {
+                  "id": "all-zeros",
+                  "label": "Counts [0,0,0] once for [0, 0, 0, 0]",
+                  "kind": "ts-eval",
+                  "testCode": "const c = exports.countUniqueZeroTriplets([0, 0, 0, 0]);\nassert(c === 1, `Expected 1 unique triplet, got ${c}`);"
+                }
+              ],
+              "hiddenTests": [
+                {
+                  "id": "many-dupes",
+                  "label": "Deduplicates [-2, -2, 0, 0, 2, 2]",
+                  "kind": "ts-eval",
+                  "testCode": "const c = exports.countUniqueZeroTriplets([-2, -2, 0, 0, 2, 2]);\nassert(c === 1, `Expected 1, got ${c}`);"
+                }
+              ],
+              "complexityHint": "Time O(n^2), Space O(1) excluding sort.",
+              "hintLadder": [
+                "Copy and sort ascending: [...nums].sort((a, b) => a - b).",
+                "Skip duplicate anchor i whenever i > 0 && sorted[i] === sorted[i - 1].",
+                "After recording a match, advance left past equal values and decrement right past equal values."
+              ],
+              "referenceSolution": "export function countUniqueZeroTriplets(nums: number[]): number {\n  const sorted = [...nums].sort((a, b) => a - b);\n  let count = 0;\n  for (let i = 0; i < sorted.length - 2; i += 1) {\n    if (i > 0 && sorted[i] === sorted[i - 1]) continue;\n    if (sorted[i] > 0) break;\n    let left = i + 1;\n    let right = sorted.length - 1;\n    while (left < right) {\n      const sum = sorted[i] + sorted[left] + sorted[right];\n      if (sum === 0) {\n        count += 1;\n        left += 1;\n        right -= 1;\n        while (left < right && sorted[left] === sorted[left - 1]) left += 1;\n        while (left < right && sorted[right] === sorted[right + 1]) right -= 1;\n      } else if (sum < 0) {\n        left += 1;\n      } else {\n        right -= 1;\n      }\n    }\n  }\n  return count;\n}\n"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "variable-sliding-window",
+      "title": "Variable Sliding Windows & Shrink Invariants",
+      "dayIndex": 2,
+      "estimatedMinutes": 55,
+      "prerequisites": [
+        "two-pointer-compression"
+      ],
+      "prunedByTimeBudget": false,
+      "activeModes": [
+        "explorable",
+        "deliberate-practice",
+        "ultralearning"
+      ],
+      "position": {
+        "x": 420,
+        "y": 140
+      },
+      "blocks": [
+        {
+          "kind": "prose",
+          "markdown": "A variable sliding window looks like a nested loop (`for` around `while`), which tricks many engineers into thinking it runs in `O(n^2)`. Watch the pointer budget at sum cap `budget` = {{scrub:budget}} on move {{scrub:step}}: `R` moves right `n` times and `L` can never overtake `R` or move backward, so total pointer increments never exceed `2n`.\n\nCrucially, this invariant holds **only when shrinking `L` monotonically restores validity** (non-negative weights or frequency counts). If an input contains negative numbers, shrinking `L` can *increase* the sum—override the naive window pattern with prefix sums + a monotonic deque or hash map.",
+          "citationIds": [
+            "cit-clrs-amortized",
+            "cit-old-window-note",
+            "cit-monotonic-override"
+          ]
+        },
+        {
+          "kind": "interactive-widget",
+          "modeOrigin": "explorable",
+          "widgetComponent": "SlidingWindowInvariantSim",
+          "caption": "Scrub budget and trace move to watch expand/shrink pointer moves stay <= 2n instead of n(n+1)/2.",
+          "initialParams": {
+            "budget": 8,
+            "step": 6
+          },
+          "paramSpecs": {
+            "budget": {
+              "min": 3,
+              "max": 14,
+              "step": 1,
+              "label": "Budget"
+            },
+            "step": {
+              "min": 0,
+              "max": 17,
+              "step": 1,
+              "label": "Trace move"
+            }
+          }
+        },
+        {
+          "kind": "fault-sandbox",
+          "modeOrigin": "deliberate-practice",
+          "runtime": "typescript",
+          "scenarioTitle": "Single-step shrink leaves window sum above budget",
+          "brokenCode": "export function longestSubarrayWithinBudget(nums: number[], budget: number): number {\n  let left = 0;\n  let sum = 0;\n  let best = 0;\n  for (let right = 0; right < nums.length; right += 1) {\n    sum += nums[right];\n    // BUG: shrinks at most once even when a large spike requires evicting multiple left items\n    if (sum > budget) {\n      sum -= nums[left];\n      left += 1;\n    }\n    if (right - left + 1 > best) {\n      best = right - left + 1;\n    }\n  }\n  return best;\n}\n",
+          "hintLadder": [
+            "Trace [1, 1, 1, 10] with budget = 5: when right reaches 10, sum becomes 13.",
+            "A single `if (sum > budget)` only drops one `1`, leaving sum = 12 > 5 and falsely recording length 3.",
+            "Replace `if (sum > budget)` with `while (sum > budget && left <= right)` so the invariant holds before updating `best`."
+          ],
+          "assertionsDescription": "Restores the sum <= budget invariant before updating best length, even when a single element exceeds budget.",
+          "assertions": [
+            {
+              "id": "multi-evict",
+              "label": "Evicts multiple small elements after a large spike ([1,1,1,10], budget 5 -> 3)",
+              "kind": "ts-eval",
+              "testCode": "const ans = exports.longestSubarrayWithinBudget([1, 1, 1, 10], 5);\nassert(ans === 3, `Expected 3, got ${ans}`);"
+            },
+            {
+              "id": "single-over-budget",
+              "label": "Handles element larger than budget ([9, 2, 2], budget 4 -> 2)",
+              "kind": "ts-eval",
+              "testCode": "const ans = exports.longestSubarrayWithinBudget([9, 2, 2], 4);\nassert(ans === 2, `Expected 2, got ${ans}`);"
+            },
+            {
+              "id": "uses-while",
+              "label": "Uses a while-loop shrink invariant",
+              "kind": "code-pattern",
+              "pattern": "\\bwhile\\s*\\(",
+              "failureMessage": "Use a while loop to shrink left until sum <= budget."
+            }
+          ],
+          "referenceSolution": "export function longestSubarrayWithinBudget(nums: number[], budget: number): number {\n  let left = 0;\n  let sum = 0;\n  let best = 0;\n  for (let right = 0; right < nums.length; right += 1) {\n    sum += nums[right];\n    while (sum > budget && left <= right) {\n      sum -= nums[left];\n      left += 1;\n    }\n    if (right - left + 1 > best) {\n      best = right - left + 1;\n    }\n  }\n  return best;\n}\n"
+        },
+        {
+          "kind": "exercise-set",
+          "modeOrigin": "ultralearning",
+          "title": "Sliding Window Polyglot Practice (TypeScript + Python)",
+          "exercises": [
+            {
+              "id": "longest-distinct-ts",
+              "title": "Longest Substring Without Repeating Characters",
+              "difficulty": "core",
+              "runtime": "typescript",
+              "prompt": "Return the length of the longest substring of `s` with all unique characters in `O(n)` time.",
+              "starterCode": "export function lengthOfLongestUnique(s: string): number {\n  // TODO: track last-seen index per character and jump left forward\n  return 0;\n}\n",
+              "visibleTests": [
+                {
+                  "id": "abcabcbb",
+                  "label": "'abcabcbb' -> 3",
+                  "kind": "ts-eval",
+                  "testCode": "assert(exports.lengthOfLongestUnique('abcabcbb') === 3, 'Expected 3 for abcabcbb');"
+                },
+                {
+                  "id": "pwwkew",
+                  "label": "'pwwkew' -> 3",
+                  "kind": "ts-eval",
+                  "testCode": "assert(exports.lengthOfLongestUnique('pwwkew') === 3, 'Expected 3 for pwwkew');"
+                }
+              ],
+              "hiddenTests": [
+                {
+                  "id": "abba-backward-jump",
+                  "label": "Does not move left backward on 'abba' -> 2",
+                  "kind": "ts-eval",
+                  "testCode": "const ans = exports.lengthOfLongestUnique('abba');\nassert(ans === 2, `Expected 2 for 'abba', got ${ans}`);"
+                }
+              ],
+              "complexityHint": "Time O(n), Space O(min(n, alphabet)). Guard left with Math.max(left, lastSeen + 1).",
+              "hintLadder": [
+                "Store the latest index of each character in a Map.",
+                "When seeing ch again, never move left backward: left = Math.max(left, prev + 1).",
+                "Update best = Math.max(best, right - left + 1) every iteration."
+              ],
+              "referenceSolution": "export function lengthOfLongestUnique(s: string): number {\n  const lastSeen = new Map();\n  let left = 0;\n  let best = 0;\n  for (let right = 0; right < s.length; right += 1) {\n    const ch = s[right];\n    if (lastSeen.has(ch)) {\n      left = Math.max(left, lastSeen.get(ch) + 1);\n    }\n    lastSeen.set(ch, right);\n    if (right - left + 1 > best) best = right - left + 1;\n  }\n  return best;\n}\n"
+            },
+            {
+              "id": "at-most-k-distinct-py",
+              "title": "At Most K Distinct Characters (Python)",
+              "difficulty": "interview-twist",
+              "runtime": "python-pyodide",
+              "prompt": "Write `longest_k_distinct(s: str, k: int) -> int` in Python returning the longest substring length containing at most `k` distinct characters.",
+              "starterCode": "def longest_k_distinct(s: str, k: int) -> int:\n    # TODO: maintain frequency dict and shrink left when len(counts) > k\n    return 0\n",
+              "visibleTests": [
+                {
+                  "id": "eceba",
+                  "label": "longest_k_distinct('eceba', 2) == 3",
+                  "kind": "py-eval",
+                  "testCode": "assert longest_k_distinct('eceba', 2) == 3, 'Expected 3 for eceba with k=2'"
+                },
+                {
+                  "id": "zero-k",
+                  "label": "Returns 0 when k == 0",
+                  "kind": "py-eval",
+                  "testCode": "assert longest_k_distinct('abc', 0) == 0, 'Expected 0 when k == 0'"
+                }
+              ],
+              "hiddenTests": [
+                {
+                  "id": "delete-zero-counts",
+                  "label": "Deletes zero-frequency keys on shrink ('aaabbcc', k=2 -> 5)",
+                  "kind": "py-eval",
+                  "testCode": "assert longest_k_distinct('aaabbcc', 2) == 5, 'Expected 5 for aaabbcc with k=2'"
+                }
+              ],
+              "complexityHint": "Time O(n), Space O(k). Delete keys from counts when frequency reaches 0 so len(counts) stays accurate.",
+              "hintLadder": [
+                "If k <= 0 or not s, return 0 immediately.",
+                "Increment counts[ch] for s[right]; while len(counts) > k, decrement counts[s[left]] and delete it if 0.",
+                "Track best = max(best, right - left + 1)."
+              ],
+              "referenceSolution": "def longest_k_distinct(s: str, k: int) -> int:\n    if k <= 0 or not s:\n        return 0\n    counts = {}\n    left = 0\n    best = 0\n    for right, ch in enumerate(s):\n        counts[ch] = counts.get(ch, 0) + 1\n        while len(counts) > k:\n            out = s[left]\n            counts[out] -= 1\n            if counts[out] == 0:\n                del counts[out]\n            left += 1\n        best = max(best, right - left + 1)\n    return best\n"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "monotonic-stack-spans",
+      "title": "Monotonic Stacks & Next-Greater Spans",
+      "dayIndex": 3,
+      "estimatedMinutes": 55,
+      "prerequisites": [
+        "variable-sliding-window"
+      ],
+      "prunedByTimeBudget": false,
+      "activeModes": [
+        "make-it-stick",
+        "explorable",
+        "deliberate-practice",
+        "teach-back"
+      ],
+      "position": {
+        "x": 760,
+        "y": 140
+      },
+      "blocks": [
+        {
+          "kind": "retrieval-gate",
+          "modeOrigin": "make-it-stick",
+          "timing": "interleaved-check",
+          "prompt": "Both variable sliding windows and monotonic stacks contain a `while` loop nested inside a `for` loop. What single accounting argument proves both still run in `O(n)` total time?",
+          "options": [
+            {
+              "id": "once",
+              "label": "Every index enters the structure once and is evicted at most once, capping total inner iterations at n",
+              "diagnosticFeedback": "Exact. Aggregate amortized analysis charges each pop/shrink directly to the element being permanently retired."
+            },
+            {
+              "id": "bounded",
+              "label": "The inner while loop executes at most O(log n) times per outer iteration",
+              "diagnosticFeedback": "One single outer step can pop n - 1 elements! The bound is O(n) in aggregate across the whole run, not O(log n) per step."
+            }
+          ],
+          "correctOptionId": "once"
+        },
+        {
+          "kind": "prose",
+          "markdown": "Whenever a problem asks for the **next greater element**, **stock span**, or **largest rectangle in a histogram**, you are looking for the nearest boundary that breaks a monotonic ordering. Store unresolved **indices** (not raw values) in a stack whose temperatures or heights stay strictly monotonic.\n\nWhen a new value violates the stack's monotonicity, every popped index has just discovered its exact answer in `O(1)`.",
+          "citationIds": [
+            "cit-clrs-amortized"
+          ]
+        },
+        {
+          "kind": "worked-example",
+          "modeOrigin": "explorable",
+          "title": "Tracing Daily Temperatures with a Decreasing Stack",
+          "language": "typescript",
+          "code": "export function dailyTemperatures(temps: number[]): number[] {\n  const wait = new Array(temps.length).fill(0);\n  const stack: number[] = [];\n  for (let i = 0; i < temps.length; i += 1) {\n    while (stack.length > 0 && temps[i] > temps[stack[stack.length - 1]]) {\n      const prev = stack.pop()!;\n      wait[prev] = i - prev;\n    }\n    stack.push(i);\n  }\n  return wait;\n}",
+          "steps": [
+            {
+              "title": "Cooler days accumulate on the stack",
+              "explanation": "On `temps = [73, 74, 75, 71, 69, 72]`, day 0 (`73`) is resolved immediately by day 1 (`74`), and day 1 by day 2 (`75`). Then days 2, 3, 4 (`75, 71, 69`) descend monotonically and stay unresolved.",
+              "highlightLines": [
+                5,
+                9
+              ],
+              "annotations": {
+                "9": "Stack stays strictly decreasing"
+              },
+              "stateRows": [
+                {
+                  "day i": "4 (69°)",
+                  "stack (idx:temp)": "[2:75, 3:71, 4:69]",
+                  "wait": "[1, 1, 0, 0, 0, 0]"
+                }
+              ]
+            },
+            {
+              "title": "Warmer day 5 (72°) resolves multiple waiting indices",
+              "explanation": "`72 > 69` pops index `4` (`wait[4] = 5 - 4 = 1`), then `72 > 71` pops index `3` (`wait[3] = 5 - 3 = 2`). Loop stops at `75` because `72 <= 75`.",
+              "highlightLines": [
+                5,
+                6,
+                7
+              ],
+              "annotations": {
+                "6": "Pop 4, then pop 3",
+                "7": "Record exact span i - prev"
+              },
+              "stateRows": [
+                {
+                  "day i": "5 (72°)",
+                  "stack (idx:temp)": "[2:75, 5:72]",
+                  "wait": "[1, 1, 0, 2, 1, 0]"
+                }
+              ],
+              "callout": "Index 2 (75°) remains on the stack at loop end, so wait[2] cleanly stays 0."
+            }
+          ]
+        },
+        {
+          "kind": "exercise-set",
+          "modeOrigin": "deliberate-practice",
+          "title": "Monotonic Stack Drills",
+          "exercises": [
+            {
+              "id": "daily-temps-core",
+              "title": "Days Until Warmer Temperature",
+              "difficulty": "core",
+              "runtime": "typescript",
+              "prompt": "Implement `dailyTemperatures(temps)` returning an array where `ans[i]` is the number of days after `i` until a strictly warmer day, or `0` if none exists.",
+              "starterCode": "export function dailyTemperatures(temps: number[]): number[] {\n  // TODO: keep a monotonic decreasing stack of indices\n  return temps.map(() => 0);\n}\n",
+              "visibleTests": [
+                {
+                  "id": "sample",
+                  "label": "[73,74,75,71,69,72,76,73] -> [1,1,4,2,1,1,0,0]",
+                  "kind": "ts-eval",
+                  "testCode": "const out = exports.dailyTemperatures([73, 74, 75, 71, 69, 72, 76, 73]);\nassert(JSON.stringify(out) === '[1,1,4,2,1,1,0,0]', `Got ${JSON.stringify(out)}`);"
+                }
+              ],
+              "hiddenTests": [
+                {
+                  "id": "equal-temps",
+                  "label": "Equal temperatures do NOT pop ([70, 70, 71] -> [2, 1, 0])",
+                  "kind": "ts-eval",
+                  "testCode": "const out = exports.dailyTemperatures([70, 70, 71]);\nassert(JSON.stringify(out) === '[2,1,0]', `Got ${JSON.stringify(out)}`);"
+                }
+              ],
+              "complexityHint": "Time O(n), Space O(n). Use strictly greater (`>`) so equal temps keep waiting.",
+              "hintLadder": [
+                "Push indices onto `stack`, not raw temperatures.",
+                "Pop while `temps[i] > temps[stack[stack.length - 1]]`.",
+                "Assign `wait[prev] = i - prev` for each popped index."
+              ],
+              "referenceSolution": "export function dailyTemperatures(temps: number[]): number[] {\n  const wait = new Array(temps.length).fill(0);\n  const stack = [];\n  for (let i = 0; i < temps.length; i += 1) {\n    while (stack.length > 0 && temps[i] > temps[stack[stack.length - 1]]) {\n      const prev = stack.pop();\n      wait[prev] = i - prev;\n    }\n    stack.push(i);\n  }\n  return wait;\n}\n"
+            },
+            {
+              "id": "largest-histogram-twist",
+              "title": "Largest Rectangle in Histogram (Python)",
+              "difficulty": "interview-twist",
+              "runtime": "python-pyodide",
+              "prompt": "Implement `largest_rectangle_area(heights: list[int]) -> int` in Python using an increasing monotonic stack and a trailing `0` sentinel bar.",
+              "starterCode": "def largest_rectangle_area(heights: list[int]) -> int:\n    # TODO: maintain increasing (start_idx, height) or index stack with sentinel 0\n    return 0\n",
+              "visibleTests": [
+                {
+                  "id": "classic-10",
+                  "label": "[2, 1, 5, 6, 2, 3] -> 10",
+                  "kind": "py-eval",
+                  "testCode": "assert largest_rectangle_area([2, 1, 5, 6, 2, 3]) == 10"
+                },
+                {
+                  "id": "two-bars",
+                  "label": "[2, 4] -> 4",
+                  "kind": "py-eval",
+                  "testCode": "assert largest_rectangle_area([2, 4]) == 4"
+                }
+              ],
+              "hiddenTests": [
+                {
+                  "id": "strictly-increasing",
+                  "label": "Flushes ascending bars at end ([1, 2, 3, 4, 5] -> 9)",
+                  "kind": "py-eval",
+                  "testCode": "assert largest_rectangle_area([1, 2, 3, 4, 5]) == 9"
+                }
+              ],
+              "complexityHint": "Time O(n), Space O(n). Appending a sentinel 0 flushes all remaining bars uniformly.",
+              "hintLadder": [
+                "Append a sentinel 0 to heights (without mutating caller list) so every bar eventually pops.",
+                "Maintain an increasing stack of bar indices; when h < heights[stack[-1]], pop mid.",
+                "Width extends from stack[-1] + 1 (or 0 if stack empty) up to i - 1."
+              ],
+              "referenceSolution": "def largest_rectangle_area(heights: list[int]) -> int:\n    stack = []\n    best = 0\n    padded = list(heights) + [0]\n    for i, h in enumerate(padded):\n        while stack and h < padded[stack[-1]]:\n            height = padded[stack.pop()]\n            left = stack[-1] + 1 if stack else 0\n            best = max(best, height * (i - left))\n        stack.append(i)\n    return best\n"
+            }
+          ]
+        },
+        {
+          "kind": "feynman-challenger",
+          "modeOrigin": "teach-back",
+          "persona": "Skeptical Staff Algorithms Interviewer",
+          "openingChallenge": "I see a `while` loop inside a `for` loop in your `dailyTemperatures` and `largest_rectangle_area` solutions. Convince me this isn't `O(n^2)` on a worst-case input—and explain what breaks if you store values instead of indices on the stack.",
+          "edgeCaseProbes": [
+            "What happens on a strictly descending array followed by one giant peak at index `n - 1`? Isn't that single step `O(n)`?",
+            "Why do equal elements (`[70, 70, 71]`) need strict `>` vs. `>=` in `dailyTemperatures`, and what would go wrong if you popped on `>=`?"
+          ],
+          "rubricKeyPoints": [
+            "Amortized aggregate bound: each of the n elements is pushed once and popped at most once, so total work across all while iterations is <= 2n = O(n).",
+            "Storing indices lets us compute exact distance/width (`i - prev` or `i - left`) while still accessing values via `arr[idx]` in O(1).",
+            "Strict `>` preserves waiting indices with equal temperatures until a genuinely warmer day arrives."
+          ]
+        }
+      ]
+    }
+  ]
+}

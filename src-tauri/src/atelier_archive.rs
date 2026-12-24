@@ -8,12 +8,16 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::compiler::now_timestamp;
-use crate::manifest_schema::{validate_manifest_semantics, CourseManifest, CourseRequest};
+use crate::manifest_schema::{
+    is_valid_book_entity_id, validate_blueprint_semantics, validate_chapter_semantics,
+    validate_manifest_semantics, BookBlueprint, ChapterManifest, CourseFormat, CourseManifest,
+    CourseRequest,
+};
 use crate::widget_compiler::compile_tsx_widget;
 
 const ARCHIVE_FORMAT: &str = "atelier-course-archive";
 const ARCHIVE_VERSION: &str = "1.0";
-const MAX_ARCHIVE_FILES: usize = 100;
+const MAX_ARCHIVE_FILES: usize = 400;
 const MAX_ARCHIVE_TOTAL_BYTES: u64 = 20 * 1024 * 1024; // 20 MiB
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -22,11 +26,17 @@ pub struct AtelierArchiveMetadata {
     pub format: String,
     pub version: String,
     pub slug: String,
+    #[serde(default)]
+    pub course_format: CourseFormat,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
     pub exported_at: String,
     pub has_request: bool,
     pub has_manifest: bool,
+    #[serde(default)]
+    pub has_book: bool,
+    #[serde(default)]
+    pub chapter_ids: Vec<String>,
     pub widget_files: Vec<String>,
 }
 
@@ -37,6 +47,10 @@ pub struct ArchiveExportReport {
     pub archive_path: String,
     pub has_request: bool,
     pub has_manifest: bool,
+    #[serde(default)]
+    pub has_book: bool,
+    #[serde(default)]
+    pub chapter_count: usize,
     pub widget_count: usize,
     pub bytes_written: u64,
 }
@@ -50,6 +64,10 @@ pub struct ArchiveImportReport {
     pub topic: Option<String>,
     pub has_request: bool,
     pub has_manifest: bool,
+    #[serde(default)]
+    pub has_book: bool,
+    #[serde(default)]
+    pub chapter_count: usize,
     pub widget_count: usize,
     pub installed_path: String,
 }
@@ -70,6 +88,29 @@ fn is_valid_widget_ident(name: &str) -> bool {
         && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
+fn is_allowed_archive_dir(name: &str) -> bool {
+    if name.is_empty()
+        || !name.ends_with('/')
+        || name.starts_with('/')
+        || name.contains("..")
+        || name.contains('\\')
+        || name.contains('\0')
+    {
+        return false;
+    }
+    if name == "widgets/" || name == "chapters/" {
+        return true;
+    }
+    if let Some(rest) = name.strip_prefix("chapters/") {
+        let trimmed = rest.trim_end_matches('/');
+        if let Some((chapter_id, sub)) = trimmed.split_once('/') {
+            return is_valid_book_entity_id(chapter_id) && sub == "widgets";
+        }
+        return is_valid_book_entity_id(trimmed);
+    }
+    false
+}
+
 fn is_allowed_archive_entry(name: &str) -> bool {
     if name.is_empty()
         || name.starts_with('/')
@@ -81,7 +122,11 @@ fn is_allowed_archive_entry(name: &str) -> bool {
     }
 
     match name {
-        "atelier-archive.json" | "request.json" | "manifest.json" | "widgets/index.ts" => true,
+        "atelier-archive.json"
+        | "request.json"
+        | "manifest.json"
+        | "book.json"
+        | "widgets/index.ts" => true,
         other => {
             if let Some(rest) = other.strip_prefix("widgets/") {
                 if rest.contains('/') {
@@ -89,6 +134,26 @@ fn is_allowed_archive_entry(name: &str) -> bool {
                 }
                 if let Some(stem) = rest.strip_suffix(".tsx") {
                     return is_valid_widget_ident(stem);
+                }
+                return false;
+            }
+            if let Some(rest) = other.strip_prefix("chapters/") {
+                let Some((chapter_id, inner)) = rest.split_once('/') else {
+                    return false;
+                };
+                if !is_valid_book_entity_id(chapter_id) {
+                    return false;
+                }
+                if inner == "manifest.json" || inner == "widgets/index.ts" {
+                    return true;
+                }
+                if let Some(widget_file) = inner.strip_prefix("widgets/") {
+                    if widget_file.contains('/') {
+                        return false;
+                    }
+                    if let Some(stem) = widget_file.strip_suffix(".tsx") {
+                        return is_valid_widget_ident(stem);
+                    }
                 }
             }
             false
@@ -126,6 +191,7 @@ fn resolve_confined_source_course_dir(
             ));
         }
         let has_any = canonical_dir.join("manifest.json").is_file()
+            || canonical_dir.join("book.json").is_file()
             || canonical_dir.join("request.json").is_file()
             || canonical_dir.join("widgets").is_dir();
         if has_any {
@@ -148,9 +214,43 @@ fn read_confined_regular_file(course_dir: &Path, path: &Path) -> Result<Vec<u8>,
     fs::read(&canonical).map_err(|e| format!("Failed to read {}: {e}", canonical.display()))
 }
 
-/// Packages a course's editable source files (`request.json`, `manifest.json`,
-/// `widgets/*.tsx`, `widgets/index.ts`, plus `atelier-archive.json`) into a portable
-/// `.atelier` ZIP archive for sharing between desktop authors.
+fn collect_widgets_from_dir(
+    course_dir: &Path,
+    widgets_dir: &Path,
+    rel_prefix: &str,
+    entries: &mut BTreeMap<String, Vec<u8>>,
+    widget_files: &mut Vec<String>,
+) -> Result<(), String> {
+    if !widgets_dir.is_dir() {
+        return Ok(());
+    }
+    let mut paths: Vec<PathBuf> = fs::read_dir(widgets_dir)
+        .map_err(|e| format!("Failed to read {rel_prefix}widgets directory: {e}"))?
+        .filter_map(|r| r.ok().map(|e| e.path()))
+        .collect();
+    paths.sort();
+
+    for p in paths {
+        let Some(file_name) = p.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let rel_name = format!("{rel_prefix}widgets/{file_name}");
+        if !is_allowed_archive_entry(&rel_name) {
+            continue;
+        }
+        let bytes = read_confined_regular_file(course_dir, &p)?;
+        if file_name.ends_with(".tsx") {
+            widget_files.push(rel_name.clone());
+        }
+        entries.insert(rel_name, bytes);
+    }
+    Ok(())
+}
+
+/// Packages a course or Interactive Book's editable source files (`request.json`,
+/// `manifest.json` or `book.json` + `chapters/*/manifest.json`, `widgets/*.tsx`,
+/// plus `atelier-archive.json`) into a portable `.atelier` ZIP archive for sharing
+/// between desktop authors.
 pub fn export_atelier_archive_with_roots(
     slug: &str,
     output_path: &Path,
@@ -171,9 +271,58 @@ pub fn export_atelier_archive_with_roots(
         entries.insert("request.json".to_string(), bytes);
     }
 
+    let book_path = course_dir.join("book.json");
+    let has_book = book_path.is_file();
     let manifest_path = course_dir.join("manifest.json");
     let has_manifest = manifest_path.is_file();
-    if has_manifest {
+
+    if has_book && has_manifest {
+        return Err(format!(
+            "Course \"{slug}\" cannot contain both book.json and manifest.json."
+        ));
+    }
+
+    let mut chapter_ids = Vec::new();
+    let mut widget_files = Vec::new();
+
+    if has_book {
+        let bytes = read_confined_regular_file(&course_dir, &book_path)?;
+        let book: BookBlueprint = serde_json::from_slice(&bytes)
+            .map_err(|e| format!("Invalid book.json in course \"{slug}\": {e}"))?;
+        let errors = validate_blueprint_semantics(&book, slug);
+        if !errors.is_empty() {
+            return Err(format!(
+                "Cannot archive invalid book \"{slug}\": {}",
+                errors.join("; ")
+            ));
+        }
+        topic = Some(book.request.topic.clone());
+        entries.insert("book.json".to_string(), bytes);
+
+        let chapters_root = course_dir.join("chapters");
+        if chapters_root.is_dir() {
+            for chapter in &book.chapters {
+                let ch_dir = chapters_root.join(&chapter.id);
+                let ch_manifest = ch_dir.join("manifest.json");
+                if !ch_manifest.is_file() {
+                    continue;
+                }
+                let ch_bytes = read_confined_regular_file(&course_dir, &ch_manifest)?;
+                let rel_manifest = format!("chapters/{}/manifest.json", chapter.id);
+                entries.insert(rel_manifest, ch_bytes);
+                chapter_ids.push(chapter.id.clone());
+
+                let rel_prefix = format!("chapters/{}/", chapter.id);
+                collect_widgets_from_dir(
+                    &course_dir,
+                    &ch_dir.join("widgets"),
+                    &rel_prefix,
+                    &mut entries,
+                    &mut widget_files,
+                )?;
+            }
+        }
+    } else if has_manifest {
         let bytes = read_confined_regular_file(&course_dir, &manifest_path)?;
         if let Ok(manifest) = serde_json::from_slice::<CourseManifest>(&bytes) {
             topic = Some(manifest.request.topic);
@@ -181,34 +330,19 @@ pub fn export_atelier_archive_with_roots(
         entries.insert("manifest.json".to_string(), bytes);
     }
 
-    let mut widget_files = Vec::new();
-    let widgets_dir = course_dir.join("widgets");
-    if widgets_dir.is_dir() {
-        let mut paths: Vec<PathBuf> = fs::read_dir(&widgets_dir)
-            .map_err(|e| format!("Failed to read widgets directory: {e}"))?
-            .filter_map(|r| r.ok().map(|e| e.path()))
-            .collect();
-        paths.sort();
-
-        for p in paths {
-            let Some(file_name) = p.file_name().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            let rel_name = format!("widgets/{file_name}");
-            if !is_allowed_archive_entry(&rel_name) {
-                continue;
-            }
-            let bytes = read_confined_regular_file(&course_dir, &p)?;
-            if file_name.ends_with(".tsx") {
-                widget_files.push(file_name.to_string());
-            }
-            entries.insert(rel_name, bytes);
-        }
+    if !has_book {
+        collect_widgets_from_dir(
+            &course_dir,
+            &course_dir.join("widgets"),
+            "",
+            &mut entries,
+            &mut widget_files,
+        )?;
     }
 
-    if !has_request && !has_manifest && widget_files.is_empty() {
+    if !has_request && !has_manifest && !has_book && widget_files.is_empty() {
         return Err(format!(
-            "Course \"{slug}\" has no request.json, manifest.json, or widgets to archive."
+            "Course \"{slug}\" has no request.json, manifest.json, book.json, or widgets to archive."
         ));
     }
 
@@ -216,10 +350,17 @@ pub fn export_atelier_archive_with_roots(
         format: ARCHIVE_FORMAT.to_string(),
         version: ARCHIVE_VERSION.to_string(),
         slug: slug.to_string(),
+        course_format: if has_book {
+            CourseFormat::Book
+        } else {
+            CourseFormat::Sprint
+        },
         topic,
         exported_at: now_timestamp(),
         has_request,
         has_manifest,
+        has_book,
+        chapter_ids: chapter_ids.clone(),
         widget_files: widget_files.clone(),
     };
     let meta_json = serde_json::to_string_pretty(&metadata)
@@ -260,12 +401,14 @@ pub fn export_atelier_archive_with_roots(
         archive_path: output_path.to_string_lossy().into_owned(),
         has_request,
         has_manifest,
+        has_book,
+        chapter_count: chapter_ids.len(),
         widget_count: widget_files.len(),
         bytes_written,
     })
 }
 
-/// Validates and extracts a `.atelier` portable course archive into
+/// Validates and extracts a `.atelier` portable course or book archive into
 /// `<target_courses_root>/<slug>/` with strict zip-slip, schema, and `oxc`
 /// widget compilation checks before any files are written.
 pub fn import_atelier_archive_into_root(
@@ -299,8 +442,7 @@ pub fn import_atelier_archive_into_root(
             .map_err(|e| format!("Invalid UTF-8 entry name in archive: {e}"))?
             .into_owned();
         if entry.is_dir() {
-            // Allow harmless "widgets/" directory entries; reject everything else.
-            if name != "widgets/" {
+            if !is_allowed_archive_dir(&name) {
                 return Err(format!("Unexpected directory entry in archive: \"{name}\""));
             }
             continue;
@@ -355,14 +497,29 @@ pub fn import_atelier_archive_into_root(
         None => None,
     };
 
-    if parsed_request.is_none() && parsed_manifest.is_none() {
-        return Err("Archive must contain at least request.json or manifest.json.".to_string());
+    let parsed_book: Option<BookBlueprint> = match extracted.get("book.json") {
+        Some(bytes) => Some(
+            serde_json::from_slice::<BookBlueprint>(bytes)
+                .map_err(|e| format!("Invalid book.json in archive: {e}"))?,
+        ),
+        None => None,
+    };
+
+    if parsed_book.is_some() && parsed_manifest.is_some() {
+        return Err("Archive cannot contain both book.json and manifest.json.".to_string());
     }
 
-    // Resolve and cross-check slug across manifest, request, and archive metadata.
-    let slug = parsed_manifest
+    if parsed_request.is_none() && parsed_manifest.is_none() && parsed_book.is_none() {
+        return Err(
+            "Archive must contain at least request.json, manifest.json, or book.json.".to_string(),
+        );
+    }
+
+    // Resolve and cross-check slug across book, manifest, request, and archive metadata.
+    let slug = parsed_book
         .as_ref()
-        .map(|m| m.request.slug.clone())
+        .map(|b| b.request.slug.clone())
+        .or_else(|| parsed_manifest.as_ref().map(|m| m.request.slug.clone()))
         .or_else(|| parsed_request.as_ref().map(|r| r.slug.clone()))
         .or_else(|| metadata.as_ref().map(|m| m.slug.clone()))
         .ok_or_else(|| "Archive is missing a valid course slug.".to_string())?;
@@ -397,27 +554,68 @@ pub fn import_atelier_archive_into_root(
         }
     }
 
-    // Validate every widgets/*.tsx with oxc (allowlist + TSX syntax) before extracting!
+    let mut chapter_count = 0usize;
+    if let Some(ref book) = parsed_book {
+        let errors = validate_blueprint_semantics(book, &slug);
+        if !errors.is_empty() {
+            return Err(format!(
+                "Archive book.json validation failed: {}",
+                errors.join("; ")
+            ));
+        }
+        for (name, bytes) in &extracted {
+            if let Some(rest) = name.strip_prefix("chapters/") {
+                if let Some(chapter_id) = rest.strip_suffix("/manifest.json") {
+                    let Some(chapter_def) = book.chapters.iter().find(|c| c.id == chapter_id) else {
+                        return Err(format!(
+                            "Archive contains chapter \"{chapter_id}\" not declared in book.json"
+                        ));
+                    };
+                    let ch_manifest: ChapterManifest =
+                        serde_json::from_slice(bytes).map_err(|e| {
+                            format!("Invalid chapters/{chapter_id}/manifest.json in archive: {e}")
+                        })?;
+                    let ch_errors = validate_chapter_semantics(&ch_manifest, &slug, chapter_def);
+                    if !ch_errors.is_empty() {
+                        return Err(format!(
+                            "Archive chapter \"{chapter_id}\" validation failed: {}",
+                            ch_errors.join("; ")
+                        ));
+                    }
+                    chapter_count += 1;
+                }
+            }
+        }
+    } else if extracted.keys().any(|k| k.starts_with("chapters/")) {
+        return Err(
+            "Archive contains chapters/ entries without a root book.json blueprint.".to_string(),
+        );
+    }
+
+    // Validate every widgets/*.tsx and chapters/*/widgets/*.tsx with oxc before extracting!
     let mut widget_count = 0usize;
     for (name, bytes) in &extracted {
-        if let Some(file_name) = name.strip_prefix("widgets/") {
-            if file_name.ends_with(".tsx") {
-                let source = std::str::from_utf8(bytes)
-                    .map_err(|_| format!("Widget {name} is not valid UTF-8"))?;
-                if let Err(diags) = compile_tsx_widget(source, file_name) {
-                    return Err(format!(
-                        "Archive widget {name} failed safety/syntax check:\n{}",
-                        diags.join("\n")
-                    ));
-                }
-                widget_count += 1;
+        let is_root_widget = name.starts_with("widgets/") && name.ends_with(".tsx");
+        let is_chapter_widget =
+            name.starts_with("chapters/") && name.contains("/widgets/") && name.ends_with(".tsx");
+        if is_root_widget || is_chapter_widget {
+            let file_name = name.rsplit('/').next().unwrap_or(name);
+            let source = std::str::from_utf8(bytes)
+                .map_err(|_| format!("Widget {name} is not valid UTF-8"))?;
+            if let Err(diags) = compile_tsx_widget(source, file_name) {
+                return Err(format!(
+                    "Archive widget {name} failed safety/syntax check:\n{}",
+                    diags.join("\n")
+                ));
             }
+            widget_count += 1;
         }
     }
 
-    let topic = parsed_manifest
+    let topic = parsed_book
         .as_ref()
-        .map(|m| m.request.topic.clone())
+        .map(|b| b.request.topic.clone())
+        .or_else(|| parsed_manifest.as_ref().map(|m| m.request.topic.clone()))
         .or_else(|| parsed_request.as_ref().map(|r| r.topic.clone()))
         .or_else(|| metadata.and_then(|m| m.topic));
 
@@ -432,6 +630,8 @@ pub fn import_atelier_archive_into_root(
             topic,
             has_request: parsed_request.is_some(),
             has_manifest: parsed_manifest.is_some(),
+            has_book: parsed_book.is_some(),
+            chapter_count,
             widget_count,
             installed_path: target_course_dir.to_string_lossy().into_owned(),
         });
@@ -463,6 +663,8 @@ pub fn import_atelier_archive_into_root(
         topic,
         has_request: parsed_request.is_some(),
         has_manifest: parsed_manifest.is_some(),
+        has_book: parsed_book.is_some(),
+        chapter_count,
         widget_count,
         installed_path: target_course_dir.to_string_lossy().into_owned(),
     })
@@ -603,5 +805,72 @@ mod tests {
             .expect_err("unauthorized widget import must be rejected");
         assert!(widget_err.contains("Unauthorized import"));
         assert!(!dest_courses.join("bayesian-ab-testing").exists());
+    }
+
+    #[test]
+    fn round_trips_multi_chapter_book_atelier_archive_and_blocks_evil_chapter_widgets() {
+        let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("workspace parent")
+            .to_path_buf();
+        let source_courses = workspace_root.join("courses");
+
+        let temp = TempDir::new("book-roundtrip");
+        let archive_file = temp.path.join("dsa-visual-mastery.atelier");
+        let dest_courses = temp.path.join("appdata-courses");
+
+        let export_report = export_atelier_archive_with_roots(
+            "dsa-visual-mastery",
+            &archive_file,
+            &[source_courses.clone()],
+        )
+        .expect("export book .atelier archive should succeed");
+
+        assert_eq!(export_report.slug, "dsa-visual-mastery");
+        assert!(export_report.has_request);
+        assert!(!export_report.has_manifest);
+        assert!(export_report.has_book);
+        assert_eq!(export_report.chapter_count, 2);
+        assert_eq!(export_report.widget_count, 2);
+        assert!(export_report.bytes_written > 0);
+
+        let import_report =
+            import_atelier_archive_into_root(&archive_file, &dest_courses, false)
+                .expect("import book .atelier archive should succeed");
+        assert_eq!(import_report.status, "imported");
+        assert_eq!(import_report.slug, "dsa-visual-mastery");
+        assert!(import_report.has_book);
+        assert_eq!(import_report.chapter_count, 2);
+        assert_eq!(import_report.widget_count, 2);
+        assert!(dest_courses.join("dsa-visual-mastery/book.json").is_file());
+        assert!(dest_courses
+            .join("dsa-visual-mastery/chapters/ch-01-linear-invariants/manifest.json")
+            .is_file());
+        assert!(dest_courses
+            .join("dsa-visual-mastery/chapters/ch-02-trees-tries-graphs/widgets/DijkstraFrontierSim.tsx")
+            .is_file());
+
+        // Reject unauthorized import in a chapter widget before extracting anything
+        let evil_book_zip = temp.path.join("evil-book.atelier");
+        let book_bytes = fs::read(source_courses.join("dsa-visual-mastery/book.json")).unwrap();
+        {
+            let f = File::create(&evil_book_zip).unwrap();
+            let mut w = ZipWriter::new(f);
+            w.start_file("book.json", SimpleFileOptions::default()).unwrap();
+            w.write_all(&book_bytes).unwrap();
+            w.start_file(
+                "chapters/ch-01-linear-invariants/widgets/BadSim.tsx",
+                SimpleFileOptions::default(),
+            )
+            .unwrap();
+            w.write_all(br#"import fs from "node:fs"; export const BadSim = () => fs;"#)
+                .unwrap();
+            w.finish().unwrap();
+        }
+        let dest_clean = temp.path.join("clean-root");
+        let err = import_atelier_archive_into_root(&evil_book_zip, &dest_clean, true)
+            .expect_err("evil chapter widget must be rejected");
+        assert!(err.contains("Unauthorized import"));
+        assert!(!dest_clean.join("dsa-visual-mastery").exists());
     }
 }

@@ -1,0 +1,30 @@
+{
+  "slug": "production-llm-rag",
+  "format": "book",
+  "topic": "Production LLMs & RAG Systems: Architecture, Retrieval & Evaluation",
+  "goal": "on-call-readiness",
+  "timeBudget": {
+    "days": 28,
+    "minutesPerDay": 45
+  },
+  "priorKnowledge": "intermediate",
+  "modeWeights": {
+    "explorable": 30,
+    "deliberate-practice": 25,
+    "make-it-stick": 20,
+    "ultralearning": 10,
+    "teach-back": 10,
+    "bloom-2sigma": 5
+  },
+  "sources": {
+    "useWebSearch": true,
+    "useContext7": true,
+    "confluenceSpaces": [],
+    "jiraProjects": [],
+    "slackChannels": [],
+    "githubRepos": [],
+    "localPaths": []
+  },
+  "preferredStudio": "editorial",
+  "allowDynamicStudioSwitch": true
+}

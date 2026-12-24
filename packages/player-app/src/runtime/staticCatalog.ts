@@ -1,7 +1,13 @@
-import type { CourseRequest, DesignStudio, LearningMode } from "@atelier/schema";
+import type {
+  CourseFormat,
+  CourseRequest,
+  DesignStudio,
+  LearningMode,
+} from "@atelier/schema";
 
 export interface StaticCatalogCourse {
   slug: string;
+  format?: CourseFormat;
   title: string;
   goal: CourseRequest["goal"];
   priorKnowledge: CourseRequest["priorKnowledge"];
@@ -16,6 +22,9 @@ export interface StaticCatalogCourse {
   modeWeights: Partial<Record<LearningMode, number>>;
   compiledAt: string;
   widgetCount: number;
+  chapterCount?: number;
+  compiledChapterCount?: number;
+  projectCount?: number;
 }
 
 export interface StaticCatalog {

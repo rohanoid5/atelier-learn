@@ -1331,22 +1331,15 @@ pub fn validate_blueprint_file(
     }
 }
 
-/// Validates `<course_dir>/chapters/<chapter.id>/` against its planned outline,
-/// including `oxc` compilation of its widgets.
-pub fn validate_chapter_artifacts(
-    course_dir: &Path,
+/// Validates an in-memory `ChapterManifest` against its planned `BookChapter`
+/// outline (without touching disk). Shared by chapter artifact validation,
+/// static site export, and `.atelier` archive import.
+pub fn validate_chapter_semantics(
+    manifest: &ChapterManifest,
     book_slug: &str,
     chapter: &BookChapter,
-) -> Result<ChapterManifest, Vec<String>> {
-    if !is_valid_book_entity_id(&chapter.id) {
-        return Err(vec![format!("Invalid chapter id \"{}\"", chapter.id)]);
-    }
-    let prefix = format!("chapters/{}/", chapter.id);
-    let label = format!("{prefix}manifest.json");
-    let chapter_dir = course_dir.join("chapters").join(&chapter.id);
-    let manifest: ChapterManifest =
-        read_strict_json(&chapter_dir.join("manifest.json"), &label)?;
-
+) -> Vec<String> {
+    let label = format!("chapters/{}/manifest.json", chapter.id);
     let mut errors = validate_nodes(
         &label,
         &manifest.nodes,
@@ -1398,6 +1391,26 @@ pub fn validate_chapter_artifacts(
             chapter.estimated_minutes
         ));
     }
+    errors
+}
+
+/// Validates `<course_dir>/chapters/<chapter.id>/` against its planned outline,
+/// including `oxc` compilation of its widgets.
+pub fn validate_chapter_artifacts(
+    course_dir: &Path,
+    book_slug: &str,
+    chapter: &BookChapter,
+) -> Result<ChapterManifest, Vec<String>> {
+    if !is_valid_book_entity_id(&chapter.id) {
+        return Err(vec![format!("Invalid chapter id \"{}\"", chapter.id)]);
+    }
+    let prefix = format!("chapters/{}/", chapter.id);
+    let label = format!("{prefix}manifest.json");
+    let chapter_dir = course_dir.join("chapters").join(&chapter.id);
+    let manifest: ChapterManifest =
+        read_strict_json(&chapter_dir.join("manifest.json"), &label)?;
+
+    let mut errors = validate_chapter_semantics(&manifest, book_slug, chapter);
     errors.extend(validate_widgets(&chapter_dir, &prefix, &manifest.nodes));
 
     if errors.is_empty() {

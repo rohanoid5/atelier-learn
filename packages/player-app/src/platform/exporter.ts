@@ -43,6 +43,8 @@ export interface ArchiveExportReport {
   archivePath: string;
   hasRequest: boolean;
   hasManifest: boolean;
+  hasBook?: boolean;
+  chapterCount?: number;
   widgetCount: number;
   bytesWritten: number;
 }
@@ -53,6 +55,8 @@ export interface ArchiveImportReport {
   topic?: string;
   hasRequest: boolean;
   hasManifest: boolean;
+  hasBook?: boolean;
+  chapterCount?: number;
   widgetCount: number;
   installedPath: string;
 }

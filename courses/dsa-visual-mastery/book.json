@@ -1,0 +1,305 @@
+{
+  "version": "1.0",
+  "compiledAt": "2026-12-24T10:00:00Z",
+  "request": {
+    "slug": "dsa-visual-mastery",
+    "format": "book",
+    "topic": "Algorithms & Data Structures: Visual Intuition to Mastery",
+    "goal": "build-from-scratch",
+    "timeBudget": {
+      "days": 28,
+      "minutesPerDay": 45
+    },
+    "priorKnowledge": "intermediate",
+    "modeWeights": {
+      "explorable": 30,
+      "deliberate-practice": 30,
+      "make-it-stick": 20,
+      "ultralearning": 10,
+      "teach-back": 5,
+      "bloom-2sigma": 5
+    },
+    "sources": {
+      "useWebSearch": true,
+      "useContext7": true,
+      "confluenceSpaces": [],
+      "jiraProjects": [],
+      "slackChannels": [],
+      "githubRepos": [],
+      "localPaths": []
+    },
+    "preferredStudio": "editorial",
+    "allowDynamicStudioSwitch": true
+  },
+  "chapters": [
+    {
+      "id": "ch-01-linear-invariants",
+      "order": 1,
+      "title": "Linear Invariants & Sliding Windows",
+      "summary": "Replace O(n^2) nested scans with monotonic pointer invariants, variable-width windows, and amortized O(n) monotonic stacks.",
+      "estimatedMinutes": 165,
+      "prerequisites": [],
+      "status": "ready",
+      "lessonOutlines": [
+        {
+          "id": "two-pointer-compression",
+          "title": "Two-Pointer Search & Monotonicity",
+          "objective": "Prove when advancing the smaller boundary eliminates an entire row or column of candidate pairs without losing optimality.",
+          "estimatedMinutes": 45
+        },
+        {
+          "id": "variable-sliding-window",
+          "title": "Variable Sliding Windows & Shrink Invariants",
+          "objective": "Maintain a valid subarray window using expand-then-shrink loops and prove the 2n pointer-move bound.",
+          "estimatedMinutes": 55
+        },
+        {
+          "id": "monotonic-stack-spans",
+          "title": "Monotonic Stacks & Next-Greater Spans",
+          "objective": "Track unresolved indices in sorted order so each element is pushed and popped at most once.",
+          "estimatedMinutes": 55
+        }
+      ],
+      "plannedVisualizers": [
+        "SlidingWindowInvariantSim: live pointer trace comparing O(n) expand/shrink moves against O(n^2) brute-force checks"
+      ]
+    },
+    {
+      "id": "ch-02-trees-tries-graphs",
+      "order": 2,
+      "title": "Tries, Shortest Paths & DAG Scheduling",
+      "summary": "Move from prefix trees to weighted graph frontiers, priority-queue relaxation, and topological cycle detection.",
+      "estimatedMinutes": 180,
+      "prerequisites": [
+        "ch-01-linear-invariants"
+      ],
+      "status": "ready",
+      "lessonOutlines": [
+        {
+          "id": "trie-prefix-compression",
+          "title": "Prefix Trees & Autocomplete Memory Trade-Offs",
+          "objective": "Implement O(L) prefix lookups and evaluate array-26, hash-map, and compressed radix trie memory footprints.",
+          "estimatedMinutes": 55
+        },
+        {
+          "id": "bfs-vs-dijkstra",
+          "title": "BFS Frontiers vs. Dijkstra Priority Queues",
+          "objective": "Explain why non-negative edge weights guarantee greedy settling and why lazy heap entries require a stale-distance guard.",
+          "estimatedMinutes": 65
+        },
+        {
+          "id": "topological-cycle-detection",
+          "title": "Topological Ordering & Cycle Detection",
+          "objective": "Schedule directed acyclic dependencies with Kahn's in-degree queue and detect dependency cycles in O(V + E).",
+          "estimatedMinutes": 55
+        }
+      ],
+      "plannedVisualizers": [
+        "DijkstraFrontierSim: interactive weighted graph showing settled nodes, priority queue frontier, and shortest-path flip as bottleneck weight changes"
+      ]
+    },
+    {
+      "id": "ch-03-dynamic-programming",
+      "order": 3,
+      "title": "Dynamic Programming & State Compression",
+      "summary": "Identify overlapping subproblems, formalize recurrence transitions, and compress 2D DP tables into rolling 1D arrays.",
+      "estimatedMinutes": 195,
+      "prerequisites": [
+        "ch-01-linear-invariants"
+      ],
+      "status": "planned",
+      "lessonOutlines": [
+        {
+          "id": "memoization-to-tabulation",
+          "title": "From Recursion Trees to Bottom-Up Tables",
+          "objective": "Map top-down memoized states to topological bottom-up iteration order.",
+          "estimatedMinutes": 60
+        },
+        {
+          "id": "knapsack-state-space",
+          "title": "0/1 vs. Unbounded Knapsack Transitions",
+          "objective": "Distinguish backward vs. forward capacity loops to avoid double-counting items.",
+          "estimatedMinutes": 65
+        },
+        {
+          "id": "interval-and-bitmask-dp",
+          "title": "Interval DP & Bitmask Subset Transitions",
+          "objective": "Solve range-merging and small-N subset routing problems using structured state keys.",
+          "estimatedMinutes": 65
+        }
+      ],
+      "plannedVisualizers": [
+        "KnapsackTableTransitionSim: interactive DP cell dependency arrows and 1D rolling buffer overlay"
+      ]
+    },
+    {
+      "id": "ch-04-heaps-union-find-segments",
+      "order": 4,
+      "title": "Heaps, Disjoint Sets & Range Queries",
+      "summary": "Master streaming top-k scheduling, near-O(1) connectivity with path compression, and O(log n) segment-tree updates.",
+      "estimatedMinutes": 180,
+      "prerequisites": [
+        "ch-02-trees-tries-graphs"
+      ],
+      "status": "planned",
+      "lessonOutlines": [
+        {
+          "id": "disjoint-set-union",
+          "title": "Union-Find with Path Compression & Rank",
+          "objective": "Track dynamic graph connectivity and Kruskal MST edges in inverse-Ackermann amortized time.",
+          "estimatedMinutes": 55
+        },
+        {
+          "id": "two-heap-streaming",
+          "title": "Two-Heap Medians & Lazy Deletion",
+          "objective": "Maintain streaming order statistics and scheduled deadlines without O(n) heap scans.",
+          "estimatedMinutes": 60
+        },
+        {
+          "id": "segment-tree-range-queries",
+          "title": "Segment Trees & Point-Update Invariants",
+          "objective": "Combine prefix intervals in O(log n) for dynamic range-sum and range-minimum queries.",
+          "estimatedMinutes": 60
+        }
+      ],
+      "plannedVisualizers": [
+        "SegmentTreeIntervalSim: interactive interval coverage highlighting the O(log n) nodes visited per range query"
+      ]
+    }
+  ],
+  "projects": [
+    {
+      "id": "proj-01-autocomplete-trie",
+      "title": "Production Prefix-Autocomplete Engine",
+      "unlocksAfterChapterId": "ch-01-linear-invariants",
+      "estimatedMinutes": 150,
+      "brief": "Build a local TypeScript or Python prefix-autocomplete library that ingests 50k weighted queries, serves top-k suggestions in sub-millisecond time, and compares hash-map children against compressed radix nodes.",
+      "supportsLocalWorkspace": true,
+      "milestones": [
+        {
+          "id": "trie-core-index",
+          "title": "Core Trie Insert, Exact Match & Prefix Walk",
+          "brief": "Implement `insert(term, weight)`, `contains(term)`, and `startsWith(prefix)` with deterministic Unicode-safe normalization and unit tests covering empty prefixes and duplicate inserts.",
+          "acceptanceChecks": [
+            "Inserting duplicate terms updates or accumulates weight without leaking duplicate entries",
+            "Prefix queries return all matching terms in O(L + output) time",
+            "All unit tests pass via vitest, npm test, or pytest in the linked local workspace"
+          ],
+          "rubric": [
+            "No full-dictionary linear scan on prefix lookup",
+            "Handles empty string, missing prefix, and case normalization cleanly",
+            "Clean separation between Trie node structure and public query API"
+          ]
+        },
+        {
+          "id": "top-k-frequency-ranking",
+          "title": "Top-K Ranked Suggestions with Tie-Breaking",
+          "brief": "Return the top-k highest-weight completions for any prefix using either a bounded min-heap or cached top-k lists per prefix node, breaking ties lexicographically.",
+          "acceptanceChecks": [
+            "suggest(prefix, k) returns at most k items sorted by (-weight, term)",
+            "Benchmarks show sub-2ms p99 latency on 10,000+ terms for 2-character prefixes",
+            "Tie-breaking and k > matchCount edge cases are covered by automated tests"
+          ],
+          "rubric": [
+            "Avoids sorting the entire subtree when k << subtree size",
+            "Documents space vs. query-latency trade-off of cached top-k lists"
+          ]
+        },
+        {
+          "id": "radix-memory-compaction",
+          "title": "Radix Path Compression & Memory Report",
+          "brief": "Compress single-child chains into multi-character edge labels (radix tree) and report node count reduction on a realistic URL or package-name corpus.",
+          "acceptanceChecks": [
+            "Radix compaction preserves 100% query equivalence against the baseline Trie",
+            "Node count drops by at least 40% on sparse long-key datasets",
+            "Edge-splitting during insert handles partial prefix overlap correctly"
+          ],
+          "rubric": [
+            "Edge split logic is concise, off-by-one free, and tested on prefix/extension/divergence cases",
+            "Measured node/memory reduction is logged in README or test output"
+          ]
+        },
+        {
+          "id": "fuzzy-fallback-and-bench",
+          "title": "Edit-Distance-1 Fallback & Regression Suite",
+          "brief": "When exact prefix matching returns fewer than k results, run a bounded 1-edit-distance fallback (substitution/deletion/transposition) without exceeding a 5ms budget.",
+          "acceptanceChecks": [
+            "Single-typo queries (e.g. 'algroithm') surface intended completions",
+            "Exact prefix matches always rank ahead of fuzzy fallbacks",
+            "Full test suite passes with zero regressions across Milestones 1–4"
+          ],
+          "rubric": [
+            "Bounds search fan-out so adversarial long prefixes cannot trigger exponential blowup",
+            "Clear benchmark summary comparing baseline vs. compressed engine"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "proj-02-routing-graph-engine",
+      "title": "Weighted Transit & Dependency Routing Engine",
+      "unlocksAfterChapterId": "ch-02-trees-tries-graphs",
+      "estimatedMinutes": 180,
+      "brief": "Build a dual-mode graph engine supporting both lowest-latency weighted routing (Dijkstra with binary heap and path reconstruction) and acyclic build scheduling (Kahn's topological sort with cycle witness reporting).",
+      "supportsLocalWorkspace": true,
+      "milestones": [
+        {
+          "id": "graph-loader-and-validator",
+          "title": "Adjacency List & Edge Validation",
+          "brief": "Parse directed weighted graphs from JSON/edge lists into compact adjacency lists while rejecting negative weights for Dijkstra mode and handling disconnected vertices.",
+          "acceptanceChecks": [
+            "Rejects negative or NaN edge weights with a structured error",
+            "Supports parallel edges between the same (u, v) pair by keeping or relaxing the minimum",
+            "Isolated nodes remain addressable without crashing"
+          ],
+          "rubric": [
+            "Uses O(V + E) adjacency representation rather than an O(V^2) dense matrix",
+            "Input validation guards against malformed or self-loop edges"
+          ]
+        },
+        {
+          "id": "dijkstra-path-reconstruction",
+          "title": "Binary-Heap Dijkstra & Path Reconstruction",
+          "brief": "Implement a binary min-heap priority queue with lazy deletion (`if d > dist[u] continue`) and predecessor pointers to return both total cost and the ordered vertex path.",
+          "acceptanceChecks": [
+            "Returns exact shortest path and distance on multi-hop graphs with tie-breaking",
+            "Returns null/unreachable cleanly when target is disconnected from source",
+            "Stale heap entries do not re-relax outgoing edges (verified by counter test)"
+          ],
+          "rubric": [
+            "True O((V + E) log V) binary heap — no O(V) linear scan or sort-per-pop",
+            "Stale-entry guard is explicitly tested"
+          ]
+        },
+        {
+          "id": "kahn-dag-scheduler",
+          "title": "Kahn's DAG Scheduler & Cycle Witness",
+          "brief": "Compute deterministic lexicographical topological order using a min-heap of zero-in-degree vertices, and return a concrete cycle witness when scheduling fails.",
+          "acceptanceChecks": [
+            "Valid DAGs output a deterministic topological order honoring every dependency",
+            "Cyclic graphs return a cycle witness listing participating nodes",
+            "Handles multi-component DAGs and diamond dependencies accurately"
+          ],
+          "rubric": [
+            "In-degree decrements happen in O(V + E) total work",
+            "Cycle reporting is actionable for debugging broken dependency manifests"
+          ]
+        },
+        {
+          "id": "stress-bench-and-audit",
+          "title": "Randomized Oracle Tests & Latency Benchmark",
+          "brief": "Cross-check Dijkstra against a Bellman-Ford oracle on 200 small random non-negative graphs and benchmark 10,000-node sparse routing latency.",
+          "acceptanceChecks": [
+            "200 randomized graphs match Bellman-Ford shortest distances 100%",
+            "10,000-node sparse graph query completes in under 50ms",
+            "All workspace tests pass cleanly and git diff is ready for AI rubric audit"
+          ],
+          "rubric": [
+            "Property-based/oracle test catches subtle relaxation bugs",
+            "Benchmark records node count, edge count, heap pops, and elapsed ms"
+          ]
+        }
+      ]
+    }
+  ]
+}

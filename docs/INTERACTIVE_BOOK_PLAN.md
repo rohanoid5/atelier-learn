@@ -80,7 +80,7 @@ courses/<slug>/
 | **Phase B** | Unified Book Primitives (Worked Example, Exercise Bank, Design Drill, Lazy Pyodide) | `[x]` | 5 / 5 | 2026-12-23 | Schema & zero-dep CDN lazy Pyodide worker approved by user. |
 | **Phase C** | Multi-Milestone Capstone Projects & Local Workspace Integration | `[x]` | 4 / 4 | 2026-12-23 | No schema changes required; SQLite migration `0003` added for `projectWorkspaces`. |
 | **Phase D** | Persistent Collapsible AI Book Mentor + Saved Bonus Exercises | `[x]` | 5 / 5 | 2026-12-24 | No schema/DB changes needed (`learnerProfile` & `savedBonusBlocks` already persisted in `0002_books.sql`). |
-| **Phase E** | Flagship Reference Interactive Books, Skills & Static Book Export | `[ ]` | 0 / 4 | — | Final integration & reference proof across DSA + LLM/RAG. |
+| **Phase E** | Flagship Reference Interactive Books, Skills & Static Book Export | `[x]` | 4 / 4 | 2026-12-24 | Skills upgraded; `dsa-visual-mastery` & `production-llm-rag` flagship books + Static/Archive book export shipped. |
 
 ---
 
@@ -214,25 +214,25 @@ courses/<slug>/
 ### Phase E — Flagship Reference Interactive Books, Compiler Skills & Static Book Export
 *Prerequisites: Phases A–D complete.*
 
-- [ ] **E1 · Upgrade `.agents/skills/` for Interactive Books**
-  - **Files:** `.agents/skills/compile-course/SKILL.md`, `.agents/skills/learning-modes/SKILL.md`, `.agents/skills/interactive-visuals/SKILL.md`
+- [x] **E1 · Upgrade `.agents/skills/` for Interactive Books**
+  - **Files:** `.agents/skills/compile-course/SKILL.md`, `.agents/skills/learning-modes/SKILL.md`, `.agents/skills/interactive-visuals/SKILL.md`, `.agents/skills/verify-course/SKILL.md`, `.github/agents/curriculum-compiler.agent.md`
   - **Scope:** Document 2-step Book Blueprint + JIT Chapter compilation, `worked-example`, `exercise-set`, `design-drill`, and multi-milestone project authoring rules.
-  - **Notes:** _—_
+  - **Notes:** Documented inline `projects[]` invariant in `book.json`, `ts-eval` stripper hygiene (`export function` + inner `function` declarations), `py-eval` lazy Pyodide worker rules, and static-export-safe chapter widget constraints.
 
-- [ ] **E2 · Flagship Book 1 — Algorithms & Data Structures (Visual Intuition to Mastery)**
-  - **Files:** `courses/dsa-visual-mastery/` (blueprint + compiled Ch 1 & Ch 2 + custom visualizers + Trie/Graph milestone projects)
+- [x] **E2 · Flagship Book 1 — Algorithms & Data Structures (Visual Intuition to Mastery)**
+  - **Files:** `courses/dsa-visual-mastery/` (`request.json`, `book.json`, compiled `ch-01-linear-invariants` & `ch-02-trees-tries-graphs` manifests + `SlidingWindowInvariantSim.tsx` & `DijkstraFrontierSim.tsx` + Trie/Graph local-workspace projects)
   - **Scope:** Prove Worked Example Steppers, graduated TypeScript/Python multi-test coding drills, and local workspace project templates.
-  - **Notes:** _—_
+  - **Notes:** 4-week blueprint (Ch 1–2 `"ready"`, Ch 3–4 `"planned"` for JIT compilation), 2 inline 4-milestone local-workspace projects (`proj-01-autocomplete-trie`, `proj-02-routing-graph-engine`), verified via real `ts-eval` Vitest execution and `python3` `py-eval` checks.
 
-- [ ] **E3 · Flagship Book 2 — Production LLMs & RAG Systems**
-  - **Files:** `courses/production-llm-rag/` (blueprint + compiled Ch 1 & Ch 2 + chunking/hybrid-retrieval visualizers + Eval Harness & Cited RAG milestone projects)
+- [x] **E3 · Flagship Book 2 — Production LLMs & RAG Systems**
+  - **Files:** `courses/production-llm-rag/` (`request.json`, `book.json`, compiled `ch-01-chunking-and-lexical` & `ch-02-hybrid-retrieval-and-eval` manifests + `ChunkBoundaryOverlapSim.tsx` & `HybridRrfFusionSim.tsx` + Eval Harness & Cited RAG milestone projects)
   - **Scope:** Prove interactive capacity/cost `design-drill` blocks, failure-mode fault sandboxes, and real RAG evaluation projects.
-  - **Notes:** _—_
+  - **Notes:** 4-week blueprint (Ch 1–2 `"ready"`, Ch 3–4 `"planned"`), 3 interactive `design-drill` capacity/latency/cost blocks, provenance `[STALE]`/`[OVR]` citations, and 2 inline 4-milestone local-workspace projects (`proj-01-rag-eval-harness`, `proj-02-cited-hybrid-rag`).
 
-- [ ] **E4 · Static Exporter & `.atelier` Archive Support for Multi-Chapter Books**
-  - **Files:** `src-tauri/src/static_exporter.rs`, `src-tauri/src/atelier_archive.rs`, `packages/player-app/src/pages/StaticAcademyHome.tsx`
-  - **Scope:** Bundle `book.json`, compiled `chapters/*/manifest.json`, chapter `widgets/*.js`, and `projects/*.json` cleanly in Static Team Academy exports and `.atelier` archives; run full `pnpm check`, `pnpm test:run`, `cargo test`, and browser QA.
-  - **Notes:** _—_
+- [x] **E4 · Static Exporter & `.atelier` Archive Support for Multi-Chapter Books**
+  - **Files:** `src-tauri/src/manifest_schema.rs`, `src-tauri/src/static_exporter.rs`, `src-tauri/src/atelier_archive.rs`, `packages/player-app/src/runtime/staticCatalog.ts`, `packages/player-app/src/platform/exporter.ts`, `packages/player-app/src/pages/StaticAcademyHome.tsx`, `packages/player-app/src/pages/HomePage.tsx`, `packages/player-app/src/pages/export/ExportStaticSiteModal.tsx`
+  - **Scope:** Bundle `book.json` (with inline `projects[]`), compiled `chapters/*/manifest.json` (with private URI sanitization), and transpiled `chapters/*/widgets/*.js` cleanly in Static Team Academy exports and `.atelier` archives; run full `pnpm check`, `pnpm test:run`, `cargo test`, and browser QA.
+  - **Notes:** Extracted shared `validate_chapter_semantics` helper in `manifest_schema.rs`; added `format`, `chapterCount`, `compiledChapterCount`, and `projectCount` to `catalog.json` / `StaticAcademyHome.tsx`; enabled Desktop `.atelier` and Static Site export for Books in `HomePage.tsx`.
 
 ---
 
@@ -279,3 +279,13 @@ courses/<slug>/
 - **Not verified:** Live Desktop AI provider turn for `generate-exercise` (covered via Rust `ScriptedBackend` unit tests validating stance prompt injection and `LessonBlock` JSON validation/rejection).
 - **Verification:** `pnpm check` clean · `pnpm test:run` 94/94 · `cargo test` 51/51 · `pnpm --filter @atelier/player-app build` clean.
 - **Next:** Phase E (**E1** — Upgrade `.agents/skills/` for Interactive Books, flagship reference books, and Static/Archive book export).
+
+### 2026-12-24 — Phase E Complete (E1–E4) — Interactive Book Track Finished
+- **Shipped:**
+  - **E1 (Skills):** Upgraded `.agents/skills/{compile-course,learning-modes,interactive-visuals,verify-course}/SKILL.md` and `.github/agents/curriculum-compiler.agent.md` with full 2-step Book Blueprint + JIT Chapter compilation rules, `worked-example` / `exercise-set` / `design-drill` authoring guidelines, inline `projects[]` specs, and static-export-safe chapter widget rules.
+  - **E2 (`courses/dsa-visual-mastery/`):** 4-week flagship Algorithms & Data Structures book (compiled Ch 1 `ch-01-linear-invariants` & Ch 2 `ch-02-trees-tries-graphs`; planned Ch 3–4 for JIT), custom tokenized SVG visualizers (`SlidingWindowInvariantSim.tsx`, `DijkstraFrontierSim.tsx`), worked-example steppers, graduated TS + Python (`py-eval`) exercise sets, Trie memory `design-drill`, and 2 local-workspace 4-milestone projects (`proj-01-autocomplete-trie`, `proj-02-routing-graph-engine`).
+  - **E3 (`courses/production-llm-rag/`):** 4-week flagship Production LLMs & RAG Systems book (compiled Ch 1 `ch-01-chunking-and-lexical` & Ch 2 `ch-02-hybrid-retrieval-and-eval`; planned Ch 3–4 for JIT), custom visualizers (`ChunkBoundaryOverlapSim.tsx`, `HybridRrfFusionSim.tsx`), 3 interactive capacity/cost/latency `design-drill` blocks, failure-mode fault sandboxes, TS + Python retrieval/eval drills, and 2 local-workspace 4-milestone projects (`proj-01-rag-eval-harness`, `proj-02-cited-hybrid-rag`).
+  - **E4 (Static Export & `.atelier` Archives):** Extended `src-tauri/src/static_exporter.rs` and `src-tauri/src/atelier_archive.rs` (sharing `validate_chapter_semantics` from `manifest_schema.rs`) to validate, sanitize private chapter citation URIs, transpile `chapters/*/widgets/*.tsx` to `.js`, and package/import multi-chapter books cleanly. Updated `staticCatalog.ts`, `StaticAcademyHome.tsx`, `HomePage.tsx`, `ExportStaticSiteModal.tsx`, and `platform/exporter.ts` so Books appear with chapter/project metadata in Static Team Academy exports and Desktop export flows.
+- **Browser QA:** Audited `/` Library and both flagship books in Playwright across Light & Dark, Editorial Lab, Precision Instrument, Spatial Studio, docked Mentor sidebar (`M`), Projects Hub (`?view=projects`), and `390px` mobile width with 0 console errors and 0 horizontal overflow.
+- **Verification:** `pnpm check` clean (6 courses checked, tokenized color lint clean) · `pnpm test:run` 96/96 passing (including real execution of all TS/JSON flagship book sandboxes, exercises, and design-drill formulas; note local git GPG signing requires `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false` for temp-repo commit test in `courseBridge.test.ts`) · `python3` verified all 5 Python `py-eval` flagship exercises · `cargo test --manifest-path src-tauri/Cargo.toml` 53/53 passing · `pnpm --filter @atelier/player-app build` clean.
+- **Status:** All phases **A–E** of the Interactive Book & Multi-Week Track plan are complete.

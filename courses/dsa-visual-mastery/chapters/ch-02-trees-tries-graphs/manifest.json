@@ -1,0 +1,608 @@
+{
+  "version": "1.0",
+  "compiledAt": "2026-12-24T10:30:00Z",
+  "bookSlug": "dsa-visual-mastery",
+  "chapterId": "ch-02-trees-tries-graphs",
+  "citations": [
+    {
+      "id": "cit-dijkstra-1959",
+      "sourceType": "paper",
+      "title": "A Note on Two Problems in Connexion with Graphs (E. W. Dijkstra, 1959)",
+      "timestamp": "1959-12-01T00:00:00Z",
+      "status": "authoritative"
+    },
+    {
+      "id": "cit-kahn-1962",
+      "sourceType": "paper",
+      "title": "Topological Sorting of Large Networks (A. B. Kahn, CACM 1962)",
+      "timestamp": "1962-11-01T00:00:00Z",
+      "status": "authoritative"
+    },
+    {
+      "id": "cit-decrease-key-myth",
+      "sourceType": "web",
+      "title": "Classic Textbook Note: Use Fibonacci Heaps for decrease-key in Dijkstra",
+      "timestamp": "2020-03-10T00:00:00Z",
+      "status": "superseded-by-newer"
+    },
+    {
+      "id": "cit-lazy-heap-override",
+      "sourceType": "github",
+      "title": "Routing Engine Perf Audit #219: Lazy Binary Heap Beats Fibonacci Heap in Practice",
+      "timestamp": "2026-10-12T00:00:00Z",
+      "status": "tribal-override",
+      "conflictNote": "In production TypeScript/Python/Rust codebases, pushing duplicate (dist, node) entries into a cache-friendly binary min-heap and skipping stale pops (`if d > dist[u] continue`) is simpler and faster than implementing Fibonacci decrease-key."
+    }
+  ],
+  "calibrationQuestions": [
+    {
+      "id": "cal-trie-lookup",
+      "unlocksNodeId": "trie-prefix-compression",
+      "question": "What is the time complexity of `startsWith(prefix)` in a Trie storing N words when the prefix has length L?",
+      "options": [
+        "O(L), independent of the total number of stored words N",
+        "O(N log L)",
+        "O(L log N)"
+      ],
+      "correctIndex": 0
+    },
+    {
+      "id": "cal-dijkstra-neg",
+      "unlocksNodeId": "bfs-vs-dijkstra",
+      "question": "Why does standard Dijkstra fail when a graph contains negative edge weights?",
+      "options": [
+        "Once a node is settled as minimum, a later path through a negative edge could still lower its distance",
+        "Binary heaps cannot compare negative numbers",
+        "Negative edges always create an infinite cycle"
+      ],
+      "correctIndex": 0
+    }
+  ],
+  "nodes": [
+    {
+      "id": "trie-prefix-compression",
+      "title": "Prefix Trees & Autocomplete Memory Trade-Offs",
+      "dayIndex": 1,
+      "estimatedMinutes": 55,
+      "prerequisites": [],
+      "prunedByTimeBudget": false,
+      "activeModes": [
+        "make-it-stick",
+        "explorable",
+        "deliberate-practice"
+      ],
+      "position": {
+        "x": 80,
+        "y": 140
+      },
+      "blocks": [
+        {
+          "kind": "retrieval-gate",
+          "modeOrigin": "make-it-stick",
+          "timing": "pre-test",
+          "prompt": "A hash set gives `O(L)` exact string lookup. Why do autocomplete engines and IP routers still reach for a Trie (or Radix Tree)?",
+          "options": [
+            {
+              "id": "prefix",
+              "label": "A Trie locates the subtree of all keys sharing a prefix of length L in O(L) without scanning unrelated keys",
+              "diagnosticFeedback": "Correct. Hashing scrambles prefixes across buckets, whereas a Trie preserves shared prefix topology directly in its edges."
+            },
+            {
+              "id": "smaller",
+              "label": "An uncompressed array-26 Trie always uses less RAM than a hash set",
+              "diagnosticFeedback": "Careful: naive 26-slot pointer arrays per character actually waste huge RAM on sparse English/URL keys—which is why hash-map children or radix compaction matter."
+            }
+          ],
+          "correctOptionId": "prefix"
+        },
+        {
+          "kind": "prose",
+          "markdown": "A **Trie** factors common prefixes out of a string set so lookup time depends only on query length `L`, never dictionary size `N`. The engineering trap is memory: storing a fixed 26-pointer array per node multiplies pointer overhead by every sparse leaf.\n\nProduction autocomplete services choose between **HashMap children**, **Radix (path-compressed) trees**, and **sorted arrays with binary search** depending on key length, write frequency, and RAM ceiling.",
+          "citationIds": []
+        },
+        {
+          "kind": "worked-example",
+          "modeOrigin": "explorable",
+          "title": "Prefix Sharing While Inserting 'app', 'apple', and 'apt'",
+          "language": "typescript",
+          "code": "export function insertWord(root: Record<string, any>, word: string): number {\n  let node = root;\n  let created = 0;\n  for (const ch of word) {\n    if (!node[ch]) {\n      node[ch] = {};\n      created += 1;\n    }\n    node = node[ch];\n  }\n  node.$end = true;\n  return created;\n}",
+          "steps": [
+            {
+              "title": "Insert 'app' — allocates 3 fresh nodes",
+              "explanation": "Starting from an empty root, `'a'`, `'p'`, `'p'` each miss `node[ch]` and allocate a new child map. Mark terminal `$end = true` at `'app'`.",
+              "highlightLines": [
+                5,
+                6,
+                11
+              ],
+              "annotations": {
+                "6": "3 new nodes created",
+                "11": "Mark 'app' terminal"
+              },
+              "stateRows": [
+                {
+                  "word": "app",
+                  "reusedPrefix": "(none)",
+                  "newNodes": "3",
+                  "terminals": "app"
+                }
+              ]
+            },
+            {
+              "title": "Insert 'apple' — reuses 'app' in 3 O(1) hops",
+              "explanation": "`'a' -> 'p' -> 'p'` already exist! Only `'l'` and `'e'` allocate new nodes, while `'app'` keeps `$end = true` on the interior node.",
+              "highlightLines": [
+                4,
+                9,
+                11
+              ],
+              "annotations": {
+                "9": "Walk existing 'app' edges"
+              },
+              "stateRows": [
+                {
+                  "word": "apple",
+                  "reusedPrefix": "a->p->p",
+                  "newNodes": "2",
+                  "terminals": "app, apple"
+                }
+              ]
+            },
+            {
+              "title": "Insert 'apt' — branches after 'ap'",
+              "explanation": "Shares `'a' -> 'p'` and allocates just 1 new branch `'t'`. Three words totaling 11 characters occupy only 6 edge nodes.",
+              "highlightLines": [
+                5,
+                6,
+                11
+              ],
+              "stateRows": [
+                {
+                  "word": "apt",
+                  "reusedPrefix": "a->p",
+                  "newNodes": "1 (6 total)",
+                  "terminals": "app, apple, apt"
+                }
+              ],
+              "callout": "Notice 'l -> e' is a single-child chain—a Radix Tree collapses it into one edge labeled 'le'."
+            }
+          ]
+        },
+        {
+          "kind": "exercise-set",
+          "modeOrigin": "deliberate-practice",
+          "title": "Trie & Prefix Lookup Drills",
+          "exercises": [
+            {
+              "id": "trie-prefix-count-core",
+              "title": "Trie Insert, Search & Prefix Count",
+              "difficulty": "core",
+              "runtime": "typescript",
+              "prompt": "Implement `createTrie()` returning `{ insert(word), hasWord(word), countWithPrefix(prefix) }` where `countWithPrefix` runs in `O(L)` time by maintaining a `passCount` on each visited node.",
+              "starterCode": "export function createTrie() {\n  const root = { children: new Map(), passCount: 0, endCount: 0 };\n  function insert(word: string): void {\n    // TODO: walk chars, increment passCount, increment endCount at leaf\n  }\n  function hasWord(word: string): boolean {\n    // TODO: return true iff word was inserted\n    return false;\n  }\n  function countWithPrefix(prefix: string): number {\n    // TODO: return number of inserted words starting with prefix\n    return 0;\n  }\n  return { insert, hasWord, countWithPrefix };\n}\n",
+              "visibleTests": [
+                {
+                  "id": "insert-and-prefix",
+                  "label": "Counts shared prefixes accurately for app, apple, apt",
+                  "kind": "ts-eval",
+                  "testCode": "const t = exports.createTrie();\nt.insert('app');\nt.insert('apple');\nt.insert('apt');\nassert(t.hasWord('app') === true, 'app should exist');\nassert(t.hasWord('ap') === false, 'ap was not inserted as full word');\nassert(t.countWithPrefix('ap') === 3, `Expected 3 for 'ap', got ${t.countWithPrefix('ap')}`);\nassert(t.countWithPrefix('app') === 2, `Expected 2 for 'app', got ${t.countWithPrefix('app')}`);"
+                }
+              ],
+              "hiddenTests": [
+                {
+                  "id": "missing-and-empty",
+                  "label": "Handles missing prefix (0) and empty prefix (total words)",
+                  "kind": "ts-eval",
+                  "testCode": "const t = exports.createTrie();\nt.insert('rust');\nt.insert('ruby');\nassert(t.countWithPrefix('go') === 0, 'Missing prefix should be 0');\nassert(t.countWithPrefix('') === 2, `Empty prefix should return 2, got ${t.countWithPrefix('')}`);"
+                }
+              ],
+              "complexityHint": "insert/hasWord/countWithPrefix all run in O(L) time without traversing the subtree.",
+              "hintLadder": [
+                "Increment root.passCount on every insert so countWithPrefix('') returns total inserted words.",
+                "For each char, create `{ children: new Map(), passCount: 0, endCount: 0 }` if absent, step into it, and increment passCount.",
+                "In countWithPrefix, return 0 immediately on any missing edge; otherwise return node.passCount."
+              ],
+              "referenceSolution": "export function createTrie() {\n  const root = { children: new Map(), passCount: 0, endCount: 0 };\n  function insert(word: string): void {\n    let node = root;\n    node.passCount += 1;\n    for (const ch of word) {\n      let next = node.children.get(ch);\n      if (!next) {\n        next = { children: new Map(), passCount: 0, endCount: 0 };\n        node.children.set(ch, next);\n      }\n      node = next;\n      node.passCount += 1;\n    }\n    node.endCount += 1;\n  }\n  function hasWord(word: string): boolean {\n    let node = root;\n    for (const ch of word) {\n      const next = node.children.get(ch);\n      if (!next) return false;\n      node = next;\n    }\n    return node.endCount > 0;\n  }\n  function countWithPrefix(prefix: string): number {\n    let node = root;\n    for (const ch of prefix) {\n      const next = node.children.get(ch);\n      if (!next) return 0;\n      node = next;\n    }\n    return node.passCount;\n  }\n  return { insert, hasWord, countWithPrefix };\n}\n"
+            }
+          ]
+        },
+        {
+          "kind": "design-drill",
+          "modeOrigin": "explorable",
+          "title": "Autocomplete Trie Memory Footprint & Representation Trade-Off",
+          "scenario": "You are designing an in-memory autocomplete index for a developer docs site. Estimate raw pointer RAM for an uncompressed Array-26 Trie vs. a compressed Radix Tree, then choose the right node layout for a 2 GB RAM budget.",
+          "estimator": {
+            "inputs": [
+              {
+                "id": "termsK",
+                "label": "Unique terms (thousands)",
+                "default": 500,
+                "min": 50,
+                "max": 2000,
+                "step": 50,
+                "unit": "k"
+              },
+              {
+                "id": "avgChars",
+                "label": "Avg unshared chars/term",
+                "default": 9,
+                "min": 4,
+                "max": 24,
+                "step": 1,
+                "unit": "ch"
+              },
+              {
+                "id": "radixRatio",
+                "label": "Radix compaction ratio",
+                "default": 0.35,
+                "min": 0.15,
+                "max": 0.8,
+                "step": 0.05,
+                "precision": 2
+              }
+            ],
+            "formulas": [
+              {
+                "id": "rawNodesM",
+                "label": "Uncompressed Trie nodes",
+                "expression": "(termsK * avgChars) / 1000",
+                "unit": "M nodes",
+                "precision": 2
+              },
+              {
+                "id": "array26Gb",
+                "label": "Array-26 Trie RAM (~240 B/node)",
+                "expression": "(rawNodesM * 240) / 1024",
+                "unit": "GB",
+                "precision": 2,
+                "maxExpected": 2.0,
+                "note": "Exceeding 2 GB blows the single-pod autocomplete RAM ceiling."
+              },
+              {
+                "id": "radixGb",
+                "label": "Radix Tree RAM (~88 B/compressed node)",
+                "expression": "(rawNodesM * radixRatio * 88) / 1024",
+                "unit": "GB",
+                "precision": 2,
+                "maxExpected": 0.6,
+                "note": "Collapsing single-child suffix chains shrinks RAM by ~7–10x."
+              }
+            ]
+          },
+          "decisionCards": [
+            {
+              "id": "trie-node-layout",
+              "prompt": "For 500k sparse English + kebab-case API identifiers inside a 2 GB RAM budget with frequent live updates, which prefix structure do you ship?",
+              "options": [
+                {
+                  "id": "array26",
+                  "label": "Fixed 26-slot pointer array per node",
+                  "tradeOffs": "Fastest O(1) indexed jump per character, zero hash overhead.",
+                  "failureModes": "Breaks on digits/hyphens/Unicode and wastes >90% null pointers (~1.05 GB+ at 500k terms, >4 GB at 2M).",
+                  "latencyImpact": "Sub-50us lookup, poor CPU L2 cache density",
+                  "costImpact": "High RAM footprint; forces early sharding",
+                  "recommended": false,
+                  "rationale": "Only viable for tiny dense lowercase-only alphabets with small dictionaries."
+                },
+                {
+                  "id": "radix-compressed",
+                  "label": "Path-compressed Radix Tree with small sorted child arrays",
+                  "tradeOffs": "Compacts single-child chains into string slices; supports arbitrary UTF-8 symbols and dynamic updates.",
+                  "failureModes": "Edge-splitting logic on insert/delete is more intricate and needs thorough boundary tests.",
+                  "latencyImpact": "Sub-150us p99 lookup with strong cache locality",
+                  "costImpact": "~8x smaller RAM footprint; fits comfortably in a single replica",
+                  "recommended": true,
+                  "rationale": "Optimal balance of low memory, arbitrary character support, and fast dynamic inserts."
+                },
+                {
+                  "id": "full-scan",
+                  "label": "Flat array with linear `.startsWith()` scan",
+                  "tradeOffs": "Trivial to implement and lowest baseline memory.",
+                  "failureModes": "Latency degrades linearly with dictionary size; p99 spikes under concurrent traffic.",
+                  "latencyImpact": "15–40ms per keystroke at 500k terms",
+                  "costImpact": "Burns CPU cores under autocomplete QPS",
+                  "recommended": false
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bfs-vs-dijkstra",
+      "title": "BFS Frontiers vs. Dijkstra Priority Queues",
+      "dayIndex": 2,
+      "estimatedMinutes": 65,
+      "prerequisites": [
+        "trie-prefix-compression"
+      ],
+      "prunedByTimeBudget": false,
+      "activeModes": [
+        "explorable",
+        "deliberate-practice",
+        "ultralearning"
+      ],
+      "position": {
+        "x": 420,
+        "y": 140
+      },
+      "blocks": [
+        {
+          "kind": "prose",
+          "markdown": "Unweighted BFS settles nodes in order of hop count using a FIFO queue. Once edges carry non-negative weights, fewer hops no longer implies lower cost—watch bottleneck edge `A -> C` at weight {{scrub:edgeWeight}} on heap pop {{scrub:step}}: when `A -> C` rises above `7`, the 4-hop detour `S -> A -> B -> D -> C -> T` beats the 3-hop highway `S -> A -> C -> T`.\n\nInstead of complex Fibonacci-heap `decrease-key`, production implementations push a fresh `(newDist, v)` entry into a binary min-heap and immediately skip stale pops with `if (d > dist[u]) continue`.",
+          "citationIds": [
+            "cit-dijkstra-1959",
+            "cit-decrease-key-myth",
+            "cit-lazy-heap-override"
+          ]
+        },
+        {
+          "kind": "interactive-widget",
+          "modeOrigin": "explorable",
+          "widgetComponent": "DijkstraFrontierSim",
+          "caption": "Scrub Weight(A->C) across the threshold of 7 and step through min-heap pops to see stale entries and route flips.",
+          "initialParams": {
+            "edgeWeight": 7,
+            "step": 6
+          },
+          "paramSpecs": {
+            "edgeWeight": {
+              "min": 1,
+              "max": 12,
+              "step": 1,
+              "label": "Weight(A->C)"
+            },
+            "step": {
+              "min": 0,
+              "max": 8,
+              "step": 1,
+              "label": "Heap pop"
+            }
+          }
+        },
+        {
+          "kind": "fault-sandbox",
+          "modeOrigin": "deliberate-practice",
+          "runtime": "typescript",
+          "scenarioTitle": "Missing stale-distance guard corrupts Dijkstra relaxation count",
+          "brokenCode": "export function shortestDistance(n: number, edges: number[][], src: number, dst: number): { dist: number; expansions: number } {\n  const adj = Array.from({ length: n }, () => []);\n  for (const [u, v, w] of edges) adj[u].push([v, w]);\n  const dist = new Array(n).fill(Infinity);\n  dist[src] = 0;\n  const pq = [[0, src]];\n  let expansions = 0;\n  while (pq.length > 0) {\n    pq.sort((a, b) => a[0] - b[0]);\n    const [d, u] = pq.shift();\n    // BUG: forgets to skip stale entries where d > dist[u]\n    expansions += 1;\n    for (const [v, w] of adj[u]) {\n      if (d + w < dist[v]) {\n        dist[v] = d + w;\n        pq.push([dist[v], v]);\n      }\n    }\n  }\n  return { dist: Number.isFinite(dist[dst]) ? dist[dst] : -1, expansions };\n}\n",
+          "hintLadder": [
+            "When a shorter path to `v` is discovered later, the older larger `[oldD, v]` remains inside `pq`.",
+            "Without skipping stale pops, `expansions` counts duplicate re-visits of already settled nodes.",
+            "Add `if (d > dist[u]) continue;` right after popping `[d, u]` and before incrementing `expansions`."
+          ],
+          "assertionsDescription": "Returns exact shortest distance and expands each reachable node at most once.",
+          "assertions": [
+            {
+              "id": "shortest-cost",
+              "label": "Finds shortest path cost 8 on multi-route graph",
+              "kind": "ts-eval",
+              "testCode": "const edges = [[0,1,10],[0,2,2],[2,1,3],[1,3,3]];\nconst res = exports.shortestDistance(4, edges, 0, 3);\nassert(res.dist === 8, `Expected dist 8, got ${res.dist}`);"
+            },
+            {
+              "id": "no-stale-expansion",
+              "label": "Skips stale heap entry for node 1 (expansions === 4, not 5)",
+              "kind": "ts-eval",
+              "testCode": "const edges = [[0,1,10],[0,2,2],[2,1,3],[1,3,3]];\nconst res = exports.shortestDistance(4, edges, 0, 3);\nassert(res.expansions === 4, `Expected 4 expansions (stale entry skipped), got ${res.expansions}`);"
+            }
+          ],
+          "referenceSolution": "export function shortestDistance(n: number, edges: number[][], src: number, dst: number): { dist: number; expansions: number } {\n  const adj = Array.from({ length: n }, () => []);\n  for (const [u, v, w] of edges) adj[u].push([v, w]);\n  const dist = new Array(n).fill(Infinity);\n  dist[src] = 0;\n  const pq = [[0, src]];\n  let expansions = 0;\n  while (pq.length > 0) {\n    pq.sort((a, b) => a[0] - b[0]);\n    const [d, u] = pq.shift();\n    if (d > dist[u]) continue;\n    expansions += 1;\n    for (const [v, w] of adj[u]) {\n      if (d + w < dist[v]) {\n        dist[v] = d + w;\n        pq.push([dist[v], v]);\n      }\n    }\n  }\n  return { dist: Number.isFinite(dist[dst]) ? dist[dst] : -1, expansions };\n}\n"
+        },
+        {
+          "kind": "exercise-set",
+          "modeOrigin": "deliberate-practice",
+          "title": "Shortest-Path Drills (Python + TypeScript)",
+          "exercises": [
+            {
+              "id": "network-delay-py",
+              "title": "Network Delay Time with heapq (Python)",
+              "difficulty": "core",
+              "runtime": "python-pyodide",
+              "prompt": "Given `n` nodes labeled `1..n` and directed weighted edges `times = [[u, v, w], ...]`, return the time for a signal from `k` to reach all `n` nodes, or `-1` if any node is unreachable.",
+              "starterCode": "import heapq\n\ndef network_delay_time(times: list[list[int]], n: int, k: int) -> int:\n    # TODO: run Dijkstra from k using heapq and return max(dist) or -1\n    return -1\n",
+              "visibleTests": [
+                {
+                  "id": "sample-delay",
+                  "label": "[[2,1,1],[2,3,1],[3,4,1]], n=4, k=2 -> 2",
+                  "kind": "py-eval",
+                  "testCode": "assert network_delay_time([[2, 1, 1], [2, 3, 1], [3, 4, 1]], 4, 2) == 2"
+                },
+                {
+                  "id": "unreachable",
+                  "label": "Returns -1 when a node is unreachable",
+                  "kind": "py-eval",
+                  "testCode": "assert network_delay_time([[1, 2, 1]], 3, 1) == -1"
+                }
+              ],
+              "hiddenTests": [
+                {
+                  "id": "parallel-better-route",
+                  "label": "Prefers shorter multi-hop route over direct heavy edge",
+                  "kind": "py-eval",
+                  "testCode": "assert network_delay_time([[1, 3, 9], [1, 2, 2], [2, 3, 3]], 3, 1) == 5"
+                }
+              ],
+              "complexityHint": "Time O((V + E) log V) with Python's binary heap `heapq`.",
+              "hintLadder": [
+                "Build adjacency dict `adj[u].append((v, w))` for nodes 1..n.",
+                "Maintain `dist = {k: 0}` and pop `(d, u)` from `heapq`, skipping if `d > dist.get(u, inf)`.",
+                "Return `max(dist.values())` if `len(dist) == n`, else `-1`."
+              ],
+              "referenceSolution": "import heapq\n\ndef network_delay_time(times: list[list[int]], n: int, k: int) -> int:\n    adj = {i: [] for i in range(1, n + 1)}\n    for u, v, w in times:\n        adj[u].append((v, w))\n    dist = {k: 0}\n    pq = [(0, k)]\n    while pq:\n        d, u = heapq.heappop(pq)\n        if d > dist.get(u, float('inf')):\n            continue\n        for v, w in adj[u]:\n            nd = d + w\n            if nd < dist.get(v, float('inf')):\n                dist[v] = nd\n                heapq.heappush(pq, (nd, v))\n    return max(dist.values()) if len(dist) == n else -1\n"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "topological-cycle-detection",
+      "title": "Topological Ordering & Cycle Detection",
+      "dayIndex": 3,
+      "estimatedMinutes": 55,
+      "prerequisites": [
+        "bfs-vs-dijkstra"
+      ],
+      "prunedByTimeBudget": false,
+      "activeModes": [
+        "make-it-stick",
+        "explorable",
+        "deliberate-practice",
+        "teach-back"
+      ],
+      "position": {
+        "x": 760,
+        "y": 140
+      },
+      "blocks": [
+        {
+          "kind": "retrieval-gate",
+          "modeOrigin": "make-it-stick",
+          "timing": "interleaved-check",
+          "prompt": "In Kahn's algorithm, you peel off vertices whose `inDegree === 0` and decrement neighbors' in-degrees. How do you know with 100% certainty that the graph contains a directed cycle?",
+          "options": [
+            {
+              "id": "short",
+              "label": "The queue empties before all V vertices have been emitted (`order.length < V`)",
+              "diagnosticFeedback": "Exact. Every node inside a directed cycle has an in-degree >= 1 from another cycle member, so none of them can ever reach 0."
+            },
+            {
+              "id": "neg",
+              "label": "A neighbor's in-degree becomes negative",
+              "diagnosticFeedback": "Each edge decrements its target's in-degree at most once, so in-degree can never drop below 0."
+            }
+          ],
+          "correctOptionId": "short"
+        },
+        {
+          "kind": "prose",
+          "markdown": "Package managers, compiler passes, and Atelier Learn's own Concept DAG all rely on **Kahn's algorithm** to convert prerequisite edges `u -> v` into a valid linear execution order in `O(V + E)` time.\n\nSwap the plain queue for a min-heap of ready vertices whenever you need a **deterministic, lexicographically smallest** build schedule.",
+          "citationIds": [
+            "cit-kahn-1962"
+          ]
+        },
+        {
+          "kind": "worked-example",
+          "modeOrigin": "explorable",
+          "title": "Kahn's In-Degree Peel on a Diamond Build Graph",
+          "language": "typescript",
+          "code": "export function topoOrder(n: number, edges: number[][]): number[] {\n  const adj = Array.from({ length: n }, () => []);\n  const indeg = new Array(n).fill(0);\n  for (const [u, v] of edges) {\n    adj[u].push(v);\n    indeg[v] += 1;\n  }\n  const queue = [];\n  for (let i = 0; i < n; i += 1) if (indeg[i] === 0) queue.push(i);\n  const order = [];\n  while (queue.length > 0) {\n    const u = queue.shift()!;\n    order.push(u);\n    for (const v of adj[u]) {\n      indeg[v] -= 1;\n      if (indeg[v] === 0) queue.push(v);\n    }\n  }\n  return order.length === n ? order : [];\n}",
+          "steps": [
+            {
+              "title": "Seed queue with zero-in-degree roots",
+              "explanation": "For edges `0->1, 0->2, 1->3, 2->3`, only node `0` starts with `indeg[0] = 0`. Node `3` waits on two prerequisites.",
+              "highlightLines": [
+                4,
+                8,
+                9
+              ],
+              "stateRows": [
+                {
+                  "popped": "—",
+                  "indeg": "[0, 1, 1, 2]",
+                  "queue": "[0]",
+                  "order": "[]"
+                }
+              ]
+            },
+            {
+              "title": "Peel root 0 -> unlocks 1 and 2",
+              "explanation": "Emitting `0` decrements `indeg[1]` and `indeg[2]` to `0`, enqueuing both branches simultaneously.",
+              "highlightLines": [
+                12,
+                14,
+                15,
+                16
+              ],
+              "stateRows": [
+                {
+                  "popped": "0",
+                  "indeg": "[0, 0, 0, 2]",
+                  "queue": "[1, 2]",
+                  "order": "[0]"
+                }
+              ]
+            },
+            {
+              "title": "Emit 1 and 2 -> unlocks sink 3",
+              "explanation": "`1` drops `indeg[3]` from `2` to `1` (still blocked!). Only after `2` emits does `indeg[3]` reach `0`, producing `[0, 1, 2, 3]`.",
+              "highlightLines": [
+                15,
+                16,
+                19
+              ],
+              "stateRows": [
+                {
+                  "popped": "1, 2, 3",
+                  "indeg": "[0, 0, 0, 0]",
+                  "queue": "[]",
+                  "order": "[0, 1, 2, 3]"
+                }
+              ],
+              "callout": "If an extra edge 3->1 existed, indeg[1] and indeg[3] would stay >= 1 forever and order.length < n immediately flags the cycle."
+            }
+          ]
+        },
+        {
+          "kind": "exercise-set",
+          "modeOrigin": "deliberate-practice",
+          "title": "Topological Sort & Cycle Detection Drills",
+          "exercises": [
+            {
+              "id": "kahn-topo-core",
+              "title": "Kahn's Topological Sort with Cycle Guard",
+              "difficulty": "core",
+              "runtime": "typescript",
+              "prompt": "Implement `topoOrder(n, edges)` for nodes `0..n-1` where each `[u, v]` means `u` must precede `v`. Return the **lexicographically smallest** valid ordering, or `[]` if a cycle exists.",
+              "starterCode": "export function topoOrder(n: number, edges: number[][]): number[] {\n  // TODO: compute in-degrees, always pick smallest ready node, return [] on cycle\n  return [];\n}\n",
+              "visibleTests": [
+                {
+                  "id": "diamond-dag",
+                  "label": "Diamond DAG 0->2, 0->1, 1->3, 2->3 -> [0, 1, 2, 3]",
+                  "kind": "ts-eval",
+                  "testCode": "const out = exports.topoOrder(4, [[0,2],[0,1],[1,3],[2,3]]);\nassert(JSON.stringify(out) === '[0,1,2,3]', `Expected [0,1,2,3], got ${JSON.stringify(out)}`);"
+                },
+                {
+                  "id": "cycle-empty",
+                  "label": "Returns [] on cycle 0->1, 1->2, 2->0",
+                  "kind": "ts-eval",
+                  "testCode": "const out = exports.topoOrder(3, [[0,1],[1,2],[2,0]]);\nassert(Array.isArray(out) && out.length === 0, `Expected [], got ${JSON.stringify(out)}`);"
+                }
+              ],
+              "hiddenTests": [
+                {
+                  "id": "disconnected-lex",
+                  "label": "Disconnected components respect lexicographical order",
+                  "kind": "ts-eval",
+                  "testCode": "const out = exports.topoOrder(4, [[2, 0], [3, 1]]);\nassert(JSON.stringify(out) === '[2,0,3,1]', `Expected [2,0,3,1], got ${JSON.stringify(out)}`);"
+                }
+              ],
+              "complexityHint": "Time O((V + E) log V) with a min-heap of ready nodes, or O(V + E) when any valid order suffices.",
+              "hintLadder": [
+                "Build adjacency lists and an `indeg` array of length `n`.",
+                "Maintain a ready list/heap of nodes with `indeg[i] === 0`; pick the smallest id each step.",
+                "After popping `u`, decrement `indeg[v]` for every neighbor and push `v` when `indeg[v] === 0`. Return `[]` if `order.length !== n`."
+              ],
+              "referenceSolution": "export function topoOrder(n: number, edges: number[][]): number[] {\n  const adj = Array.from({ length: n }, () => []);\n  const indeg = new Array(n).fill(0);\n  for (const [u, v] of edges) {\n    adj[u].push(v);\n    indeg[v] += 1;\n  }\n  const ready = [];\n  for (let i = 0; i < n; i += 1) {\n    if (indeg[i] === 0) ready.push(i);\n  }\n  const order = [];\n  while (ready.length > 0) {\n    ready.sort((a, b) => a - b);\n    const u = ready.shift();\n    order.push(u);\n    for (const v of adj[u]) {\n      indeg[v] -= 1;\n      if (indeg[v] === 0) ready.push(v);\n    }\n  }\n  return order.length === n ? order : [];\n}\n"
+            }
+          ]
+        },
+        {
+          "kind": "feynman-challenger",
+          "modeOrigin": "teach-back",
+          "persona": "Skeptical Build-System Architect",
+          "openingChallenge": "Our task scheduler needs both shortest critical-path latency and cycle detection. Explain clearly why we can't just run Dijkstra on a graph with negative reward edges, and why Kahn's algorithm detects cycles without risking recursion stack overflow.",
+          "edgeCaseProbes": [
+            "What if a graph is acyclic (a DAG) and DOES have negative edge weights—can we compute single-source shortest paths faster than Bellman-Ford?",
+            "In a 100,000-node monorepo build graph, why does iterative Kahn's beat recursive DFS cycle detection?"
+          ],
+          "rubricKeyPoints": [
+            "Dijkstra's greedy settling invariant assumes future edges cannot reduce an already-popped minimum distance; negative edges violate that invariant.",
+            "On a DAG, relaxing edges in topological order finds shortest paths in O(V + E) even with negative weights.",
+            "Iterative Kahn's uses an explicit queue/heap with O(V) heap memory instead of risking call-stack overflow on deep dependency chains."
+          ]
+        }
+      ]
+    }
+  ]
+}

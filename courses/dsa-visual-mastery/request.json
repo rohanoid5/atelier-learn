@@ -1,0 +1,30 @@
+{
+  "slug": "dsa-visual-mastery",
+  "format": "book",
+  "topic": "Algorithms & Data Structures: Visual Intuition to Mastery",
+  "goal": "build-from-scratch",
+  "timeBudget": {
+    "days": 28,
+    "minutesPerDay": 45
+  },
+  "priorKnowledge": "intermediate",
+  "modeWeights": {
+    "explorable": 30,
+    "deliberate-practice": 30,
+    "make-it-stick": 20,
+    "ultralearning": 10,
+    "teach-back": 5,
+    "bloom-2sigma": 5
+  },
+  "sources": {
+    "useWebSearch": true,
+    "useContext7": true,
+    "confluenceSpaces": [],
+    "jiraProjects": [],
+    "slackChannels": [],
+    "githubRepos": [],
+    "localPaths": []
+  },
+  "preferredStudio": "editorial",
+  "allowDynamicStudioSwitch": true
+}

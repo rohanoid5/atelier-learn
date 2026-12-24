@@ -1392,4 +1392,81 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
     );
     expect(cancelSpy).not.toHaveBeenCalled();
   });
+
+  it("renders multi-chapter Interactive Books with chapter/project metadata in StaticAcademyHome", async () => {
+    const academyCatalog: StaticCatalog = {
+      version: "1.0",
+      generatedAt: "2026-12-24T12:00:00Z",
+      siteTitle: "Atelier Engineering Academy",
+      defaultStudio: "editorial",
+      courses: [
+        {
+          slug: "dsa-visual-mastery",
+          format: "book",
+          title: "Algorithms & Data Structures: Visual Intuition to Mastery",
+          goal: "build-from-scratch",
+          priorKnowledge: "intermediate",
+          totalMinutes: 1050,
+          budgetMinutes: 1260,
+          days: 28,
+          minutesPerDay: 45,
+          nodeCount: 6,
+          totalNodeCount: 12,
+          preferredStudio: "editorial",
+          allowDynamicStudioSwitch: true,
+          modeWeights: { explorable: 30, "deliberate-practice": 30 },
+          compiledAt: "2026-12-24T10:00:00Z",
+          widgetCount: 2,
+          chapterCount: 4,
+          compiledChapterCount: 2,
+          projectCount: 2,
+        },
+        {
+          slug: "raft-safety",
+          format: "sprint",
+          title: "Raft Safety & Log Matching",
+          goal: "on-call-readiness",
+          priorKnowledge: "intermediate",
+          totalMinutes: 45,
+          budgetMinutes: 90,
+          days: 2,
+          minutesPerDay: 45,
+          nodeCount: 1,
+          totalNodeCount: 1,
+          preferredStudio: "instrument",
+          allowDynamicStudioSwitch: true,
+          modeWeights: { explorable: 50, "teach-back": 50 },
+          compiledAt: "2026-12-17T10:00:00Z",
+          widgetCount: 1,
+        },
+      ],
+    };
+
+    setPlatformOverridesForTest({ appTarget: "static-site", isTauri: false });
+    setStaticCatalogLoaderForTest(async () => academyCatalog);
+
+    window.history.replaceState(null, "", "/#/");
+    render(<App />);
+
+    const bookRow = await screen.findByTestId(
+      "academy-course-dsa-visual-mastery",
+    );
+    expect(
+      screen.getByTestId("academy-book-badge-dsa-visual-mastery"),
+    ).toHaveTextContent("Book");
+    expect(bookRow).toHaveTextContent("02/04 chapters");
+    expect(bookRow).toHaveTextContent("06 lessons");
+    expect(bookRow).toHaveTextContent("02 projects");
+
+    // Searching "book" filters down to Interactive Books cleanly
+    fireEvent.change(screen.getByLabelText("Search academy courses"), {
+      target: { value: "book" },
+    });
+    expect(
+      screen.getByTestId("academy-course-dsa-visual-mastery"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("academy-course-raft-safety"),
+    ).not.toBeInTheDocument();
+  });
 });
