@@ -37,6 +37,7 @@ import { BookProjectsHub } from "./CapstoneView";
 import { ChapterCompileControl, compileChapter } from "./ChapterCompileControl";
 import { CourseToolbar } from "./CourseToolbar";
 import { useLessonShellNodes, type LessonShellOptions } from "./lessonShellNodes";
+import { MentorSidebar } from "./MentorSidebar";
 import {
   ProjectBriefPane,
   ProjectWorkspaceStage,
@@ -254,7 +255,11 @@ function BookShell({
   navigate: (path: string) => void;
 }) {
   const { design } = useDesignSystem();
-  const { state, activeNodeId, setActiveNodeId } = useCourseRuntime();
+  const { state, activeNodeId, setActiveNodeId, mentorOpen } = useCourseRuntime();
+  const activeProject = useMemo(
+    () => (projectId ? book.projects.find((p) => p.id === projectId) ?? null : null),
+    [book.projects, projectId],
+  );
 
   const shellOptions = useMemo<LessonShellOptions>(
     () => ({
@@ -405,26 +410,6 @@ function BookShell({
         : undefined,
   };
 
-  if (projectsHub) {
-    return (
-      <div className="al-course-capstone-shell">
-        <CourseToolbar navigate={navigate} book={toolbarBook} />
-        <BookProjectsHub
-          book={book}
-          chapters={chapters}
-          onOpenProject={(id) => openKey(projectKey(id))}
-          onReturnToLessons={() => {
-            if (projectId) {
-              openKey(lessonKey(chapter.id, chapter.lessonOutlines[0]!.id));
-            } else {
-              toggleProjectsHub();
-            }
-          }}
-        />
-      </div>
-    );
-  }
-
   const shellProps = {
     courseTitle: book.request.topic,
     courseSubtitle: mapOpen
@@ -444,9 +429,39 @@ function BookShell({
     ),
   };
 
-  if (design === "instrument") return <InstrumentLayout {...shellProps} />;
-  if (spatial) return <SpatialLayout {...shellProps} />;
-  return <EditorialLayout {...shellProps} />;
+  const mainContent = projectsHub ? (
+    <div className="al-course-capstone-shell">
+      <CourseToolbar navigate={navigate} book={toolbarBook} />
+      <BookProjectsHub
+        book={book}
+        chapters={chapters}
+        onOpenProject={(id) => openKey(projectKey(id))}
+        onReturnToLessons={() => {
+          if (projectId) {
+            openKey(lessonKey(chapter.id, chapter.lessonOutlines[0]!.id));
+          } else {
+            toggleProjectsHub();
+          }
+        }}
+      />
+    </div>
+  ) : design === "instrument" ? (
+    <InstrumentLayout {...shellProps} />
+  ) : spatial ? (
+    <SpatialLayout {...shellProps} />
+  ) : (
+    <EditorialLayout {...shellProps} />
+  );
+
+  return (
+    <div
+      className="al-course-workspace"
+      data-mentor-open={mentorOpen ? "true" : "false"}
+    >
+      <div className="al-course-workspace__main">{mainContent}</div>
+      <MentorSidebar activeProject={activeProject} chapterReady={chapterReady} />
+    </div>
+  );
 }
 
 function PlannedChapter({

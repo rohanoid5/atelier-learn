@@ -339,4 +339,46 @@ describe("Interactive Book player", () => {
       ]?.completed,
     ).toBe(true);
   });
+
+  it("attaches active book milestone project context in MentorSidebar and saves bonus exercises under chapterId::lessonId", async () => {
+    await openBook("?project=proj-01-eval-harness");
+    await heading("Retrieval Eval Harness");
+
+    // Open Mentor via toolbar button on a milestone project
+    fireEvent.click(screen.getByTestId("mentor-toggle-btn"));
+    const mentor = screen.getByTestId("mentor-sidebar");
+    expect(within(mentor).getByTestId("mentor-context-strip")).toHaveTextContent(
+      /MILESTONE/i,
+    );
+
+    // Review stance inspects the active project milestone
+    fireEvent.click(within(mentor).getByRole("button", { name: "Review" }));
+    fireEvent.click(
+      within(mentor).getByRole("button", { name: "Review active milestone" }),
+    );
+    await waitFor(() =>
+      expect(mentor).toHaveTextContent(/Grounded Book Mentor · Review Mode/i),
+    );
+
+    // Navigate to a compiled book lesson and save a generated bonus exercise under chapterId::lessonId
+    fireEvent.click(
+      screen.getByRole("button", { name: /1\.1.*The Inverted Index/i }),
+    );
+    await heading("The Inverted Index");
+
+    fireEvent.click(within(mentor).getByRole("button", { name: "Exercise" }));
+    fireEvent.click(
+      within(mentor).getByRole("button", { name: "Edge-case check" }),
+    );
+    const preview = await within(mentor).findByTestId("mentor-bonus-preview");
+    fireEvent.click(within(preview).getByTestId("mentor-save-bonus-btn"));
+
+    await waitFor(() => {
+      const saved =
+        loadCourseStateSync(SLUG).savedBonusBlocks[
+          "ch-01-lexical-search::inverted-index"
+        ];
+      expect(saved).toHaveLength(1);
+    });
+  });
 });

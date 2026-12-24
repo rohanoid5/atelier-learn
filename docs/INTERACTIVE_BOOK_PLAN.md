@@ -79,7 +79,7 @@ courses/<slug>/
 | **Phase A** | Book Data Model, 2-Step Syllabus Intake & Multi-Chapter Shell | `[x]` | 6 / 6 | 2026-12-23 | Schema approved by user; projects live inline in `book.json`. |
 | **Phase B** | Unified Book Primitives (Worked Example, Exercise Bank, Design Drill, Lazy Pyodide) | `[x]` | 5 / 5 | 2026-12-23 | Schema & zero-dep CDN lazy Pyodide worker approved by user. |
 | **Phase C** | Multi-Milestone Capstone Projects & Local Workspace Integration | `[x]` | 4 / 4 | 2026-12-23 | No schema changes required; SQLite migration `0003` added for `projectWorkspaces`. |
-| **Phase D** | Persistent Collapsible AI Book Mentor + Saved Bonus Exercises | `[ ]` | 0 / 5 | — | Can run before or after Phase B. |
+| **Phase D** | Persistent Collapsible AI Book Mentor + Saved Bonus Exercises | `[x]` | 5 / 5 | 2026-12-24 | No schema/DB changes needed (`learnerProfile` & `savedBonusBlocks` already persisted in `0002_books.sql`). |
 | **Phase E** | Flagship Reference Interactive Books, Skills & Static Book Export | `[ ]` | 0 / 4 | — | Final integration & reference proof across DSA + LLM/RAG. |
 
 ---
@@ -185,29 +185,29 @@ courses/<slug>/
 ### Phase D — Persistent Collapsible AI Book Mentor + Saved Bonus Exercises
 *Prerequisites: Can be built right after Phase A (or after Phase B so generated bonus exercises can also emit `worked-example` / `exercise-set` / `design-drill`).*
 
-- [ ] **D1 · Persistent Collapsible Right-Hand Mentor Sidebar**
-  - **Files:** `packages/player-app/src/pages/course/MentorSidebar.tsx` (new), `packages/player-app/src/pages/course/CoursePlayerPage.tsx`, `packages/player-app/src/styles/course.css`
+- [x] **D1 · Persistent Collapsible Right-Hand Mentor Sidebar**
+  - **Files:** `packages/player-app/src/pages/course/MentorSidebar.tsx` (new), `packages/player-app/src/pages/course/CoursePlayerPage.tsx`, `packages/player-app/src/pages/course/BookPlayer.tsx`, `packages/player-app/src/pages/course/CourseToolbar.tsx`, `packages/player-app/src/styles/course.css`
   - **Scope:** Replace/promote the toolbar `Ask Tutor` drawer into a persistent collapsible right-hand Mentor panel (`M` hotkey + top/toolbar toggle) adapting cleanly across Editorial, Instrument, and Spatial (never overlapping canvases or clipping mobile viewports).
-  - **Notes:** _—_
+  - **Notes:** Docks sticky at `380px` on desktop (`>= 1080px`) inside `.al-course-workspace` across lessons, capstones, and milestone projects (shrinking `.al-spatial` and resetting Editorial's `-110px` column offset so nothing collides), and switches to a full-height `100dvh` overlay drawer below `1080px`.
 
-- [ ] **D2 · Live Context Bridge (Code Buffer, Test Failures & Sim State)**
-  - **Files:** `packages/player-app/src/runtime/CourseRuntimeContext.tsx`, `packages/player-app/src/pages/course/nodeTutor.ts`, `src-tauri/src/compiler.rs`
+- [x] **D2 · Live Context Bridge (Code Buffer, Test Failures & Sim State)**
+  - **Files:** `packages/player-app/src/runtime/CourseRuntimeContext.tsx`, `packages/player-app/src/pages/course/nodeTutor.ts`, `packages/player-app/src/platform/provider.ts`, `src-tauri/src/compiler.rs`
   - **Scope:** Automatically attach active lesson prose, `[OVR]`/`[STALE]` citations, live simulation params, current sandbox/exercise code draft, latest failing assertion output, and active project milestone to every Mentor turn (both Desktop live AI and offline grounded fallback).
-  - **Notes:** _—_
+  - **Notes:** `NodeTutorRequest` adds backward-compatible optional `stance`, `codeBuffers`, `projectMilestone`, and `learnerProfile` fields in TS and Rust (`#[serde(default)]`); collects code drafts and failing assertions from both authored blocks and saved bonus blocks.
 
-- [ ] **D3 · 4 Pedagogical Stances & Cross-Chapter `learnerProfile`**
-  - **Files:** `packages/player-app/src/pages/course/MentorSidebar.tsx`, `packages/player-app/src/runtime/persistence.ts`, `src-tauri/src/compiler.rs`
+- [x] **D3 · 4 Pedagogical Stances & Cross-Chapter `learnerProfile`**
+  - **Files:** `packages/player-app/src/pages/course/MentorSidebar.tsx`, `packages/player-app/src/pages/course/nodeTutor.ts`, `packages/player-app/src/runtime/CourseRuntimeContext.tsx`, `src-tauri/src/compiler.rs`
   - **Scope:** Add stance selector (`Socratic Guide`, `Explain / Analogize`, `Review My Work`, `Generate Exercise`) and a transparent, learner-editable **"Mentor Memory (`learnerProfile`)"** panel tracking mastered concepts and recurring misconceptions across chapters.
-  - **Notes:** _—_
+  - **Notes:** `updateLearnerProfile` persists explanation depth (`concise` / `balanced` / `in-depth`), mastered concepts, and recurring misconceptions immediately via `StorageAdapter` (SQLite `0002_books.sql` on Desktop, localStorage/IndexedDB on Web).
 
-- [ ] **D4 · Save Generated Bonus Exercises Into Lessons**
-  - **Files:** `packages/player-app/src/pages/course/MentorSidebar.tsx`, `packages/player-app/src/pages/course/CoursePlayerPage.tsx`, `packages/player-app/src/runtime/CourseRuntimeContext.tsx`, `packages/player-app/src/runtime/progressBackup.ts`
+- [x] **D4 · Save Generated Bonus Exercises Into Lessons**
+  - **Files:** `packages/player-app/src/pages/course/MentorSidebar.tsx`, `packages/player-app/src/pages/course/lessonShellNodes.tsx`, `packages/player-app/src/runtime/CourseRuntimeContext.tsx`, `packages/player-app/src/runtime/spacedReview.ts`, `packages/player-app/src/pages/course/CourseToolbar.tsx`, `packages/player-app/src/pages/course/ExerciseSetBlock.tsx`
   - **Scope:** Validate AI-generated exercises against `LessonBlockSchema`, preview them interactively inside the Mentor panel, and provide a **"Save to Lesson"** button that persists them into `savedBonusBlocks[nodeId]`, renders them inline with a subtle `AI PRACTICE` badge + remove button, and includes them in Progress Backup JSON and Spaced Review.
-  - **Notes:** _—_
+  - **Notes:** Validated in both Rust (`validate_generated_bonus_block` against `manifest_schema::LessonBlock`) and TS (`validateBonusExerciseBlock` against `LessonBlockSchema`), disallowing `prose` and `interactive-widget`. Removing a saved block cleanly reindexes `${nodeId}::bonus::${idx}` runtime state; `extractRecallChallenge` prioritizes saved AI Practice blocks in Spaced Review.
 
-- [ ] **D5 · Phase D Verification & Browser Audit**
+- [x] **D5 · Phase D Verification & Browser Audit**
   - **Scope:** Vitest + Rust unit tests covering stance prompts, schema validation of generated exercises, saving/removing bonus blocks, and Progress Backup round-trip; visual audit across all 3 workshop modes.
-  - **Notes:** _—_
+  - **Notes:** Added Rust tests in `compiler.rs` and Vitest tests in `course-player.test.tsx` + `book-player.test.tsx`; audited in Playwright across Light/Dark, Editorial/Instrument/Spatial, and 390px mobile with 0 console errors and 0 horizontal overflow.
 
 ---
 
@@ -271,3 +271,11 @@ courses/<slug>/
 - **Not verified:** Packaged Tauri native folder picker dialog (`tauri-plugin-dialog`) and live Desktop AI provider audit call (covered via Rust unit tests with scripted backend and mocked IPC).
 - **Verification:** `pnpm check` clean · `pnpm test:run` 92/92 · `cargo test` 49/49 · `pnpm --filter @atelier/player-app build` clean.
 - **Next:** Phase D (**D1** — Persistent Collapsible AI Book Mentor + Saved Bonus Exercises).
+
+### 2026-12-24 — Phase D Complete (D1–D5)
+- **Shipped:** Persistent collapsible right-hand AI Book Mentor sidebar (`MentorSidebar.tsx`, `M` hotkey + toolbar `Mentor M` trigger across Sprint courses, Interactive Book lessons, capstones, and milestone projects), live context bridge attaching prose, `[OVR]`/`[STALE]` provenance, live simulation params, live code buffers + failing assertions, active milestone project test/audit state, and `learnerProfile` to both Desktop live AI (`compiler.rs` `run_node_tutor_turn`) and grounded offline fallback (`nodeTutor.ts`), 4 explicit pedagogical stances (`Socratic Guide`, `Explain / Analogize`, `Review My Work`, `Generate Bonus Exercise`), transparent learner-editable **Mentor Memory (`learnerProfile`)** panel, dual Rust + TS `LessonBlockSchema` validation (`validate_generated_bonus_block` / `validateBonusExerciseBlock`), interactive inline Mentor preview + **"Save to Lesson"** persisting into `savedBonusBlocks[nodeId]` (`chapterId::lessonId` for books), inline `AI PRACTICE` badge + clean remove/state reindexing in `lessonShellNodes.tsx`, Spaced Review integration (`extractRecallChallenge`), and Progress Backup JSON round-trip.
+- **New files:** `packages/player-app/src/pages/course/MentorSidebar.tsx`.
+- **Browser QA:** Audited in Playwright across Light & Dark, Editorial Lab, Precision Instrument, Spatial Studio, and 390px mobile with 0 console errors and 0 horizontal overflow; fixed `.al-mentor__memory` flex-shrink compression, full-height `100dvh` mobile overlay positioning, and Spatial HUD/sheet widths when Mentor is docked.
+- **Not verified:** Live Desktop AI provider turn for `generate-exercise` (covered via Rust `ScriptedBackend` unit tests validating stance prompt injection and `LessonBlock` JSON validation/rejection).
+- **Verification:** `pnpm check` clean · `pnpm test:run` 94/94 · `cargo test` 51/51 · `pnpm --filter @atelier/player-app build` clean.
+- **Next:** Phase E (**E1** — Upgrade `.agents/skills/` for Interactive Books, flagship reference books, and Static/Archive book export).

@@ -1,4 +1,4 @@
-import type { CourseManifest } from "@atelier/schema";
+import type { CourseManifest, LessonBlock } from "@atelier/schema";
 
 export const REVIEW_INTERVALS_DAYS = [3, 7, 21] as const;
 
@@ -49,10 +49,129 @@ export interface CrossCourseReviewEntry {
   due: boolean;
 }
 
+function extractChallengeFromBlocks(
+  blocks: LessonBlock[],
+  labelPrefix: string,
+): ActiveRecallChallenge | null {
+  const interleaved = blocks.find(
+    (b) => b.kind === "retrieval-gate" && b.timing === "interleaved-check",
+  );
+  if (interleaved && interleaved.kind === "retrieval-gate") {
+    return {
+      kind: "choice",
+      sourceLabel: labelPrefix
+        ? `${labelPrefix} · Interleaved Retrieval Check`
+        : "Interleaved Retrieval Check",
+      prompt: interleaved.prompt,
+      options: interleaved.options,
+      correctOptionId: interleaved.correctOptionId,
+    };
+  }
+
+  const preTest = blocks.find((b) => b.kind === "retrieval-gate");
+  if (preTest && preTest.kind === "retrieval-gate") {
+    return {
+      kind: "choice",
+      sourceLabel: labelPrefix
+        ? `${labelPrefix} · Active Recall Check`
+        : "Active Recall Check",
+      prompt: preTest.prompt,
+      options: preTest.options,
+      correctOptionId: preTest.correctOptionId,
+    };
+  }
+
+  const feynman = blocks.find((b) => b.kind === "feynman-challenger");
+  if (feynman && feynman.kind === "feynman-challenger") {
+    return {
+      kind: "rubric",
+      sourceLabel: labelPrefix
+        ? `${labelPrefix} · Teach-Back Recall`
+        : `Teach-Back Recall · ${feynman.persona}`,
+      prompt: feynman.openingChallenge,
+      checkpoints: feynman.rubricKeyPoints,
+    };
+  }
+
+  const sandbox = blocks.find((b) => b.kind === "fault-sandbox");
+  if (sandbox && sandbox.kind === "fault-sandbox") {
+    return {
+      kind: "rubric",
+      sourceLabel: labelPrefix
+        ? `${labelPrefix} · Fault Invariant Recall`
+        : "Fault Invariant Recall",
+      prompt: `${sandbox.scenarioTitle} — Explain the failure mode and fix from memory.`,
+      checkpoints: [sandbox.assertionsDescription, ...sandbox.hintLadder],
+    };
+  }
+
+  const exerciseSet = blocks.find((b) => b.kind === "exercise-set");
+  if (exerciseSet && exerciseSet.kind === "exercise-set") {
+    const first = exerciseSet.exercises[0];
+    if (first) {
+      return {
+        kind: "rubric",
+        sourceLabel: labelPrefix
+          ? `${labelPrefix} · Exercise Recall`
+          : `Exercise Recall · ${exerciseSet.title}`,
+        prompt: `${first.title ?? exerciseSet.title} — Outline the algorithm, boundary cases, and complexity from memory.`,
+        checkpoints: [
+          first.prompt,
+          ...(first.complexityHint ? [first.complexityHint] : []),
+          ...first.hintLadder,
+        ],
+      };
+    }
+  }
+
+  const designDrill = blocks.find((b) => b.kind === "design-drill");
+  if (designDrill && designDrill.kind === "design-drill") {
+    const card = designDrill.decisionCards[0];
+    if (card) {
+      const recommended = card.options.find((o) => o.recommended) ?? card.options[0]!;
+      return {
+        kind: "choice",
+        sourceLabel: labelPrefix
+          ? `${labelPrefix} · Design Decision Recall`
+          : `Design Decision Recall · ${designDrill.title}`,
+        prompt: card.prompt,
+        options: card.options.map((opt) => ({
+          id: opt.id,
+          label: opt.label,
+          diagnosticFeedback: opt.recommended
+            ? `Recommended — ${opt.rationale ?? opt.tradeOffs}`
+            : `Trade-offs: ${opt.tradeOffs} · Failure modes: ${opt.failureModes}`,
+        })),
+        correctOptionId: recommended.id,
+      };
+    }
+  }
+
+  const worked = blocks.find((b) => b.kind === "worked-example");
+  if (worked && worked.kind === "worked-example") {
+    return {
+      kind: "rubric",
+      sourceLabel: labelPrefix
+        ? `${labelPrefix} · Worked Trace Recall`
+        : `Worked Trace Recall · ${worked.title}`,
+      prompt: `${worked.title} — Walk through the key state transitions from memory.`,
+      checkpoints: worked.steps.map((s) => `${s.title}: ${s.explanation}`),
+    };
+  }
+
+  return null;
+}
+
 export function extractRecallChallenge(
   manifest: CourseManifest,
   nodeId: string,
+  bonusBlocks: LessonBlock[] = [],
 ): ActiveRecallChallenge | null {
+  if (bonusBlocks.length > 0) {
+    const bonusChallenge = extractChallengeFromBlocks(bonusBlocks, "AI Practice");
+    if (bonusChallenge) return bonusChallenge;
+  }
+
   const node = manifest.nodes.find((n) => n.id === nodeId);
   if (!node) return null;
 
@@ -100,27 +219,7 @@ export function extractRecallChallenge(
     };
   }
 
-  const feynman = node.blocks.find((b) => b.kind === "feynman-challenger");
-  if (feynman && feynman.kind === "feynman-challenger") {
-    return {
-      kind: "rubric",
-      sourceLabel: `Teach-Back Recall · ${feynman.persona}`,
-      prompt: feynman.openingChallenge,
-      checkpoints: feynman.rubricKeyPoints,
-    };
-  }
-
-  const sandbox = node.blocks.find((b) => b.kind === "fault-sandbox");
-  if (sandbox && sandbox.kind === "fault-sandbox") {
-    return {
-      kind: "rubric",
-      sourceLabel: "Fault Invariant Recall",
-      prompt: `${sandbox.scenarioTitle} — Explain the failure mode and fix from memory.`,
-      checkpoints: [sandbox.assertionsDescription, ...sandbox.hintLadder],
-    };
-  }
-
-  return null;
+  return extractChallengeFromBlocks(node.blocks, "");
 }
 
 export function sortCrossCourseReviews(

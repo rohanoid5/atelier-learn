@@ -20,6 +20,7 @@ use crate::books::{chapter_dir, set_chapter_status};
 use crate::manifest_schema::{
     validate_blueprint_file, validate_chapter_artifacts, validate_course_artifacts, BookBlueprint,
     BookChapter, ChapterManifest, ChapterStatus, CourseFormat, CourseManifest, CourseRequest,
+    LessonBlock,
 };
 use crate::vault::{
     find_binary_on_path, load_provider_settings, AuthMode, ByokProviderKind, CliAgentKind,
@@ -431,6 +432,42 @@ pub struct NodeTutorCitation {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct MentorCodeBuffer {
+    pub label: String,
+    pub runtime: String,
+    pub code: String,
+    #[serde(default)]
+    pub modified: bool,
+    #[serde(default)]
+    pub passed_count: usize,
+    #[serde(default)]
+    pub total_count: usize,
+    #[serde(default)]
+    pub failed_assertions: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MentorProjectContext {
+    pub project_id: String,
+    pub project_title: String,
+    pub milestone_id: String,
+    pub milestone_title: String,
+    pub milestone_brief: String,
+    #[serde(default)]
+    pub acceptance_checks: Vec<String>,
+    #[serde(default)]
+    pub rubric: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_test_passed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_test_output: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_audit_summary: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct NodeTutorRequest {
     pub slug: String,
     pub node_id: String,
@@ -443,6 +480,14 @@ pub struct NodeTutorRequest {
     #[serde(default)]
     pub history: Vec<FeynmanChatMessage>,
     pub question: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stance: Option<String>,
+    #[serde(default)]
+    pub code_buffers: Vec<MentorCodeBuffer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_milestone: Option<MentorProjectContext>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub learner_profile: Option<LearnerProfile>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -451,6 +496,10 @@ pub struct NodeTutorResponse {
     pub reply: String,
     pub cited_ids: Vec<String>,
     pub provider_label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generated_block: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generated_block_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -3071,6 +3120,21 @@ Rules:\n\
     ))
 }
 
+fn validate_generated_bonus_block(
+    raw: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let block: LessonBlock = serde_json::from_value(raw.clone())
+        .map_err(|err| format!("Generated exercise failed LessonBlock validation: {err}"))?;
+    match &block {
+        LessonBlock::Prose { .. } | LessonBlock::InteractiveWidget { .. } => Err(
+            "Generated bonus exercises must be interactive practice blocks (retrieval-gate, fault-sandbox, exercise-set, worked-example, design-drill, or feynman-challenger)."
+                .to_string(),
+        ),
+        _ => serde_json::to_value(&block)
+            .map_err(|err| format!("Failed to serialize validated LessonBlock: {err}")),
+    }
+}
+
 fn parse_node_tutor_response(
     raw: &str,
     valid_citation_ids: &[String],
@@ -3090,10 +3154,23 @@ fn parse_node_tutor_response(
                             .collect()
                     })
                     .unwrap_or_default();
+
+                let (generated_block, generated_block_error) = match parsed.get("generatedBlock") {
+                    Some(raw_block) if !raw_block.is_null() => {
+                        match validate_generated_bonus_block(raw_block) {
+                            Ok(valid) => (Some(valid), None),
+                            Err(err) => (None, Some(err)),
+                        }
+                    }
+                    _ => (None, None),
+                };
+
                 return NodeTutorResponse {
                     reply: reply.trim().to_string(),
                     cited_ids,
                     provider_label,
+                    generated_block,
+                    generated_block_error,
                 };
             }
         }
@@ -3103,17 +3180,40 @@ fn parse_node_tutor_response(
         reply: raw.trim().to_string(),
         cited_ids: Vec::new(),
         provider_label,
+        generated_block: None,
+        generated_block_error: None,
     }
 }
 
-pub async fn run_node_tutor_turn(
-    req: &NodeTutorRequest,
-    working_dir: PathBuf,
-    backend: &dyn CompilerAgentBackend,
-) -> Result<NodeTutorResponse, String> {
-    if req.question.trim().is_empty() {
-        return Err("Please enter a question for the Node Tutor.".to_string());
+fn mentor_stance_instructions(stance: &str) -> &'static str {
+    match stance {
+        "socratic" => {
+            "STANCE: Socratic Guide.\n\
+- Guide the learner with 1-2 targeted diagnostic questions instead of handing over the complete solution.\n\
+- Point directly at the relevant invariant, live simulation parameter, or failing assertion so they can discover the fix."
+        }
+        "review" => {
+            "STANCE: Review My Work.\n\
+- Audit the learner's current code buffer, failing assertions, or active project milestone test output.\n\
+- Identify concrete bugs, edge cases, complexity traps, and rubric gaps, prioritizing failing checks first."
+        }
+        "generate-exercise" => {
+            "STANCE: Generate Bonus Exercise.\n\
+- Produce a crisp explanation in `reply` AND a valid `generatedBlock` object conforming strictly to Atelier's `LessonBlockSchema`.\n\
+- Allowed `generatedBlock.kind` values: `retrieval-gate`, `fault-sandbox`, `exercise-set`, `worked-example`, `design-drill`, or `feynman-challenger`.\n\
+- Never emit `prose` or `interactive-widget`.\n\
+- Include complete required fields (for `retrieval-gate`: `modeOrigin: \"make-it-stick\"`, `timing`, `prompt`, `options[]` with `id`/`label`/`diagnosticFeedback`, `correctOptionId`; for `exercise-set`: `title`, `exercises[]` with `id`, `difficulty`, `runtime`, `prompt`, `starterCode`, `visibleTests[]`, `hintLadder[]`)."
+        }
+        _ => {
+            "STANCE: Explain / Analogize.\n\
+- Explain the concept clearly using a concrete engineering mental model or analogy.\n\
+- Connect directly to the lesson prose, live simulation values, and authoritative provenance."
+        }
     }
+}
+
+fn build_node_tutor_system_prompt(req: &NodeTutorRequest) -> String {
+    let stance = req.stance.as_deref().unwrap_or("explain");
 
     let mut param_pairs: Vec<(&String, &f64)> = req.live_params.iter().collect();
     param_pairs.sort_by(|a, b| a.0.cmp(b.0));
@@ -3147,28 +3247,140 @@ pub async fn run_node_tutor_turn(
             .join("\n")
     };
 
-    let system_prompt = format!(
-        "You are a concise, citation-grounded technical tutor for the Atelier Learn node \"{node_title}\" (course `{slug}`).\n\n\
-Node prose:\n{prose}\n\n\
+    let code_buffers_block = if req.code_buffers.is_empty() {
+        "(none)".to_string()
+    } else {
+        req.code_buffers
+            .iter()
+            .map(|buf| {
+                let failures = if buf.failed_assertions.is_empty() {
+                    "None".to_string()
+                } else {
+                    buf.failed_assertions.join("; ")
+                };
+                let trimmed_code: String = buf.code.chars().take(2400).collect();
+                format!(
+                    "### {} ({}, {}/{} passed, modified={})\nFailing assertions: {}\n```\n{}\n```",
+                    buf.label,
+                    buf.runtime,
+                    buf.passed_count,
+                    buf.total_count,
+                    buf.modified,
+                    failures,
+                    trimmed_code
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    };
+
+    let project_block = match &req.project_milestone {
+        Some(pm) => {
+            let test_summary = match pm.last_test_passed {
+                Some(true) => "Last local test run: PASSED".to_string(),
+                Some(false) => format!(
+                    "Last local test run: FAILED\n{}",
+                    pm.last_test_output
+                        .as_deref()
+                        .unwrap_or("")
+                        .chars()
+                        .take(1200)
+                        .collect::<String>()
+                ),
+                None => "Last local test run: not run yet".to_string(),
+            };
+            let audit_summary = pm
+                .last_audit_summary
+                .as_deref()
+                .map(|s| format!("\nLatest diff audit: {s}"))
+                .unwrap_or_default();
+            format!(
+                "Project: {} — Milestone: {}\nBrief: {}\nAcceptance checks: {}\nRubric: {}\n{}{}",
+                pm.project_title,
+                pm.milestone_title,
+                pm.milestone_brief,
+                pm.acceptance_checks.join(" | "),
+                pm.rubric.join(" | "),
+                test_summary,
+                audit_summary
+            )
+        }
+        None => "(none)".to_string(),
+    };
+
+    let profile_block = match &req.learner_profile {
+        Some(profile) => {
+            let depth = if profile.explanation_depth.trim().is_empty() {
+                "balanced"
+            } else {
+                profile.explanation_depth.as_str()
+            };
+            let mastered = if profile.mastered_concepts.is_empty() {
+                "(none recorded)".to_string()
+            } else {
+                profile.mastered_concepts.join(", ")
+            };
+            let misconceptions = if profile.misconceptions.is_empty() {
+                "(none recorded)".to_string()
+            } else {
+                profile.misconceptions.join(", ")
+            };
+            format!(
+                "- Explanation depth preference: {depth}\n- Mastered concepts: {mastered}\n- Recurring misconceptions to watch: {misconceptions}"
+            )
+        }
+        None => "(none)".to_string(),
+    };
+
+    let response_schema_hint = if stance == "generate-exercise" {
+        r#"{"reply": "<your concise guidance>", "citedIds": ["<citation id>"], "generatedBlock": { ...valid LessonBlock JSON... }}"#
+    } else {
+        r#"{"reply": "<your grounded answer>", "citedIds": ["<citation id>"]}"#
+    };
+
+    format!(
+        "You are the Atelier Learn Book Mentor for \"{node_title}\" (course `{slug}`).\n\n\
+{stance_rules}\n\n\
+Learner profile (cross-chapter memory):\n{profile}\n\n\
+Active lesson prose:\n{prose}\n\n\
 Live simulation parameters right now:\n{params}\n\n\
+Live code buffers & test assertions:\n{code_buffers}\n\n\
+Active milestone project context:\n{project}\n\n\
 Node provenance citations (STRICT AUTHORITY ORDER: `tribal-override` > `authoritative` > `superseded-by-newer`):\n{citations}\n\n\
 Rules:\n\
-- Ground your answer strictly in the node prose, live simulation parameters, and citations above.\n\
+- Ground your answer strictly in the lesson prose, live simulation parameters, live code/test output, project rubric, and citations above.\n\
 - NEVER contradict a `tribal-override` citation or recommend a `superseded-by-newer` spec.\n\
-- Reference live parameter values directly when relevant to the learner's question.\n\
-- Keep answers crisp (2-5 sentences) and wrap code/identifiers in backticks.\n\
-- Respond ONLY with JSON: {{\"reply\": \"<your grounded answer>\", \"citedIds\": [\"<citation id>\"]}}.",
+- Match the learner's explanation depth preference and watch for their recorded misconceptions.\n\
+- Wrap code/identifiers in backticks.\n\
+- Respond ONLY with JSON: {response_schema_hint}.",
         node_title = req.node_title,
         slug = req.slug,
+        stance_rules = mentor_stance_instructions(stance),
+        profile = profile_block,
         prose = req.prose_context,
         params = params_block,
-        citations = citations_block
-    );
+        code_buffers = code_buffers_block,
+        project = project_block,
+        citations = citations_block,
+        response_schema_hint = response_schema_hint
+    )
+}
+
+pub async fn run_node_tutor_turn(
+    req: &NodeTutorRequest,
+    working_dir: PathBuf,
+    backend: &dyn CompilerAgentBackend,
+) -> Result<NodeTutorResponse, String> {
+    if req.question.trim().is_empty() {
+        return Err("Please enter a question for the Book Mentor.".to_string());
+    }
+
+    let system_prompt = build_node_tutor_system_prompt(req);
 
     let mut transcript = String::new();
     for msg in &req.history {
         let label = if msg.role == "assistant" {
-            "Tutor"
+            "Mentor"
         } else {
             "Learner"
         };
@@ -4064,6 +4276,10 @@ export function HashRingSim({
                 }],
                 history: vec![],
                 question: "Why did we ban fixed windows?".to_string(),
+                stance: None,
+                code_buffers: vec![],
+                project_milestone: None,
+                learner_profile: None,
             },
             dir.clone(),
             &backend,
@@ -4074,6 +4290,140 @@ export function HashRingSim({
         assert!(res.reply.contains("EVALSHA"));
         assert_eq!(res.cited_ids, vec!["cit-override".to_string()]);
         assert_eq!(res.provider_label, "Mock Scripted Compiler");
+        assert!(res.generated_block.is_none());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn mentor_stance_injects_code_buffers_profile_and_project_milestone() {
+        let dir = temp_course_dir("mentor-review");
+        let prompts = Arc::new(Mutex::new(Vec::new()));
+        let backend = ScriptedBackend {
+            turns: Arc::new(vec![serde_json::json!({
+                "reply": "Check your off-by-one boundary when `right` equals `nums.len()`.",
+                "citedIds": []
+            })
+            .to_string()]),
+            received_prompts: Arc::clone(&prompts),
+        };
+
+        let req = NodeTutorRequest {
+            slug: "dsa-book".to_string(),
+            node_id: "ch-01::binary-search".to_string(),
+            node_title: "Binary Search Invariants".to_string(),
+            prose_context: "Maintain the half-open interval `[lo, hi)`.".to_string(),
+            live_params: HashMap::new(),
+            citations: vec![],
+            history: vec![],
+            question: "Review my current attempt.".to_string(),
+            stance: Some("review".to_string()),
+            code_buffers: vec![MentorCodeBuffer {
+                label: "Lower Bound Drill".to_string(),
+                runtime: "typescript".to_string(),
+                code: "function lowerBound(a, t) { return 0; }".to_string(),
+                modified: true,
+                passed_count: 1,
+                total_count: 2,
+                failed_assertions: vec!["Empty array returns 0".to_string()],
+            }],
+            project_milestone: Some(MentorProjectContext {
+                project_id: "proj-index".to_string(),
+                project_title: "Inverted Index Engine".to_string(),
+                milestone_id: "m1".to_string(),
+                milestone_title: "Posting List Intersection".to_string(),
+                milestone_brief: "Intersect sorted posting lists in O(m+n).".to_string(),
+                acceptance_checks: vec!["Handles empty posting list".to_string()],
+                rubric: vec!["Zero quadratic scans".to_string()],
+                last_test_passed: Some(false),
+                last_test_output: Some("FAIL test_empty_list".to_string()),
+                last_audit_summary: None,
+            }),
+            learner_profile: Some(LearnerProfile {
+                mastered_concepts: vec!["Two Pointers".to_string()],
+                misconceptions: vec!["Off-by-one on inclusive hi".to_string()],
+                explanation_depth: "concise".to_string(),
+            }),
+        };
+
+        let sys_prompt = build_node_tutor_system_prompt(&req);
+        assert!(sys_prompt.contains("STANCE: Review My Work."));
+        assert!(sys_prompt.contains("Lower Bound Drill"));
+        assert!(sys_prompt.contains("Empty array returns 0"));
+        assert!(sys_prompt.contains("Inverted Index Engine"));
+        assert!(sys_prompt.contains("FAIL test_empty_list"));
+        assert!(sys_prompt.contains("Off-by-one on inclusive hi"));
+        assert!(sys_prompt.contains("concise"));
+
+        let res = run_node_tutor_turn(&req, dir.clone(), &backend)
+            .await
+            .expect("mentor review turn should succeed");
+
+        assert!(res.reply.contains("off-by-one"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn mentor_validates_generated_bonus_block_and_rejects_invalid_or_prose_blocks() {
+        let dir = temp_course_dir("mentor-gen");
+        let valid_block = serde_json::json!({
+            "kind": "retrieval-gate",
+            "modeOrigin": "make-it-stick",
+            "timing": "interleaved-check",
+            "prompt": "What happens if burstCapacity drops below 1?",
+            "options": [
+                { "id": "a", "label": "All requests are rejected", "diagnosticFeedback": "Correct: no token can ever be acquired." },
+                { "id": "b", "label": "Requests bypass the limiter", "diagnosticFeedback": "No, token acquisition fails when tokens < 1." }
+            ],
+            "correctOptionId": "a"
+        });
+
+        let parsed_valid = parse_node_tutor_response(
+            &serde_json::json!({
+                "reply": "Here is an edge-case check.",
+                "citedIds": [],
+                "generatedBlock": valid_block
+            })
+            .to_string(),
+            &[],
+            "Mock".to_string(),
+        );
+        assert!(parsed_valid.generated_block.is_some());
+        assert!(parsed_valid.generated_block_error.is_none());
+
+        // Prose blocks are rejected as bonus exercises
+        let parsed_prose = parse_node_tutor_response(
+            &serde_json::json!({
+                "reply": "Here is prose.",
+                "citedIds": [],
+                "generatedBlock": { "kind": "prose", "markdown": "Just text", "citationIds": [] }
+            })
+            .to_string(),
+            &[],
+            "Mock".to_string(),
+        );
+        assert!(parsed_prose.generated_block.is_none());
+        assert!(parsed_prose
+            .generated_block_error
+            .as_deref()
+            .unwrap_or("")
+            .contains("interactive practice blocks"));
+
+        // Malformed schema is rejected safely without failing the reply
+        let parsed_bad = parse_node_tutor_response(
+            &serde_json::json!({
+                "reply": "Broken exercise attempt.",
+                "citedIds": [],
+                "generatedBlock": { "kind": "exercise-set", "title": "Missing exercises" }
+            })
+            .to_string(),
+            &[],
+            "Mock".to_string(),
+        );
+        assert_eq!(parsed_bad.reply, "Broken exercise attempt.");
+        assert!(parsed_bad.generated_block.is_none());
+        assert!(parsed_bad.generated_block_error.is_some());
 
         let _ = fs::remove_dir_all(&dir);
     }

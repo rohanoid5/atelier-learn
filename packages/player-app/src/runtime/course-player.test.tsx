@@ -20,8 +20,10 @@ import {
   importProgressBackupJson,
 } from "./progressBackup";
 import { normalizeGitHubRepoInput } from "../pages/new/NewCoursePage";
+import { validateBonusExerciseBlock } from "../pages/course/nodeTutor";
 import {
   completeNodeReview,
+  extractRecallChallenge,
   isReviewDue,
   scheduleNodeReview,
 } from "./spacedReview";
@@ -1018,12 +1020,17 @@ describe("Multi-Studio Course Runtime Player (/course/:slug)", () => {
     fireEvent.click(screen.getByRole("button", { name: /FP16 HNSW/i }));
     expect(screen.getByText(/MASTERY 01\/01/)).toBeInTheDocument();
 
-    // Clicking "Generate 1 more variation" opens the Tutor drawer pre-filled
+    // Clicking "Generate 1 more variation" opens the Mentor sidebar in Exercise stance pre-filled
     fireEvent.click(
       screen.getByRole("button", { name: "Generate 1 more variation" }),
     );
-    const tutorInput = await screen.findByLabelText("Ask about this node");
-    expect((tutorInput as HTMLInputElement).value).toContain("RRF Warmup");
+    const tutorInput = await screen.findByLabelText("Ask the Book Mentor");
+    expect((tutorInput as HTMLTextAreaElement).value).toContain("RRF Warmup");
+    expect(
+      within(screen.getByTestId("mentor-sidebar")).getByRole("button", {
+        name: "Exercise",
+      }),
+    ).toHaveAttribute("data-active", "true");
   });
 
   it("applies schema paramSpecs to inline scrubs, filters daily sessions, runs citation-grounded Node Tutor, and grades static Feynman concepts", async () => {
@@ -1088,10 +1095,10 @@ describe("Multi-Studio Course Runtime Player (/course/:slug)", () => {
         screen.getByRole("heading", { name: "ISR Quorum & Leader Failover" }),
       ).toBeInTheDocument();
 
-      // Switch back to All days and open Citation-Grounded Node Tutor
+      // Switch back to All days and open Persistent AI Book Mentor sidebar
       fireEvent.click(within(dayFilter).getByRole("button", { name: "All" }));
-      fireEvent.click(screen.getByRole("button", { name: "Ask Tutor" }));
-      const tutorDrawer = screen.getByTestId("node-tutor-drawer");
+      fireEvent.click(screen.getByTestId("mentor-toggle-btn"));
+      const tutorDrawer = screen.getByTestId("mentor-sidebar");
       expect(tutorDrawer).toHaveTextContent("OVR ACTIVE");
       fireEvent.click(
         within(tutorDrawer).getByRole("button", {
@@ -1166,5 +1173,148 @@ describe("Multi-Studio Course Runtime Player (/course/:slug)", () => {
     expect(
       roundTripped.courses["kafka-internals"]?.mastery["partitions-log"],
     ).toBe("mastered");
+  });
+
+  it("supports persistent AI Book Mentor hotkey, 4 stances, editable Mentor Memory, saved AI bonus exercises, Spaced Review, and Progress Backup round-trip", async () => {
+    // 1. Schema validation rejects invalid shapes and non-interactive block kinds
+    expect(
+      validateBonusExerciseBlock({
+        kind: "prose",
+        markdown: "Plain text",
+        citationIds: [],
+      }).ok,
+    ).toBe(false);
+    expect(
+      validateBonusExerciseBlock({
+        kind: "exercise-set",
+        title: "Missing exercises array",
+      }).ok,
+    ).toBe(false);
+
+    window.history.replaceState(null, "", "/course/kafka-internals");
+    render(<App />);
+
+    // 2. Toggle Mentor sidebar with global `M` hotkey
+    expect(screen.queryByTestId("mentor-sidebar")).not.toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "m" });
+    const mentor = screen.getByTestId("mentor-sidebar");
+    expect(mentor).toBeInTheDocument();
+
+    // Typing `m` inside an input inside Mentor must NOT close the sidebar
+    const input = within(mentor).getByLabelText("Ask the Book Mentor");
+    fireEvent.keyDown(input, { key: "m" });
+    expect(screen.getByTestId("mentor-sidebar")).toBeInTheDocument();
+
+    // 3. Edit Mentor Memory (learnerProfile: explanation depth, mastered concept, misconception)
+    fireEvent.click(within(mentor).getByTestId("mentor-memory-toggle"));
+    const memoryPanel = within(mentor).getByTestId("mentor-memory-panel");
+    fireEvent.click(within(memoryPanel).getByRole("button", { name: "Concise" }));
+    fireEvent.change(
+      within(memoryPanel).getByLabelText("Add mastered concept"),
+      { target: { value: "Append-only logs" } },
+    );
+    fireEvent.submit(
+      within(memoryPanel)
+        .getByLabelText("Add mastered concept")
+        .closest("form")!,
+    );
+    fireEvent.change(
+      within(memoryPanel).getByLabelText("Add recurring misconception"),
+      { target: { value: "Confusing partition count with replication factor" } },
+    );
+    fireEvent.submit(
+      within(memoryPanel)
+        .getByLabelText("Add recurring misconception")
+        .closest("form")!,
+    );
+    expect(memoryPanel).toHaveTextContent("Append-only logs");
+    expect(memoryPanel).toHaveTextContent(
+      "Confusing partition count with replication factor",
+    );
+
+    // 4. Test Socratic & Review stances
+    fireEvent.click(within(mentor).getByRole("button", { name: "Socratic" }));
+    fireEvent.click(
+      within(mentor).getByRole("button", { name: "Socratic check" }),
+    );
+    await waitFor(() =>
+      expect(mentor).toHaveTextContent(/Grounded Book Mentor · Socratic Mode/i),
+    );
+
+    // Run broken sandbox assertions first so Review stance sees failing assertions
+    const runButtons = screen.getAllByRole("button", { name: /Run Assertions/i });
+    fireEvent.click(runButtons[0]!);
+    await waitFor(() =>
+      expect(within(mentor).getByTestId("mentor-context-strip")).toHaveTextContent(
+        /CODE \d+ · \d+ FAIL/,
+      ),
+    );
+
+    fireEvent.click(within(mentor).getByRole("button", { name: "Review" }));
+    fireEvent.click(
+      within(mentor).getByRole("button", { name: "Review my code buffer" }),
+    );
+    await waitFor(() =>
+      expect(mentor).toHaveTextContent(/Grounded Book Mentor · Review Mode/i),
+    );
+    expect(mentor).toHaveTextContent(/Confusing partition count/i);
+
+    // 5. Generate Bonus Exercise, preview interactively, and Save to Lesson
+    fireEvent.click(within(mentor).getByRole("button", { name: "Exercise" }));
+    fireEvent.click(
+      within(mentor).getByRole("button", { name: "Edge-case check" }),
+    );
+    const preview = await within(mentor).findByTestId("mentor-bonus-preview");
+    expect(preview).toHaveTextContent(/PREVIEW · Retrieval Check/i);
+
+    const saveBtn = within(preview).getByTestId("mentor-save-bonus-btn");
+    fireEvent.click(saveBtn);
+    expect(saveBtn).toHaveTextContent("Saved to Lesson ✓");
+
+    // Inline AI PRACTICE block renders inside the lesson
+    const savedBlocks = await screen.findAllByTestId("saved-bonus-block");
+    expect(savedBlocks.length).toBe(1);
+    expect(savedBlocks[0]!).toHaveTextContent("AI PRACTICE");
+
+    // 6. Spaced Review includes the saved AI Practice bonus block
+    const bundle = await buildProgressBackupBundle(["kafka-internals"]);
+    const savedForNode =
+      bundle.courses["kafka-internals"]?.savedBonusBlocks["partitions-log"] ?? [];
+    expect(savedForNode).toHaveLength(1);
+    expect(
+      bundle.courses["kafka-internals"]?.learnerProfile.explanationDepth,
+    ).toBe("concise");
+    expect(
+      bundle.courses["kafka-internals"]?.learnerProfile.masteredConcepts,
+    ).toContain("Append-only logs");
+    expect(
+      bundle.courses["kafka-internals"]?.spacedReviews["partitions-log"],
+    ).toBeDefined();
+
+    const recallChallenge = extractRecallChallenge(
+      buildTestManifest(),
+      "partitions-log",
+      savedForNode,
+    );
+    expect(recallChallenge?.sourceLabel).toContain("AI Practice");
+
+    // 7. Progress Backup JSON round-trip preserves savedBonusBlocks & learnerProfile
+    window.localStorage.clear();
+    await importProgressBackupJson(JSON.stringify(bundle));
+    const restored = await buildProgressBackupBundle(["kafka-internals"]);
+    expect(
+      restored.courses["kafka-internals"]?.savedBonusBlocks["partitions-log"],
+    ).toHaveLength(1);
+    expect(
+      restored.courses["kafka-internals"]?.learnerProfile.misconceptions,
+    ).toContain("Confusing partition count with replication factor");
+
+    // 8. Removing the saved AI Practice block cleans it up from the lesson
+    fireEvent.click(
+      within(savedBlocks[0]!).getByRole("button", { name: /Remove saved AI practice/i }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("saved-bonus-block")).not.toBeInTheDocument(),
+    );
   });
 });

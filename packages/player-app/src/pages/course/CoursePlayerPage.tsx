@@ -26,6 +26,7 @@ import { CapstoneView } from "./CapstoneView";
 import { CourseToolbar } from "./CourseToolbar";
 import { BookPlayer } from "./BookPlayer";
 import { useLessonShellNodes } from "./lessonShellNodes";
+import { MentorSidebar } from "./MentorSidebar";
 import { useBook } from "./useBook";
 
 const GOAL_LABELS: Record<string, string> = {
@@ -47,6 +48,7 @@ function CoursePlayerShell({
     activeView,
     setActiveNodeId,
     setActiveView,
+    mentorOpen,
   } = useCourseRuntime();
 
   const shellNodes = useLessonShellNodes();
@@ -77,15 +79,6 @@ function CoursePlayerShell({
     </div>
   );
 
-  if (activeView === "capstone") {
-    return (
-      <div className="al-course-capstone-shell">
-        <CourseToolbar navigate={navigate} />
-        <CapstoneView />
-      </div>
-    );
-  }
-
   const shellProps = {
     courseTitle: manifest.request.topic,
     courseSubtitle,
@@ -97,13 +90,29 @@ function CoursePlayerShell({
     footerSlot,
   };
 
-  if (design === "instrument") {
-    return <InstrumentLayout {...shellProps} />;
-  }
-  if (design === "spatial") {
-    return <SpatialLayout {...shellProps} />;
-  }
-  return <EditorialLayout {...shellProps} />;
+  const mainContent =
+    activeView === "capstone" ? (
+      <div className="al-course-capstone-shell">
+        <CourseToolbar navigate={navigate} />
+        <CapstoneView />
+      </div>
+    ) : design === "instrument" ? (
+      <InstrumentLayout {...shellProps} />
+    ) : design === "spatial" ? (
+      <SpatialLayout {...shellProps} />
+    ) : (
+      <EditorialLayout {...shellProps} />
+    );
+
+  return (
+    <div
+      className="al-course-workspace"
+      data-mentor-open={mentorOpen ? "true" : "false"}
+    >
+      <div className="al-course-workspace__main">{mainContent}</div>
+      <MentorSidebar />
+    </div>
+  );
 }
 
 /** Opens a book when the course has book.json, and a single-manifest sprint otherwise. */

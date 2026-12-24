@@ -13,6 +13,7 @@ import type {
   DesignStudio,
   ExerciseItem,
   EstimatorInput,
+  LessonBlock,
   WidgetParamSpec,
 } from "@atelier/schema";
 import {
@@ -25,12 +26,15 @@ import {
   type RetrievalGateState,
 } from "@atelier/ui-primitives";
 import { readUrlStudioParam, useDesignSystem } from "../design-system";
+import type { MentorStance } from "../platform/provider";
 import { getCurrentSearchParams } from "../platform/router";
 import { getStorageAdapter } from "../platform/storage";
+import { validateBonusExerciseBlock } from "../pages/course/nodeTutor";
 import {
   createEmptyProjectWorkspaceState,
   type CalibrationProgress,
   type FeynmanBlockState,
+  type LearnerProfile,
   type NodeMasteryStatus,
   type PersistedCourseState,
   type ProjectWorkspaceState,
@@ -57,8 +61,39 @@ export interface StudioAdaptationSuggestion {
 
 export type ActiveCourseView = "nodes" | "capstone";
 
+export interface PendingMentorRequest {
+  prompt: string;
+  stance?: MentorStance;
+}
+
 export function makeBlockKey(nodeId: string, blockIndex: number): string {
   return `${nodeId}::${blockIndex}`;
+}
+
+export function makeBonusBlockKey(nodeId: string, bonusIndex: number): string {
+  return `${nodeId}::bonus::${bonusIndex}`;
+}
+
+function reindexBonusRecord<T>(
+  record: Record<string, T>,
+  nodeId: string,
+  removedIndex: number,
+  previousLength: number,
+): Record<string, T> {
+  let changed = false;
+  const next: Record<string, T> = { ...record };
+  for (let i = removedIndex; i < previousLength; i++) {
+    const curKey = makeBonusBlockKey(nodeId, i);
+    const nextKey = makeBonusBlockKey(nodeId, i + 1);
+    if (i < previousLength - 1 && nextKey in record) {
+      next[curKey] = record[nextKey]!;
+      changed = true;
+    } else if (curKey in next) {
+      delete next[curKey];
+      changed = true;
+    }
+  }
+  return changed ? next : record;
 }
 
 export function defaultFeynmanState(): FeynmanBlockState {
@@ -317,9 +352,18 @@ interface CourseRuntimeContextValue {
     blockKey: string,
     next: DesignDrillState,
   ) => void;
-  pendingTutorPrompt: string | null;
-  requestTutorPrompt: (prompt: string) => void;
+  pendingTutorPrompt: PendingMentorRequest | null;
+  requestTutorPrompt: (prompt: string, stance?: MentorStance) => void;
   clearTutorPrompt: () => void;
+  mentorOpen: boolean;
+  setMentorOpen: (open: boolean) => void;
+  toggleMentor: () => void;
+  updateLearnerProfile: (
+    updater: (prev: LearnerProfile) => LearnerProfile,
+  ) => void;
+  getSavedBonusBlocks: (nodeId: string) => LessonBlock[];
+  saveBonusBlock: (nodeId: string, block: LessonBlock) => boolean;
+  removeBonusBlock: (nodeId: string, bonusIndex: number) => void;
   getNodeMastery: (nodeId: string) => NodeMasteryStatus;
   toggleNodeMastered: (nodeId: string) => void;
   calibrationOpen: boolean;
@@ -407,9 +451,9 @@ export function CourseRuntimeProvider({
   const [suggestion, setSuggestion] = useState<StudioAdaptationSuggestion | null>(
     null,
   );
-  const [pendingTutorPrompt, setPendingTutorPrompt] = useState<string | null>(
-    null,
-  );
+  const [pendingTutorPrompt, setPendingTutorPrompt] =
+    useState<PendingMentorRequest | null>(null);
+  const [mentorOpen, setMentorOpen] = useState<boolean>(false);
   const dismissedActivitiesRef = useRef<Set<CourseActivitySignal>>(new Set());
 
   const nodeMap = useMemo(
@@ -895,13 +939,121 @@ export function CourseRuntimeProvider({
     [mutateState, withMasterySync],
   );
 
-  const requestTutorPrompt = useCallback((prompt: string) => {
-    setPendingTutorPrompt(prompt);
-  }, []);
+  const requestTutorPrompt = useCallback(
+    (prompt: string, stance?: MentorStance) => {
+      setPendingTutorPrompt({ prompt, stance });
+      setMentorOpen(true);
+    },
+    [],
+  );
 
   const clearTutorPrompt = useCallback(() => {
     setPendingTutorPrompt(null);
   }, []);
+
+  const toggleMentor = useCallback(() => {
+    setMentorOpen((prev) => !prev);
+  }, []);
+
+  const updateLearnerProfile = useCallback(
+    (updater: (prev: LearnerProfile) => LearnerProfile) => {
+      mutateState((prev) => {
+        const nextProfile = updater(prev.learnerProfile);
+        if (nextProfile === prev.learnerProfile) return prev;
+        return {
+          ...prev,
+          learnerProfile: nextProfile,
+        };
+      });
+    },
+    [mutateState],
+  );
+
+  const getSavedBonusBlocks = useCallback(
+    (nodeId: string): LessonBlock[] => state.savedBonusBlocks[nodeId] ?? [],
+    [state.savedBonusBlocks],
+  );
+
+  const saveBonusBlock = useCallback(
+    (nodeId: string, block: LessonBlock): boolean => {
+      const validated = validateBonusExerciseBlock(block);
+      if (!validated.ok) return false;
+      mutateState((prev) => {
+        const existing = prev.savedBonusBlocks[nodeId] ?? [];
+        const nextReviews = { ...prev.spacedReviews };
+        if (!nextReviews[nodeId]) {
+          nextReviews[nodeId] = scheduleNodeReview(nodeId);
+        }
+        return {
+          ...prev,
+          savedBonusBlocks: {
+            ...prev.savedBonusBlocks,
+            [nodeId]: [...existing, validated.block],
+          },
+          spacedReviews: nextReviews,
+        };
+      });
+      return true;
+    },
+    [mutateState],
+  );
+
+  const removeBonusBlock = useCallback(
+    (nodeId: string, bonusIndex: number) => {
+      mutateState((prev) => {
+        const existing = prev.savedBonusBlocks[nodeId] ?? [];
+        if (bonusIndex < 0 || bonusIndex >= existing.length) return prev;
+        const remaining = existing.filter((_, idx) => idx !== bonusIndex);
+        const nextSaved = { ...prev.savedBonusBlocks };
+        if (remaining.length === 0) {
+          delete nextSaved[nodeId];
+        } else {
+          nextSaved[nodeId] = remaining;
+        }
+        return {
+          ...prev,
+          savedBonusBlocks: nextSaved,
+          retrievalGates: reindexBonusRecord(
+            prev.retrievalGates,
+            nodeId,
+            bonusIndex,
+            existing.length,
+          ),
+          sandboxDrafts: reindexBonusRecord(
+            prev.sandboxDrafts,
+            nodeId,
+            bonusIndex,
+            existing.length,
+          ),
+          feynmanDrafts: reindexBonusRecord(
+            prev.feynmanDrafts,
+            nodeId,
+            bonusIndex,
+            existing.length,
+          ),
+          workedExampleSteps: reindexBonusRecord(
+            prev.workedExampleSteps,
+            nodeId,
+            bonusIndex,
+            existing.length,
+          ),
+          exerciseSets: reindexBonusRecord(
+            prev.exerciseSets,
+            nodeId,
+            bonusIndex,
+            existing.length,
+          ),
+          designDrills: reindexBonusRecord(
+            prev.designDrills,
+            nodeId,
+            bonusIndex,
+            existing.length,
+          ),
+        };
+      });
+    },
+    [mutateState],
+  );
 
   const getNodeMastery = useCallback(
     (nodeId: string): NodeMasteryStatus => {
@@ -1154,6 +1306,13 @@ export function CourseRuntimeProvider({
       pendingTutorPrompt,
       requestTutorPrompt,
       clearTutorPrompt,
+      mentorOpen,
+      setMentorOpen,
+      toggleMentor,
+      updateLearnerProfile,
+      getSavedBonusBlocks,
+      saveBonusBlock,
+      removeBonusBlock,
       getNodeMastery,
       toggleNodeMastered,
       calibrationOpen,
@@ -1195,14 +1354,18 @@ export function CourseRuntimeProvider({
       getProjectWorkspace,
       getRetrievalState,
       getSandboxState,
+      getSavedBonusBlocks,
       getWorkedExampleStep,
       manifest,
+      mentorOpen,
       pendingTutorPrompt,
       prunedCount,
       recordReviewOutcome,
+      removeBonusBlock,
       requestTutorPrompt,
       resetNodeParams,
       reviewQueue,
+      saveBonusBlock,
       setActiveNodeId,
       setAutoAdaptStudio,
       setCapstoneNotes,
@@ -1220,7 +1383,9 @@ export function CourseRuntimeProvider({
       submitCalibration,
       suggestion,
       toggleCapstoneRubric,
+      toggleMentor,
       toggleNodeMastered,
+      updateLearnerProfile,
       updateProjectWorkspace,
       visibleNodes,
     ],

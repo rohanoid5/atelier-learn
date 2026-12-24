@@ -75,6 +75,7 @@ export function ExerciseSetBlock({
       const title = problem.title ?? problem.id;
       requestTutorPrompt(
         `Generate 1 more ${problem.difficulty} ${problem.runtime} practice variation on "${title}" (${block.title}) with a fresh edge case, starter code, and 2 assertions.`,
+        "generate-exercise",
       );
     },
     [block.title, requestTutorPrompt],

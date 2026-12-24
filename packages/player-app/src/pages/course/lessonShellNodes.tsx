@@ -1,8 +1,13 @@
 import React, { useMemo } from "react";
+import type { LessonBlock } from "@atelier/schema";
 import { RetrievalGate } from "@atelier/ui-primitives";
 import { MODE_META } from "../../intake/modes";
 import type { EditorialFlowSegment, ShellNode } from "../../layouts";
-import { makeBlockKey, useCourseRuntime } from "../../runtime/CourseRuntimeContext";
+import {
+  makeBlockKey,
+  makeBonusBlockKey,
+  useCourseRuntime,
+} from "../../runtime/CourseRuntimeContext";
 import { DesignDrillBlock } from "./DesignDrillBlock";
 import { ExerciseSetBlock } from "./ExerciseSetBlock";
 import { FaultSandboxBlock } from "./FaultSandboxBlock";
@@ -20,6 +25,45 @@ export interface LessonShellOptions {
 
 const SPRINT_OPTIONS: LessonShellOptions = {};
 
+function BonusBlockFrame({
+  kindLabel,
+  onRemove,
+  children,
+}: {
+  kindLabel: string;
+  onRemove: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="al-bonus-block" data-testid="saved-bonus-block">
+      <div className="al-bonus-block__head">
+        <span className="al-bonus-block__badge">AI PRACTICE</span>
+        <span className="al-bonus-block__kind">{kindLabel}</span>
+        <button
+          type="button"
+          className="al-bonus-block__remove"
+          aria-label={`Remove saved AI practice ${kindLabel}`}
+          onClick={onRemove}
+        >
+          Remove
+        </button>
+      </div>
+      <div className="al-bonus-block__body">{children}</div>
+    </div>
+  );
+}
+
+const BONUS_KIND_LABELS: Record<LessonBlock["kind"], string> = {
+  prose: "Note",
+  "retrieval-gate": "Retrieval Check",
+  "interactive-widget": "Simulation",
+  "fault-sandbox": "Fault Sandbox",
+  "feynman-challenger": "Teach-Back",
+  "worked-example": "Worked Example",
+  "exercise-set": "Practice Variation",
+  "design-drill": "Design Drill",
+};
+
 /** Renders the open manifest's visible nodes into layout-agnostic slots. */
 export function useLessonShellNodes(
   options: LessonShellOptions = SPRINT_OPTIONS,
@@ -29,6 +73,8 @@ export function useLessonShellNodes(
     visibleNodes,
     getRetrievalState,
     setRetrievalState,
+    getSavedBonusBlocks,
+    removeBonusBlock,
     getNodeMastery,
     toggleNodeMastered,
   } = useCourseRuntime();
@@ -186,6 +232,107 @@ export function useLessonShellNodes(
         }
       });
 
+      const savedBonus = plannedView ? [] : getSavedBonusBlocks(node.id);
+      savedBonus.forEach((block, bonusIdx) => {
+        const blockKey = makeBonusBlockKey(node.id, bonusIdx);
+        const kindLabel = BONUS_KIND_LABELS[block.kind] ?? "Practice";
+        const onRemove = () => removeBonusBlock(node.id, bonusIdx);
+        if (block.kind === "retrieval-gate") {
+          pushNarrative(
+            <BonusBlockFrame
+              key={blockKey}
+              kindLabel={kindLabel}
+              onRemove={onRemove}
+            >
+              <RetrievalGate
+                timing={block.timing}
+                prompt={block.prompt}
+                options={block.options}
+                correctOptionId={block.correctOptionId}
+                state={getRetrievalState(blockKey)}
+                onStateChange={(next) =>
+                  setRetrievalState(node.id, blockKey, next)
+                }
+              />
+            </BonusBlockFrame>,
+          );
+        } else if (block.kind === "feynman-challenger") {
+          pushNarrative(
+            <BonusBlockFrame
+              key={blockKey}
+              kindLabel={kindLabel}
+              onRemove={onRemove}
+            >
+              <FeynmanChallengerBlock
+                nodeId={node.id}
+                blockKey={blockKey}
+                block={block}
+              />
+            </BonusBlockFrame>,
+          );
+        } else if (block.kind === "fault-sandbox") {
+          pushStage(
+            blockKey,
+            <BonusBlockFrame
+              key={blockKey}
+              kindLabel={kindLabel}
+              onRemove={onRemove}
+            >
+              <FaultSandboxBlock
+                nodeId={node.id}
+                blockKey={blockKey}
+                block={block}
+              />
+            </BonusBlockFrame>,
+          );
+        } else if (block.kind === "worked-example") {
+          pushStage(
+            blockKey,
+            <BonusBlockFrame
+              key={blockKey}
+              kindLabel={kindLabel}
+              onRemove={onRemove}
+            >
+              <WorkedExampleBlock
+                nodeId={node.id}
+                blockKey={blockKey}
+                block={block}
+              />
+            </BonusBlockFrame>,
+          );
+        } else if (block.kind === "exercise-set") {
+          pushStage(
+            blockKey,
+            <BonusBlockFrame
+              key={blockKey}
+              kindLabel={kindLabel}
+              onRemove={onRemove}
+            >
+              <ExerciseSetBlock
+                nodeId={node.id}
+                blockKey={blockKey}
+                block={block}
+              />
+            </BonusBlockFrame>,
+          );
+        } else if (block.kind === "design-drill") {
+          pushStage(
+            blockKey,
+            <BonusBlockFrame
+              key={blockKey}
+              kindLabel={kindLabel}
+              onRemove={onRemove}
+            >
+              <DesignDrillBlock
+                nodeId={node.id}
+                blockKey={blockKey}
+                block={block}
+              />
+            </BonusBlockFrame>,
+          );
+        }
+      });
+
       const unmetPrereqs = node.prerequisites.filter((prereqId) => {
         const s = getNodeMastery(prereqId);
         return s !== "mastered" && s !== "pre-mastered";
@@ -282,8 +429,10 @@ export function useLessonShellNodes(
     citationNumberById,
     getNodeMastery,
     getRetrievalState,
+    getSavedBonusBlocks,
     nodeTitleById,
     options,
+    removeBonusBlock,
     setRetrievalState,
     toggleNodeMastered,
     visibleNodes,

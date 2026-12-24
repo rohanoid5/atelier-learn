@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { LessonBlock } from "@atelier/schema";
 import { isDesktopRuntime } from "./runtime";
 import type { TauriInvokeFn } from "./compiler";
 
@@ -175,6 +176,41 @@ export interface FeynmanTurnResponse {
   masteryReady: boolean;
 }
 
+export type MentorStance =
+  | "socratic"
+  | "explain"
+  | "review"
+  | "generate-exercise";
+
+export interface MentorCodeBuffer {
+  label: string;
+  runtime: string;
+  code: string;
+  modified: boolean;
+  passedCount: number;
+  totalCount: number;
+  failedAssertions: string[];
+}
+
+export interface MentorProjectContext {
+  projectId: string;
+  projectTitle: string;
+  milestoneId: string;
+  milestoneTitle: string;
+  milestoneBrief: string;
+  acceptanceChecks: string[];
+  rubric: string[];
+  lastTestPassed?: boolean;
+  lastTestOutput?: string;
+  lastAuditSummary?: string;
+}
+
+export interface MentorLearnerProfile {
+  masteredConcepts: string[];
+  misconceptions: string[];
+  explanationDepth: "concise" | "balanced" | "in-depth";
+}
+
 export interface NodeTutorCitation {
   id: string;
   sourceType: string;
@@ -193,12 +229,18 @@ export interface NodeTutorRequest {
   citations: NodeTutorCitation[];
   history: FeynmanChatMessage[];
   question: string;
+  stance?: MentorStance;
+  codeBuffers?: MentorCodeBuffer[];
+  projectMilestone?: MentorProjectContext;
+  learnerProfile?: MentorLearnerProfile;
 }
 
 export interface NodeTutorResponse {
   reply: string;
   citedIds: string[];
   providerLabel: string;
+  generatedBlock?: LessonBlock;
+  generatedBlockError?: string;
 }
 
 export const BYOK_PROVIDER_DEFAULTS: Record<
