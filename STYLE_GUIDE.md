@@ -109,13 +109,13 @@ Atelier Learn enforces a strict boundary between **App Management Screens** and 
 
 ## 6. Component & Simulation Craft Rules
 
-1. **Compose `@atelier/ui-primitives`:** All course widgets (`courses/<slug>/widgets/*.tsx`) and new lesson blocks must compose `SimulationFrame`, `ParameterBar`, `ScrubbableNumber`, `ProvenancePopover`, `RetrievalGate`, `FaultSandbox`, and `CodeSnippet`.
+1. **Compose `@atelier/ui-primitives`:** All course widgets (`courses/<slug>/widgets/*.tsx` and `courses/<slug>/chapters/<chapterId>/widgets/*.tsx`) and new lesson blocks must compose `SimulationFrame`, `ParameterBar`, `ScrubbableNumber`, `ProvenancePopover`, `RetrievalGate`, `FaultSandbox`, `CodeSnippet`, `WorkedExampleStepper`, `ExerciseSet`, and `DesignDrill`.
 2. **Inline Scrubs Stay Synchronized:** Always declare `paramSpecs` (`min`, `max`, `step`, `precision`, `label`) on `interactive-widget` blocks so inline `{{scrub:param}}` prose controls share exact widget domain bounds.
 3. **Tokenized SVG & Canvas:** Every SVG stroke, fill, gridline, and label inside a visualizer must reference CSS custom properties (`var(--ink-primary)`, `var(--accent-interactive)`, `var(--surface-stage)`, `var(--syntax-*)`). Never hardcode colors.
 4. **Syntax-Highlighted Code Everywhere:** Never render raw unhighlighted `<pre>` or monochrome SVG code `<text>`. Use `<CodeSnippet>` or `tokenizeCodeLines` + `SYNTAX_TOKEN_VAR`.
 5. **Motion & Responsiveness:** Use `--transition-fast` (`120ms cubic-bezier(0.2, 0, 0, 1)`) for hover/active feedback. Direct-manipulation scrubbing must update geometry synchronously on the same frame with zero "Recalculate" button.
 6. **Keyboard & Accessibility:**
-   - Never fire global hotkeys (`1`, `2`, `3`, `D`, `J`, `K`, `[`) when focus is inside an `<input>`, `<textarea>`, `<select>`, or `contentEditable` element (`isEditableTarget`).
+   - Never fire global hotkeys (`1`, `2`, `3`, `D`, `M`, `J`, `K`, `[`) when focus is inside an `<input>`, `<textarea>`, `<select>`, or `contentEditable` element (`isEditableTarget`).
    - Every interactive control requires a visible `:focus-visible` ring (`2px solid var(--accent-interactive)`), proper `aria-label` / `aria-pressed` / `aria-expanded`, and sufficient contrast in both Light and Dark modes.
 
 ---

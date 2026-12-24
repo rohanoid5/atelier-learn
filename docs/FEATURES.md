@@ -18,15 +18,16 @@ This document is the complete capability catalog for Atelier Learn, organized by
   - Supports **GitHub Copilot** (SDK stdio + OAuth), local CLI agents (**Claude Code**, **OpenCode**, **Codex**), and **BYOK** HTTP providers (**Anthropic**, **OpenAI**, **Gemini / OpenAI-compatible**, **Local Ollama**).
   - Live dynamic model catalog fetching, OS Keychain credential storage (`com.atelier.learn`), structured 6-phase compile telemetry (`DiscoveringSources → ReconcilingStaleness → PlanningDAG → SynthesizingWidgets → ValidatingArtifacts → Completed`), up to 3 automatic self-healing repair turns on schema/Oxc diagnostics, cancellation, and a floating background compile pill across routes.
 
-### Interactive Books
+### Interactive Books (`format: "book"`)
 
-For topics that take 1–12 weeks, choose **Interactive Book** in `/new`:
+For multi-week tracks up to **12 weeks (`84` days)** (System Design, Data Structures & Algorithms, Production LLMs & RAG, etc.), choose **Interactive Book** in `/new`:
 
-1. **Syllabus first.** The compiler drafts `book.json`, an outline of chapters, lessons, and milestone projects. You can also start from a blank outline. Edit anything before lessons are written.
-2. **One chapter at a time.** Chapter 1 compiles when you save. Compile each later chapter when you reach it, or accept the offer to compile it in the background once you reach 70% mastery. Each one adapts to your results so far.
-3. **Book navigation in every studio.** Editorial shows one lesson per page beside a contents sidebar, Instrument adds a chapter tree with an **Unsolved / Weak Spots** filter, and Spatial starts from a map of chapters.
+1. **2-Step Syllabus-First Blueprint (`book.json`):** Step 1 drafts an editable `book.json` outline (or starts from a blank outline without an AI provider) containing chapters, lesson outlines, planned visualizers, per-chapter local sources, and inline multi-milestone projects. Reorder, rename, prune, or expand anything before compiling lessons; unsaved syllabus edits auto-persist locally.
+2. **Just-In-Time (JIT) Adaptive Chapter Compilation:** Saving approves and compiles **Chapter 1** into `courses/<slug>/chapters/<chapterId>/manifest.json` + chapter-scoped `widgets/*.tsx`. Compile **Chapters 2..N** on demand—or accept the automatic background pre-compile offer when Chapter $N-1$ reaches ≥70% mastery—with your cross-chapter `learnerProfile` (mastered concepts, weak spots, recurring misconceptions, explanation depth) injected into each chapter's compiler prompt.
+3. **Book-Scale Navigation Across All 3 Workshop Layouts:** Editorial renders a collapsible Book TOC (Chapters → Lessons → Projects) with single-lesson pagination; Instrument provides a collapsible Chapter → Lesson tree with an **Unsolved / Weak Spots** filter; Spatial provides 2-level semantic zoom from a Macro **Book DAG** (Chapters + Projects with mastery bars) into each Chapter's **Lesson DAG** with breadcrumb navigation.
+4. **Full Project & Export Support:** Inline multi-milestone projects support confined local-workspace binding, allowlisted test execution, and read-only `git diff` AI rubric audits; books also export cleanly as Static Team Academy websites and `.atelier` portable archives.
 
-In Desktop Studio compilation runs in the app. On the Vite dev server, the app saves the inputs and gives you a command for your coding agent, then opens the chapter when the files appear. Projects are read-only briefs for now, and books cannot yet be exported as static sites or `.atelier` archives.
+In Desktop Studio compilation runs inside the app via `compile_book_blueprint` / `compile_book_chapter` with self-healing `serde` + `oxc` validation. On the Vite dev server, the bridge stages inputs and provides a ready-to-run coding-agent command, then live-reloads the chapter as soon as files appear on disk.
 
 ---
 
@@ -64,31 +65,36 @@ Each course concludes with a **Capstone Rubric** view (`CapstoneView`) featuring
 
 ---
 
-## 04 · Interactive Simulations & Real In-Browser Fault Sandboxes
+## 04 · Interactive Simulations, Book Primitives & In-Browser Execution
 
 - **Synchronized Inline Scrubs (`paramSpecs`):**
   - `interactive-widget` blocks declare optional `paramSpecs` (`min`, `max`, `step`, `unit`, `label`, `precision`) so inline `{{scrub:param}}` controls inside prose and code expressions share exact widget domain bounds and clamping.
 - **Bespoke TSX Visualizers (`@atelier/ui-primitives`):**
   - Composed from `SimulationFrame`, `ParameterBar`, `ScrubbableNumber`, `CodeSnippet`, and token-driven SVG/Canvas graphics (`var(--ink-primary)`, `var(--accent-interactive)`, `tabular-nums`) that restyle instantaneously across all 3 studios and light/dark modes.
-  - Compiled on the fly in Rust via **Oxc** (`oxc_parser` + `oxc_transformer`) in Desktop Studio and Static Exports, with a strict ESM import allowlist (`react`, `react/jsx-runtime`, `@atelier/ui-primitives`).
-- **Real In-Browser `FaultSandbox` Execution Engine:**
-  - Supports `typescript`, `json-payload`, `sql`, and `python-pyodide` declarations with zero external runtime bundle bloat:
+  - Compiled on the fly in Rust via **Oxc** (`oxc_parser` + `oxc_transformer`) in Desktop Studio and Static Exports (for both sprint `widgets/*.tsx` and book `chapters/<chapterId>/widgets/*.tsx`), with a strict ESM import allowlist (`react`, `react/jsx-runtime`, `@atelier/ui-primitives`).
+- **Interactive Book Lesson Primitives (`packages/ui-primitives`):**
+  - **`WorkedExampleStepper` (`worked-example`):** Interactive `Step 1 / N` walkthrough synchronizing prose explanations, syntax-highlighted `CodeSnippet` (`highlightLines` + inline `annotations`), and a tabular state/trace table (pointers, heap, DP matrix, BM25/RRF scores, or hop traces) with mutated-cell diff highlights and keyboard `←`/`→`/`Home`/`End` stepping. Adapts side-by-side in Editorial breakouts and stacks cleanly in Instrument/Spatial sheets.
+  - **`ExerciseSet` (`exercise-set`):** Tabbed graduated practice bank (`Warmup`, `Core`, `Edge Case`, `Interview Twist`) supporting visible + hidden test suites, time/space `complexityHint` callouts, 3-rung hint ladders, per-problem completion pills, gated reference diffs, and a **"Generate 1 more variation"** hook into the AI Book Mentor.
+  - **`DesignDrill` (`design-drill`):** Combines scrubbable back-of-the-envelope capacity/cost estimation (powered by a zero-dependency recursive-descent safe arithmetic parser in `estimatorMath.ts` supporting chained formulas and live tabular `minExpected`/`maxExpected` sanity bounds) with architecture decision cards revealing trade-offs, failure modes, latency/cost impacts, and rubric rationales.
+- **Real In-Browser Execution (`FaultSandbox` & `ExerciseSet`):**
+  - Supports `typescript`, `python-pyodide`, `json-payload`, and `sql` runtimes with zero bundle bloat for non-Python courses:
     - **`json-field`**: Dot-path assertions (`eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `includes`, `matches`, `exists`) against parsed JSON payloads.
     - **`code-pattern`**: Comment-stripped structural regex assertions (including `negate: true` to confirm fault patterns like `Date.now()` are removed).
     - **`ts-eval`**: Zero-dependency TypeScript type-stripping + async behavioral tests executed with shadowed browser globals (`window`, `document`, `fetch`, `localStorage`, `sessionStorage`, `indexedDB`, `globalThis`) and a 2-second timeout.
-  - Includes syntax-highlighted line-numbered editor (`Tab` indent, `Cmd/Ctrl+Enter` run), **Wrap / Unwrap** toggle, **Copy** / **Reset**, 3-rung **Hint Ladder** (`01 SYMPTOM`, `02 INVARIANT`, `03 FIX`), and a gated **Compare Reference Fix** line diff (unlocked after passing or revealing all hints) with one-click **Apply Reference Fix**.
+    - **`py-eval` (Lazy Pyodide WASM Web Worker):** Loads Pyodide inside an isolated Web Worker *only* when a `python-pyodide` exercise runs (3.26 kB worker chunk, optional `VITE_PYODIDE_INDEX_URL` override), batching visible + hidden assertions in a single round-trip with timeout guards and hung-worker termination/respawn.
+  - Includes syntax-highlighted line-numbered editor (`Tab` indent, `Cmd/Ctrl+Enter` run), **Wrap / Unwrap** toggle, **Copy** / **Reset**, 3-rung **Hint Ladder** (`01 SYMPTOM`, `02 INVARIANT`, `03 FIX`), and a gated **Compare Reference Fix** line diff (`diff.ts`, unlocked after passing or revealing all hints) with one-click **Apply Reference Fix**.
 
 ---
 
-## 05 · Three Live-Switchable Design Systems
+## 05 · Unified Brand & Three Workshop Layout Modes
 
-Switch studios or light/dark theme at any time from the unified 44px sticky top bar without losing live simulation parameters, quiz answers, sandbox code drafts, or Feynman transcripts.
+Non-studio routes (`/`, `/new`, `/settings`) share one calm **Warm Archival Atelier** App Shell without layout-mode switching. Inside Workshops (`/course/:slug`, `/kitchen-sink`), switch spatial ergonomics or light/dark theme at any time from the 44px sticky top bar without losing live simulation parameters, quiz answers, sandbox/exercise code drafts, design-drill estimates, or Mentor transcripts.
 
 | Studio | Layout & Ergonomics | Best For |
 |---|---|---|
-| **Editorial Lab** (`editorial`) | 680px serif reading column, 1100px frameless simulation breakouts, right-margin provenance sidenotes, inline module table of contents. | First-principles theory, math/stats intuition, RFCs & papers. |
-| **Precision Instrument** (`instrument`) | Collapsible 240px command rail, 1px hairline split workbench (Specification & Prose beside Live Instrument Stage), `Cmd+K` jump palette, `J`/`K` stepping. | On-call readiness, fault-injection debugging, config drills. |
-| **Spatial Studio** (`spatial`) | Infinite pan-and-zoom dot-grid DAG canvas, mastery-accented prerequisite cards (status dot + readiness count + `[OVR]` badges), text search & filter chips (`All`, `D1..DN`, `Pending`, `Mastered`, `OVR`), persisted node dragging with `Reset layout`, and a 1:1-scale docked right-hand architectural sheet. | Distributed systems, multi-repo onboarding, prerequisite mapping. |
+| **Editorial Lab** (`editorial`) | 680px serif reading column, 1080px frameless simulation breakouts, right-margin provenance sidenotes; for Books, collapsible TOC + single-lesson pagination (`← Prev` / `Next →`). | First-principles theory, math/stats intuition, worked examples, RFCs & papers. |
+| **Precision Instrument** (`instrument`) | Collapsible 240px command rail (or Chapter → Lesson tree + **Unsolved / Weak Spots** filter for Books), 1px hairline split workbench (Prose beside Live Stage), `Cmd+K` jump palette, `J`/`K` stepping. | On-call readiness, fault-injection debugging, coding & config drills. |
+| **Spatial Studio** (`spatial`) | Infinite pan-and-zoom dot-grid DAG canvas (with 2-level semantic zoom from Macro **Book DAG** → Chapter **Lesson DAG** + breadcrumb), mastery/prerequisite cards (`[OVR]` badges), text search & filter chips (`All`, `D1..DN`, `Pending`, `Mastered`, `OVR`), persisted node dragging with `Reset layout`, and a 1:1-scale docked right-hand architectural sheet. | Distributed systems, multi-week book roadmaps, prerequisite mapping. |
 
 - **Contextual Auto-Adapt:** Optional studio guide setting (`Pros/Cons` popover) offers non-intrusive one-click jumps to Precision Instrument when focusing a Fault Sandbox or Spatial Studio when opening the Prerequisite Map.
 
@@ -96,37 +102,59 @@ Switch studios or light/dark theme at any time from the unified 44px sticky top 
 
 | Key | Action | Scope |
 |---|---|---|
-| `1` / `2` / `3` | Switch to Editorial / Instrument / Spatial studio | Global (disabled while typing in inputs/editors) |
-| `D` | Toggle Light / Dark mode | Global |
+| `1` / `2` / `3` | Switch to Editorial / Instrument / Spatial layout | Workshop routes (disabled in editable fields) |
+| `D` | Toggle Light / Dark mode | Global (disabled in editable fields) |
+| `M` | Toggle persistent right-hand AI Book Mentor sidebar | Workshop routes (disabled in editable fields) |
 | `J` / `K` | Next / Previous concept node (or intake section) | Precision Instrument |
 | `[` | Collapse / Expand left command rail | Precision Instrument |
 | `Cmd+K` / `Ctrl+K` | Open Node Command Palette | Precision Instrument |
-| `Esc` | Close active modal, palette, popover, or Spatial sheet | Global |
-| `Cmd+Enter` / `Ctrl+Enter` | Run Fault Sandbox assertions | Inside `FaultSandbox` editor |
+| `←` / `→` / `Home` / `End` | Step through `WorkedExampleStepper` frames | Focused `WorkedExampleStepper` |
+| `Esc` | Close active modal, palette, popover, Mentor overlay, or Spatial sheet | Global |
+| `Cmd+Enter` / `Ctrl+Enter` | Run `FaultSandbox` or `ExerciseSet` assertions | Inside code editors |
 
 ---
 
-## 06 · Daily Study Loop, Active-Recall Spaced Review & Node Tutor
+## 06 · Daily Study Loop, Active-Recall Spaced Review & Persistent AI Book Mentor
 
 - **Daily Session Focus Mode & Study Timer:**
-  - Filter any multi-day course by `All | D1 | D2 | D3` in the course toolbar (showing total planned minutes for the focused day).
+  - Filter any multi-day course or chapter by `All | D1 | D2 | D3` in the toolbar (showing total planned minutes for the focused day).
   - Unobtrusive tabular session clock (`▶ 00:00 / 45m`, Pause, `↺` Reset) paced against `request.timeBudget.minutesPerDay`.
 - **Home "Up Next" Study Continuation Card:**
   - Automatically surfaces the next unmastered daily session across your library with node count, remaining minutes vs. daily budget, and a `?day=<n>&node=<id>` deep-link.
 - **3 / 7 / 21-Day Active-Recall Spaced Review:**
   - Mastering or pre-mastering a node automatically enqueues a 3-day → 7-day → 21-day → Graduated review cycle.
-  - **Inline Recall Checks:** Clicking **Recall Check** (or jumping from Home via `?review=<nodeId>`) runs a real active-recall prompt derived from the node's interleaved check, retrieval gate, calibration question, or teach-back/sandbox checkpoints before advancing or resetting the interval.
+  - **Inline Recall Checks:** Clicking **Recall Check** (or jumping from Home via `?review=<nodeId>`) runs a real active-recall prompt prioritizing saved `AI PRACTICE` bonus exercises and node retrieval gates, calibration questions, or teach-back/sandbox checkpoints before advancing or resetting the interval.
   - **Global Home Inbox:** Cross-course **"3 / 7 / 21-Day Active Recall Inbox"** surfaces due and upcoming reviews directly on `/`.
-- **Citation-Grounded "Ask Tutor" Drawer:**
-  - Displays active source count (`OVR ACTIVE`) and live simulation parameter values, with quick prompts (*Check source overrides*, *Explain live sim state*) and freeform Q&A.
-  - On Desktop Studio, calls `ask_node_tutor` with strict authority ordering (`tribal-override > authoritative > superseded-by-newer`). On Web / Static Player (or offline fallback), runs a deterministic citation-grounded local index so answers never hallucinate past an override.
+- **Persistent Collapsible AI Book Mentor (`M` hotkey):**
+  - Docks sticky at `380px` on desktop (`>= 1080px`) across Sprints, Book lessons, capstones, and milestone projects across Editorial, Instrument, and Spatial (never overlapping canvases or clipping mobile viewports; switches to a full-height `100dvh` overlay drawer below `1080px`).
+  - **Live Context Bridge:** Automatically attaches active lesson prose, `[OVR]`/`[STALE]` provenance citations, live simulation parameters, current code buffers and latest failing assertions (across both authored blocks and saved bonus blocks), active project milestone test/audit state, and cross-chapter `learnerProfile`.
+  - **4 Pedagogical Stances:** Switch explicitly between **Socratic Guide**, **Explain / Analogize**, **Review My Work**, and **Generate Bonus Exercise**.
+  - **Transparent Mentor Memory (`learnerProfile`):** Learner-editable panel tracking preferred explanation depth (`concise`, `balanced`, `in-depth`), mastered concepts, and recurring misconceptions—persisted across chapters (SQLite `0002_books.sql` on Desktop, IndexedDB/`localStorage` on Web) and injected into future JIT chapter compiles.
+  - **Save Generated Bonus Exercises (`AI PRACTICE`):** Generated exercises are validated against `LessonBlockSchema` in both Rust (`validate_generated_bonus_block`) and TypeScript (`validateBonusExerciseBlock`, rejecting `prose`/`interactive-widget`), previewed interactively inside the Mentor sidebar, and saved directly into the lesson (`savedBonusBlocks`) with an `AI PRACTICE` badge, clean removal/state reindexing, Spaced Review integration, and Progress Backup JSON inclusion.
+  - On Desktop Studio, calls `ask_node_tutor` with strict citation authority ordering (`tribal-override > authoritative > superseded-by-newer`). On Web / Static Player (or offline fallback), runs a deterministic citation-grounded local Mentor so answers never hallucinate past an override.
 - **Feynman Teach-Back Challenger:**
   - Live multi-turn Socratic dialogue on Desktop Studio (`send_feynman_turn`) with automatic rubric coverage tracking.
   - Enhanced Static Socratic Self-Check on Web / Static Player with stemmed concept detection (`DETECTED` / `PARTIAL` / `MISSING`), targeted follow-up hints linked to edge-case probes, and one-click **Check detected**.
 
 ---
 
-## 07 · Living Courses: Source Freshness & Library Management
+## 07 · Multi-Milestone Capstone Projects & Local Workspace Integration
+
+- **Multi-Project Book Hub (`?view=projects`):**
+  - Books support 1..N inline capstone projects (`book.json` `projects[]`) with chapter-based unlock indicators (`unlocksAfterChapterId`), viewable anytime via the toolbar `Projects (X/Y)` trigger, Editorial Book TOC, Instrument tree, or Spatial Book DAG.
+  - Each project contains 3–5 structured milestones with briefs, acceptance check lists, rubric checklists, and persisted architecture notes (`projectWorkspaces`, SQLite migration `0003_project_workspaces.sql`).
+- **Interactive Milestone Workspace (`ProjectWorkspaceView`):**
+  - Splits into `ProjectBriefPane` (narrative) and `ProjectWorkspaceStage` (interactive workspace controls, test output, diff audit) adapting cleanly across Editorial breakouts, Instrument split panes, and Spatial docked sheets.
+- **Confined Local Workspace Binding & Starter Scaffolding:**
+  - Bind a milestone project to a real local directory or git repository—or scaffold starter files non-destructively (never overwriting existing learner files unless explicitly requested) for `pytest`, `vitest`, `cargo-test`, `go-test`, or `npm-test`.
+- **Strictly Allowlisted Streaming Test Runner:**
+  - Runs only allowlisted test commands (`pytest`, `vitest`, `cargo test`, `go test`, `npm test`) confined to the bound directory with zero shell interpolation (`shell: false` in Node, direct argv in Rust), streaming live pass/fail output into milestone status.
+- **Read-Only `git diff` AI Milestone Audit:**
+  - Collects a strictly read-only, 24 KB-capped `git diff` / changed source snapshot from the bound workspace and returns structured rubric, complexity, and edge-case feedback (live AI via `run_project_milestone_audit` in Desktop Studio, deterministic local rubric audit in Vite Dev / offline mode).
+
+---
+
+## 08 · Living Courses: Source Freshness & Library Management
 
 - **Source Freshness & Drift Detection (`Freshness` drawer):**
   - Audits citation ages, highlights `SUPERSEDED`, `OVR ACTIVE`, and `AGING` (`> 180d`) citations, and scans configured `localPaths` for files modified after `manifest.compiledAt`.
@@ -136,32 +164,37 @@ Switch studios or light/dark theme at any time from the unified 44px sticky top 
 
 ---
 
-## 08 · Sharing, Archives & Team Academy Distribution
+## 09 · Sharing, Archives & Team Academy Distribution
 
-- **Editable `.atelier` Course Archives (Desktop Studio):**
-  - Zip-slip-safe export and import of complete courses (`request.json`, `manifest.json`, `widgets/*.tsx`) with overwrite conflict handling.
+- **Editable `.atelier` Course & Book Archives (Desktop Studio):**
+  - Zip-slip-safe export and import of both Study Sprints (`request.json`, `manifest.json`, `widgets/*.tsx`) and Multi-Chapter Interactive Books (`request.json`, `book.json`, `chapters/*/manifest.json`, `chapters/*/widgets/*.tsx`) with full schema + `oxc` widget validation before extraction and overwrite conflict handling.
 - **Zero-Node Rust Static Website Exporter (Desktop Studio):**
-  - Compiles one course into a standalone tutorial or multiple courses into a searchable **Static Academy Portal** with visitor IndexedDB progress tracking and zero authoring/settings routes.
-  - Optional **Sanitize Private URIs** toggle strips internal Confluence/Jira/Slack/private URLs before publishing.
+  - Compiles any combination of Study Sprints and Multi-Chapter Interactive Books into a standalone tutorial (1 item) or searchable **Static Academy Portal** (2+ items, displaying `Book` badges, compiled/total chapter counts, lesson counts, and project counts) with visitor IndexedDB progress tracking and zero authoring/settings routes.
+  - Bundles `book.json` (with inline `projects[]`), compiled `chapters/*/manifest.json`, and `oxc`-transpiled `chapters/*/widgets/*.js` automatically.
+  - Optional **Sanitize Private URIs** toggle strips internal Confluence/Jira/Slack/private URLs across both sprint and chapter manifests before publishing.
   - **One-Click Deployment Presets:**
     - **GitHub Pages:** `.nojekyll` + `DEPLOY.md`
-    - **Netlify:** `_redirects` + `_headers` (`no-store` for manifests) + `DEPLOY.md`
+    - **Netlify:** `_redirects` + `_headers` (`no-store` for root, course, and chapter manifests) + `DEPLOY.md`
     - **Internal Wiki / S3 / Nginx:** Subpath-safe relative ESM bundle + `DEPLOY.md`
   - Built-in pure-Rust localhost static preview server (`start_static_preview_server`) for instant verification before publishing.
 - **Portable Progress JSON Backup / Restore:**
-  - Export and restore cross-course mastery, spaced-review schedules, sandbox drafts, Feynman rubrics, and capstone notes as a versioned JSON file on both Authoring Studio (`/`) and exported Static Academies.
+  - Export and restore cross-course mastery, spaced-review schedules, sandbox/exercise drafts, Feynman rubrics, capstone notes, `learnerProfile`, `savedBonusBlocks` (`AI PRACTICE`), and `projectWorkspaces` as a versioned JSON file on both Authoring Studio (`/`) and exported Static Academies.
 
 ---
 
-## 09 · Security & Local-First Trust Model
+## 10 · Security & Local-First Trust Model
 
 - **Enforced Read-Only MCP Guardrails (`src-tauri/src/compiler.rs`):**
-  - Compiler sessions reject mutating or unrecognized MCP tools (`create_*`, `update_*`, `delete_*`, `post_*`, `push_*`, `merge_*`, etc.) at the permission handler layer, block mutating external shell pushes (`git push`, `gh pr create`, mutating `curl`), and confine file writes strictly to the target course directory.
+  - Compiler sessions reject mutating or unrecognized MCP tools (`create_*`, `update_*`, `delete_*`, `post_*`, `push_*`, `merge_*`, etc.) at the permission handler layer, block mutating external shell pushes (`git push`, `gh pr create`, mutating `curl`), and confine file writes strictly to the target course (or target chapter) directory.
+- **Confined Local Project Workspaces & Allowlisted Test Execution (`src-tauri/src/project_workspace.rs`, `projectWorkspaceBridge.ts`):**
+  - Canonicalizes workspace roots, rejects `..`, system roots, and symlink escapes, executes only allowlisted test runners (`pytest`, `vitest`, `cargo-test`, `go-test`, `npm-test`) with zero shell interpolation, rejects flag/metacharacter injection in `testFilter`, and caps read-only `git diff` audit snapshots at 24 KB.
+- **Dual Schema Validation for AI-Generated Bonus Exercises:**
+  - AI Mentor `Generate Bonus Exercise` outputs are validated in both Rust (`manifest_schema::LessonBlock`) and TypeScript (`LessonBlockSchema`), rejecting malformed payloads as well as `prose` and `interactive-widget` blocks before preview or persistence.
 - **Strict Widget Import Allowlist (`src-tauri/src/widget_compiler.rs`):**
   - Oxc AST inspection blocks Node builtins, remote URLs, and path-traversal imports; widgets may only import `react`, `react/jsx-runtime`, and `@atelier/ui-primitives`.
 - **Origin & Path Confinement (`src-tauri/src/lib.rs`):**
-  - Custom `atelier://localhost` protocol validates exact WebView `Origin` headers and `fs::canonicalize`-confines all widget/archive paths against symlink escapes and zip-slip.
+  - Custom `atelier://localhost` protocol validates exact WebView `Origin` headers and `fs::canonicalize`-confines all sprint/chapter widget and archive paths against symlink escapes and zip-slip.
 - **OS Keychain Secret Vault (`src-tauri/src/vault.rs`):**
   - Provider API keys and OAuth tokens are stored exclusively in the OS Keychain (`com.atelier.learn`) and never written to plain-text settings files.
 - **Validation & Anti-Slop Quality Gate (`pnpm check`):**
-  - Enforces TypeScript strict mode, Zod manifest schemas, DAG integrity, and zero non-tokenized Tailwind hex colors across UI primitives, player app, and generated course widgets.
+  - Enforces TypeScript strict mode, Zod sprint/book/chapter manifest schemas, DAG integrity, and zero non-tokenized Tailwind/CSS/inline hex colors across UI primitives, player app, and generated course widgets.

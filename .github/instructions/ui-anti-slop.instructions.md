@@ -12,4 +12,4 @@ Follow the authoritative brand & component standards in [`STYLE_GUIDE.md`](../..
 - Avoid arbitrary Tailwind hex values (`bg-[#...]`), decorative CSS gradients, neon glows, or default indigo/violet accents.
 - Enforce `font-variant-numeric: tabular-nums` on every numeric readout, axis label, timer, and `ScrubbableNumber`.
 - Verify every component adapts across `[data-design="editorial"]`, `[data-design="instrument"]`, and `[data-design="spatial"]` in both light and dark modes.
-- Inside `courses/<slug>/widgets/*.tsx`, compose `@atelier/ui-primitives` (`SimulationFrame`, `ScrubbableNumber`, `ParameterBar`, `ProvenancePopover`, `CodeSnippet`) rather than raw HTML inputs.
+- Inside `courses/<slug>/widgets/*.tsx` and `courses/<slug>/chapters/<chapterId>/widgets/*.tsx`, compose `@atelier/ui-primitives` (`SimulationFrame`, `ScrubbableNumber`, `ParameterBar`, `ProvenancePopover`, `CodeSnippet`, `WorkedExampleStepper`, `ExerciseSet`, `DesignDrill`) rather than raw HTML inputs.
