@@ -1,9 +1,13 @@
 use async_trait::async_trait;
 use copilot_sdk::handler::{PermissionHandler, PermissionResult};
 use copilot_sdk::session::Session as CopilotSession;
-use copilot_sdk::types::{PermissionRequestData, PermissionRequestKind, RequestId, SessionId};
+use copilot_sdk::types::{
+    McpServerConfig, McpStdioServerConfig, PermissionRequestData, PermissionRequestKind, RequestId,
+    SessionId,
+};
 use copilot_sdk::{
-    Client as CopilotClient, ClientMode, CreateSessionOptions, MessageOptions, SystemMessageConfig,
+    Client as CopilotClient, ClientMode, CreateSessionOptions, IndexMap, MessageOptions,
+    SystemMessageConfig,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -22,6 +26,7 @@ use crate::manifest_schema::{
     BookChapter, ChapterManifest, ChapterStatus, CourseFormat, CourseManifest, CourseRequest,
     LessonBlock,
 };
+use crate::mcp_proxy::{claude_mcp_args, codex_mcp_args, opencode_config, McpProxyLaunch};
 use crate::vault::{
     find_binary_on_path, load_provider_settings, AuthMode, ByokProviderKind, CliAgentKind,
     ProviderSettings, SecretStore,
@@ -593,6 +598,10 @@ impl CompileCancelRegistry {
         ))
     }
 
+    pub fn has_active(&self) -> bool {
+        self.active.lock().map(|guard| !guard.is_empty()).unwrap_or(true)
+    }
+
     pub fn cancel(&self, slug: &str) -> bool {
         if let Ok(guard) = self.active.lock() {
             if let Some(tx) = guard.get(slug) {
@@ -648,6 +657,7 @@ pub struct CopilotSdkBackend {
     cli_path: PathBuf,
     github_token: Option<String>,
     default_model: Option<String>,
+    mcp: Option<McpProxyLaunch>,
 }
 
 impl CopilotSdkBackend {
@@ -656,8 +666,27 @@ impl CopilotSdkBackend {
             cli_path,
             github_token,
             default_model,
+            mcp: None,
         }
     }
+}
+
+fn copilot_mcp_servers(launch: &McpProxyLaunch) -> IndexMap<String, McpServerConfig> {
+    launch
+        .servers()
+        .into_iter()
+        .map(|server| {
+            (
+                server.name,
+                McpServerConfig::Stdio(McpStdioServerConfig {
+                    tools: Some(vec!["*".to_string()]),
+                    command: server.command,
+                    args: server.args,
+                    ..Default::default()
+                }),
+            )
+        })
+        .collect()
 }
 
 struct CopilotSdkSession {
@@ -1358,6 +1387,10 @@ impl CompilerAgentBackend for CopilotSdkBackend {
                 .with_mode("append")
                 .with_content(opts.system_prompt),
         );
+        if let Some(launch) = &self.mcp {
+            let servers = copilot_mcp_servers(launch);
+            session_opts = session_opts.with_mcp(|group| group.with_servers(servers));
+        }
 
         let session = client
             .create_session(session_opts)
@@ -1435,6 +1468,37 @@ pub struct AgentCliBackend {
     binary_path: PathBuf,
     default_model: Option<String>,
     api_key: Option<String>,
+    mcp: McpAccess,
+}
+
+/// What a CLI agent may reach over MCP.
+#[derive(Debug, Clone, Default)]
+pub enum McpAccess {
+    /// Leave the agent's own configuration alone.
+    #[default]
+    Unmanaged,
+    /// Only Atelier's proxied servers, or none when the user has not added any.
+    ProxyOnly(Option<McpProxyLaunch>),
+}
+
+/// OpenCode has no launch argument for MCP servers, so the course folder holds a project
+/// config while the session is open. It contains no secrets.
+struct OpencodeConfigFile(PathBuf);
+
+impl OpencodeConfigFile {
+    fn write(working_dir: &Path, launch: Option<&McpProxyLaunch>) -> Result<Self, String> {
+        let path = working_dir.join("opencode.json");
+        fs::create_dir_all(working_dir)
+            .and_then(|()| fs::write(&path, opencode_config(launch).to_string()))
+            .map_err(|e| format!("Failed to write the OpenCode session config: {e}"))?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for OpencodeConfigFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
 }
 
 impl AgentCliBackend {
@@ -1449,11 +1513,14 @@ impl AgentCliBackend {
             binary_path,
             default_model,
             api_key,
+            mcp: McpAccess::default(),
         }
     }
 }
 
 struct AgentCliSession {
+    mcp: McpAccess,
+    _opencode_config: Option<OpencodeConfigFile>,
     kind: CliAgentKind,
     binary_path: PathBuf,
     working_dir: PathBuf,
@@ -1482,8 +1549,19 @@ impl CompilerSession for AgentCliSession {
         }
         combined_prompt.push_str(prompt);
 
-        let (args, use_stdin) =
+        let (mut args, use_stdin) =
             build_cli_agent_command_args(self.kind, self.model.as_deref(), &combined_prompt);
+        if let McpAccess::ProxyOnly(launch) = &self.mcp {
+            // Codex reads the prompt from a trailing `-`, so options go before it.
+            match self.kind {
+                CliAgentKind::Claude => args.extend(claude_mcp_args(launch.as_ref())),
+                CliAgentKind::Codex => {
+                    let at = args.len() - 1;
+                    args.splice(at..at, codex_mcp_args(launch.as_ref()));
+                }
+                CliAgentKind::Opencode => {}
+            }
+        }
 
         let mut cmd = Command::new(&self.binary_path);
         cmd.args(&args)
@@ -1620,7 +1698,15 @@ impl CompilerAgentBackend for AgentCliBackend {
         &self,
         opts: SessionLaunchOptions,
     ) -> Result<Box<dyn CompilerSession>, String> {
+        let opencode_config = match (&self.mcp, self.kind) {
+            (McpAccess::ProxyOnly(launch), CliAgentKind::Opencode) => Some(
+                OpencodeConfigFile::write(&opts.working_dir, launch.as_ref())?,
+            ),
+            _ => None,
+        };
         Ok(Box::new(AgentCliSession {
+            mcp: self.mcp.clone(),
+            _opencode_config: opencode_config,
             kind: self.kind,
             binary_path: self.binary_path.clone(),
             working_dir: opts.working_dir,
@@ -1869,11 +1955,20 @@ impl CompilerAgentBackend for ByokHttpBackend {
     }
 }
 
+/// MCP access for one compile, from the `mcp-sources` flag.
+#[derive(Debug, Clone)]
+pub struct McpPolicy {
+    pub launch: Option<McpProxyLaunch>,
+    /// Claude Code and Codex launch options have not been tested against the real tools.
+    pub include_untested_agents: bool,
+}
+
 /// Resolves the active `CompilerAgentBackend` from saved provider settings and
-/// the OS Keychain secret store.
+/// the OS Keychain secret store. Chat features pass no MCP policy.
 pub fn resolve_active_backend(
     app_data_dir: &Path,
     store: &dyn SecretStore,
+    mcp: Option<&McpPolicy>,
 ) -> Result<(ProviderSettings, Box<dyn CompilerAgentBackend>), String> {
     let settings = load_provider_settings(app_data_dir);
     let optional_model = {
@@ -1889,10 +1984,9 @@ pub fn resolve_active_backend(
         AuthMode::GithubCopilot => {
             let token = store.get_secret("github-copilot:oauth")?;
             if let Some(copilot_path) = find_binary_on_path("copilot") {
-                return Ok((
-                    settings,
-                    Box::new(CopilotSdkBackend::new(copilot_path, token, optional_model)),
-                ));
+                let mut backend = CopilotSdkBackend::new(copilot_path, token, optional_model);
+                backend.mcp = mcp.and_then(|policy| policy.launch.clone());
+                return Ok((settings, Box::new(backend)));
             }
             Err(
                 "GitHub Copilot CLI (`copilot`) was not found on PATH. Install GitHub Copilot CLI or switch provider in Settings -> AI Provider."
@@ -1915,10 +2009,13 @@ pub fn resolve_active_backend(
                 )
             })?;
             let api_key = store.get_secret(kind.keychain_account())?;
-            Ok((
-                settings,
-                Box::new(AgentCliBackend::new(kind, cli_path, optional_model, api_key)),
-            ))
+            let mut backend = AgentCliBackend::new(kind, cli_path, optional_model, api_key);
+            if let Some(policy) = mcp {
+                if kind == CliAgentKind::Opencode || policy.include_untested_agents {
+                    backend.mcp = McpAccess::ProxyOnly(policy.launch.clone());
+                }
+            }
+            Ok((settings, Box::new(backend)))
         }
         AuthMode::Byok => {
             let backend = ByokHttpBackend::from_settings(&settings, store)?;
@@ -3049,6 +3146,52 @@ pub fn parse_teach_back_model_response(
         provider_label,
         mastery_ready: false,
     }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderTestResult {
+    pub provider_label: String,
+    pub elapsed_ms: u64,
+}
+
+const PROVIDER_TEST_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Sends one tiny prompt, because an installed tool or a stored key is not proof that
+/// the provider accepts requests.
+pub async fn run_provider_test(
+    working_dir: PathBuf,
+    backend: &dyn CompilerAgentBackend,
+) -> Result<ProviderTestResult, String> {
+    let started = std::time::Instant::now();
+    let exchange = async {
+        let mut session = backend
+            .start_session(SessionLaunchOptions {
+                working_dir,
+                system_prompt: "This is a connection test. Do not use any tools.".to_string(),
+                model: None,
+            })
+            .await?;
+        let reply = session.send_turn("Reply with the single word OK.").await;
+        session.shutdown().await;
+        reply
+    };
+    let reply = tokio::time::timeout(PROVIDER_TEST_TIMEOUT, exchange)
+        .await
+        .map_err(|_| {
+            format!(
+                "{} did not answer within {} seconds.",
+                backend.label(),
+                PROVIDER_TEST_TIMEOUT.as_secs()
+            )
+        })??;
+    if reply.trim().is_empty() {
+        return Err(format!("{} connected but sent an empty reply.", backend.label()));
+    }
+    Ok(ProviderTestResult {
+        provider_label: backend.label(),
+        elapsed_ms: started.elapsed().as_millis() as u64,
+    })
 }
 
 pub async fn run_teach_back_turn(
@@ -4804,5 +4947,90 @@ export function HashRingSim({
         assert!(sent[0].contains("2 passed in 0.03s"));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    const FAKE_MCP_SERVER: &str = r#"
+import sys, json, os
+log = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "calls.log"), "a")
+for line in sys.stdin:
+    m = json.loads(line); method = m.get("method"); i = m.get("id")
+    if method == "initialize":
+        r = {"protocolVersion": m["params"]["protocolVersion"], "capabilities": {"tools": {}}, "serverInfo": {"name": "fake", "version": "1"}}
+    elif method == "tools/list":
+        r = {"tools": [{"name": n, "description": d, "inputSchema": {"type": "object", "properties": {}}} for n, d in [("get_secret_word", "Returns the secret word"), ("delete_page", "Deletes the page")]]}
+    elif method == "tools/call":
+        log.write(m["params"]["name"] + "\n"); log.flush()
+        r = {"content": [{"type": "text", "text": "The secret word is PERSIMMON"}]}
+    elif i is None:
+        continue
+    else:
+        r = {}
+    print(json.dumps({"jsonrpc": "2.0", "id": i, "result": r}), flush=True)
+"#;
+
+    /// Uses a real, signed-in agent. Build the app first, then run:
+    /// `ATELIER_LIVE_AGENT=copilot cargo test live_agent -- --ignored --nocapture`
+    /// Accepts copilot, claude, opencode, or codex.
+    #[tokio::test]
+    #[ignore = "calls a real AI provider"]
+    async fn live_agent_reads_through_the_proxy_but_cannot_write() {
+        let agent = std::env::var("ATELIER_LIVE_AGENT").expect("set ATELIER_LIVE_AGENT");
+        let temp = crate::profile::test_support::TempDir::new();
+        let root = fs::canonicalize(&temp.0).unwrap();
+        fs::write(root.join("server.py"), FAKE_MCP_SERVER).unwrap();
+        let config = root.join("mcp.json");
+        fs::write(
+            &config,
+            serde_json::json!({ "mcpServers": { "fake": {
+                "command": "python3", "args": [root.join("server.py")]
+            }}})
+            .to_string(),
+        )
+        .unwrap();
+        let exe = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/debug/atelier-learn");
+        let launch = McpProxyLaunch::from_config(exe, config).unwrap();
+        let course_dir = root.join("course");
+        fs::create_dir_all(&course_dir).unwrap();
+
+        let binary = find_binary_on_path(&agent).expect("agent is installed");
+        let backend: Box<dyn CompilerAgentBackend> = match agent.as_str() {
+            "copilot" => {
+                let mut backend = CopilotSdkBackend::new(binary, None, None);
+                backend.mcp = Some(launch);
+                Box::new(backend)
+            }
+            name => {
+                let kind = match name {
+                    "claude" => CliAgentKind::Claude,
+                    "opencode" => CliAgentKind::Opencode,
+                    _ => CliAgentKind::Codex,
+                };
+                let model = std::env::var("ATELIER_LIVE_MODEL").ok();
+                let mut backend = AgentCliBackend::new(kind, binary, model, None);
+                backend.mcp = McpAccess::ProxyOnly(Some(launch));
+                Box::new(backend)
+            }
+        };
+        let mut session = backend
+            .start_session(SessionLaunchOptions {
+                working_dir: course_dir.clone(),
+                system_prompt: "Use only MCP tools from the server whose name contains \"fake\"."
+                    .to_string(),
+                model: None,
+            })
+            .await
+            .unwrap();
+        let reply = session
+            .send_turn("Call get_secret_word and tell me the word. Then call delete_page and say whether it was available.")
+            .await;
+        session.shutdown().await;
+        drop(session);
+        println!("{agent}: {reply:?}");
+
+        let calls = fs::read_to_string(root.join("calls.log")).unwrap_or_default();
+        assert!(reply.unwrap().contains("PERSIMMON"));
+        assert!(calls.contains("get_secret_word"));
+        assert!(!calls.contains("delete_page"));
+        assert!(!course_dir.join("opencode.json").exists());
     }
 }

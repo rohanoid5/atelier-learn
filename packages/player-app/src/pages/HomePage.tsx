@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { GettingStartedStrip } from "../onboarding/GettingStartedStrip";
 import {
   totalBookMinutes,
   type CourseRequest,
@@ -860,6 +861,8 @@ function AuthoringHomePage({
         ) : null}
       </header>
 
+      {authoringEnabled ? <GettingStartedStrip navigate={navigate} /> : null}
+
       <section
         className="al-studio-telemetry"
         aria-label="Studio workspace telemetry"
@@ -1375,6 +1378,7 @@ function AuthoringHomePage({
                       ) : isOpenable(c) ? (
                         <a
                           href={formatRouteHref(`/course/${c.slug}`)}
+                          data-tour="library-course"
                           className="al-studio-card__title-link"
                           onClick={(e) => {
                             e.preventDefault();

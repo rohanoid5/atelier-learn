@@ -1,8 +1,12 @@
 pub mod atelier_archive;
 pub mod books;
 pub mod compiler;
+pub mod flags;
 pub mod manifest_schema;
 pub mod mcp_config;
+pub mod mcp_proxy;
+pub mod onboarding;
+pub mod profile;
 pub mod project_workspace;
 pub mod static_exporter;
 pub mod vault;
@@ -16,10 +20,19 @@ use compiler::{
     list_available_models, load_bundled_skills, now_timestamp, probe_copilot_sdk_auth,
     resolve_active_backend, run_blueprint_compile_pipeline, run_chapter_compile_pipeline,
     run_course_compile_pipeline, run_teach_back_turn, run_node_tutor_turn,
-    run_project_milestone_audit, BundledSkillSet, CompileCancelRegistry, CompileEvent,
+    run_project_milestone_audit, run_provider_test, BundledSkillSet, CompileCancelRegistry, CompileEvent,
     CompilerAgentBackend, TeachBackTurnRequest, TeachBackTurnResponse, LearnerContext,
-    ListModelsRequest, NodeTutorRequest, NodeTutorResponse, ProjectAuditRequest,
-    ProjectAuditResponse, ProviderModelOption,
+    ListModelsRequest, McpPolicy, NodeTutorRequest, NodeTutorResponse, ProjectAuditRequest,
+    ProjectAuditResponse, ProviderModelOption, ProviderTestResult,
+};
+use flags::{
+    clear_overrides, load_flag_state, release_channel, resolve_flag, set_labs_opt_in,
+    set_override, FlagState, ReleaseChannel,
+};
+use onboarding::{clear_onboarding, load_onboarding, save_onboarding, OnboardingState};
+use profile::{
+    active_profile, profile_root, reset_sandbox, save_active_profile, Profile,
+    SANDBOX_DATABASE_URL,
 };
 use project_workspace::{
     collect_workspace_diff, inspect_project_workspace, run_allowlisted_project_tests,
@@ -29,6 +42,7 @@ use project_workspace::{
 use manifest_schema::{
     is_valid_book_entity_id, BookBlueprint, ChapterManifest, CourseFormat, CourseRequest,
 };
+use mcp_proxy::McpProxyLaunch;
 use mcp_config::{
     list_mcp_servers_from_path, probe_mcp_server_from_path, remove_mcp_server_from_path,
     save_mcp_server_to_path, McpProbeResult, McpServerInput, McpServerSummary,
@@ -47,9 +61,9 @@ use tauri::{Manager, State};
 use tauri_plugin_sql::{Migration, MigrationKind};
 use vault::{
     build_provider_status_with_copilot, delete_provider_secret, find_binary_on_path,
-    probe_copilot_auth_status, save_provider_settings_and_secret, trigger_copilot_oauth,
-    CopilotAuthStatus, CopilotOAuthResult, OsKeyringStore, ProviderStatusResponse,
-    SaveProviderInput, SecretStore,
+    has_provider_config, probe_copilot_auth_status, save_provider_settings_and_secret,
+    simulate_provider_status, trigger_copilot_oauth, CopilotAuthStatus, CopilotOAuthResult,
+    OsKeyringStore, ProviderStatusResponse, SaveProviderInput, SecretStore, KEYCHAIN_ACCOUNTS,
 };
 
 const INIT_MIGRATION_SQL: &str = include_str!("../migrations/0001_init.sql");
@@ -288,10 +302,160 @@ fn extract_slug(request: &serde_json::Value) -> Result<String, String> {
     Ok(slug.to_string())
 }
 
-fn resolve_app_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+const DEBUG_BUILD: bool = cfg!(debug_assertions);
+
+/// Holds profile and flag settings, which stay put when the sandbox is active.
+fn resolve_real_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     app.path()
         .app_data_dir()
         .map_err(|e| format!("Failed to resolve $APPDATA directory: {e}"))
+}
+
+fn current_profile(app: &tauri::AppHandle) -> Profile {
+    resolve_real_data_dir(app)
+        .map(|root| active_profile(&root, DEBUG_BUILD))
+        .unwrap_or_default()
+}
+
+/// Data directory of the active profile. Everything the learner owns lives under it.
+fn resolve_app_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let root = resolve_real_data_dir(app)?;
+    let profile = active_profile(&root, DEBUG_BUILD);
+    Ok(profile_root(&root, profile))
+}
+
+fn secret_store(app: &tauri::AppHandle) -> OsKeyringStore {
+    OsKeyringStore::for_profile(current_profile(app))
+}
+
+fn flag_value(app: &tauri::AppHandle, key: &str) -> String {
+    let state = resolve_real_data_dir(app)
+        .map(|root| load_flag_state(&root, DEBUG_BUILD))
+        .unwrap_or_default();
+    resolve_flag(key, release_channel(), &state).unwrap_or_default()
+}
+
+fn compile_mcp_policy(app: &tauri::AppHandle) -> Option<McpPolicy> {
+    let variant = flag_value(app, "mcp-sources");
+    if variant != "tested" && variant != "all" {
+        return None;
+    }
+    let launch = std::env::current_exe().ok().and_then(|exe| {
+        let (config_path, _) = resolve_mcp_config_location(app).ok()?;
+        McpProxyLaunch::from_config(exe, config_path)
+    });
+    Some(McpPolicy {
+        launch,
+        include_untested_agents: variant == "all",
+    })
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppBootstrap {
+    pub channel: ReleaseChannel,
+    pub debug_build: bool,
+    pub profile: Profile,
+    pub flags: FlagState,
+    pub onboarding: Option<OnboardingState>,
+    /// The profile already has a provider or courses, so this is not a first run.
+    pub has_existing_setup: bool,
+}
+
+#[tauri::command]
+fn get_app_bootstrap(app: tauri::AppHandle) -> Result<AppBootstrap, String> {
+    let real_root = resolve_real_data_dir(&app)?;
+    let data_dir = resolve_app_data_dir(&app)?;
+    Ok(AppBootstrap {
+        channel: release_channel(),
+        debug_build: DEBUG_BUILD,
+        profile: current_profile(&app),
+        flags: load_flag_state(&real_root, DEBUG_BUILD),
+        onboarding: load_onboarding(&data_dir),
+        has_existing_setup: has_provider_config(&data_dir)
+            || !scan_courses_directory(&data_dir.join("courses")).is_empty(),
+    })
+}
+
+#[tauri::command]
+fn save_onboarding_state(app: tauri::AppHandle, state: OnboardingState) -> Result<(), String> {
+    save_onboarding(&resolve_app_data_dir(&app)?, &state)
+}
+
+#[tauri::command]
+fn set_labs_flag(app: tauri::AppHandle, key: String, enabled: bool) -> Result<FlagState, String> {
+    set_labs_opt_in(&resolve_real_data_dir(&app)?, &key, enabled)
+}
+
+fn require_debug_build() -> Result<(), String> {
+    if DEBUG_BUILD {
+        Ok(())
+    } else {
+        Err("Debug tools are only available in debug builds.".to_string())
+    }
+}
+
+#[tauri::command]
+fn reset_onboarding_state(app: tauri::AppHandle) -> Result<(), String> {
+    require_debug_build()?;
+    clear_onboarding(&resolve_app_data_dir(&app)?)
+}
+
+#[tauri::command]
+fn set_flag_override(
+    app: tauri::AppHandle,
+    key: String,
+    variant: Option<String>,
+) -> Result<FlagState, String> {
+    require_debug_build()?;
+    set_override(&resolve_real_data_dir(&app)?, &key, variant.as_deref())
+}
+
+#[tauri::command]
+fn clear_flag_overrides(app: tauri::AppHandle) -> Result<FlagState, String> {
+    require_debug_build()?;
+    clear_overrides(&resolve_real_data_dir(&app)?)
+}
+
+/// A running compile keeps writing to the profile it started in, so switching waits for it.
+fn require_idle_compiler(registry: &CompileCancelRegistry) -> Result<(), String> {
+    if registry.has_active() {
+        return Err("A course is compiling. Wait for it to finish or cancel it first.".to_string());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn reset_dev_sandbox(
+    app: tauri::AppHandle,
+    cancel_registry: State<'_, CompileCancelRegistry>,
+) -> Result<(), String> {
+    require_debug_build()?;
+    require_idle_compiler(&cancel_registry)?;
+    reset_sandbox(&resolve_real_data_dir(&app)?)?;
+    // SQLite lives under the config directory, which is a separate folder on Linux.
+    let config_dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| format!("Failed to resolve the config directory: {e}"))?;
+    fs::create_dir_all(profile_root(&config_dir, Profile::Sandbox))
+        .map_err(|e| format!("Failed to create the sandbox database folder: {e}"))?;
+    let store = OsKeyringStore::for_profile(Profile::Sandbox);
+    for account in KEYCHAIN_ACCOUNTS {
+        store.delete_secret(account)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn set_dev_profile(
+    app: tauri::AppHandle,
+    cancel_registry: State<'_, CompileCancelRegistry>,
+    profile: Profile,
+) -> Result<(), String> {
+    require_debug_build()?;
+    require_idle_compiler(&cancel_registry)?;
+    save_active_profile(&resolve_real_data_dir(&app)?, profile)
 }
 
 fn resolve_appdata_course_dir(app: &tauri::AppHandle, slug: &str) -> Result<PathBuf, String> {
@@ -387,7 +551,12 @@ fn prepare_compile(
     }
     let app_data_dir = resolve_app_data_dir(app)?;
     let (_settings, backend) =
-        resolve_active_backend(&app_data_dir, &OsKeyringStore).map_err(|err| {
+        resolve_active_backend(
+            &app_data_dir,
+            &secret_store(app),
+            compile_mcp_policy(app).as_ref(),
+        )
+        .map_err(|err| {
             let _ = on_event.send(CompileEvent::Failed {
                 slug: slug.to_string(),
                 error: err.clone(),
@@ -530,12 +699,47 @@ async fn resolve_live_copilot_status(store: &dyn SecretStore) -> CopilotAuthStat
     probe_copilot_auth_status(store)
 }
 
+async fn current_provider_status(
+    app: &tauri::AppHandle,
+    app_data_dir: &std::path::Path,
+    store: &dyn SecretStore,
+) -> ProviderStatusResponse {
+    let copilot = resolve_live_copilot_status(store).await;
+    let mut status = build_provider_status_with_copilot(app_data_dir, store, copilot);
+    simulate_provider_status(&mut status, &flag_value(app, "debug-provider-state"));
+    status
+}
+
+/// Checks the saved provider with a real request.
+#[tauri::command]
+async fn test_ai_provider(app: tauri::AppHandle) -> Result<ProviderTestResult, String> {
+    match flag_value(&app, "debug-provider-state").as_str() {
+        "none" | "needs-sign-in" => {
+            return Err("No working provider (simulated by the debug-provider-state flag).".into())
+        }
+        "ready" => {
+            return Ok(ProviderTestResult {
+                provider_label: "Simulated provider".to_string(),
+                elapsed_ms: 0,
+            })
+        }
+        _ => {}
+    }
+    let app_data_dir = resolve_app_data_dir(&app)?;
+    // Agents run in this folder, so keep them away from courses and settings.
+    let working_dir = app_data_dir.join("provider-test");
+    fs::create_dir_all(&working_dir)
+        .map_err(|e| format!("Failed to prepare the connection test: {e}"))?;
+    let (_settings, backend) =
+        resolve_active_backend(&app_data_dir, &secret_store(&app), None)?;
+    run_provider_test(working_dir, backend.as_ref()).await
+}
+
 #[tauri::command]
 async fn get_ai_provider_status(app: tauri::AppHandle) -> Result<ProviderStatusResponse, String> {
     let app_data_dir = resolve_app_data_dir(&app)?;
-    let store = OsKeyringStore;
-    let copilot = resolve_live_copilot_status(&store).await;
-    Ok(build_provider_status_with_copilot(&app_data_dir, &store, copilot))
+    let store = secret_store(&app);
+    Ok(current_provider_status(&app, &app_data_dir, &store).await)
 }
 
 #[tauri::command]
@@ -544,10 +748,9 @@ async fn save_ai_provider_config(
     input: SaveProviderInput,
 ) -> Result<ProviderStatusResponse, String> {
     let app_data_dir = resolve_app_data_dir(&app)?;
-    let store = OsKeyringStore;
+    let store = secret_store(&app);
     save_provider_settings_and_secret(&app_data_dir, &store, &input)?;
-    let copilot = resolve_live_copilot_status(&store).await;
-    Ok(build_provider_status_with_copilot(&app_data_dir, &store, copilot))
+    Ok(current_provider_status(&app, &app_data_dir, &store).await)
 }
 
 #[tauri::command]
@@ -556,15 +759,16 @@ async fn delete_ai_provider_secret(
     account: String,
 ) -> Result<ProviderStatusResponse, String> {
     let app_data_dir = resolve_app_data_dir(&app)?;
-    let store = OsKeyringStore;
+    let store = secret_store(&app);
     delete_provider_secret(&store, &account)?;
-    let copilot = resolve_live_copilot_status(&store).await;
-    Ok(build_provider_status_with_copilot(&app_data_dir, &store, copilot))
+    Ok(current_provider_status(&app, &app_data_dir, &store).await)
 }
 
 #[tauri::command]
-async fn trigger_copilot_oauth_signin() -> Result<CopilotOAuthResult, String> {
-    let store = OsKeyringStore;
+async fn trigger_copilot_oauth_signin(
+    app: tauri::AppHandle,
+) -> Result<CopilotOAuthResult, String> {
+    let store = secret_store(&app);
     let live = resolve_live_copilot_status(&store).await;
     if live.authenticated {
         return Ok(CopilotOAuthResult {
@@ -580,9 +784,10 @@ async fn trigger_copilot_oauth_signin() -> Result<CopilotOAuthResult, String> {
 
 #[tauri::command]
 async fn list_ai_provider_models(
+    app: tauri::AppHandle,
     request: ListModelsRequest,
 ) -> Result<Vec<ProviderModelOption>, String> {
-    let store = OsKeyringStore;
+    let store = secret_store(&app);
     list_available_models(&request, &store).await
 }
 
@@ -679,7 +884,7 @@ async fn import_atelier_archive(
 
 fn resolve_mcp_config_location(app: &tauri::AppHandle) -> Result<(PathBuf, PathBuf), String> {
     #[cfg(debug_assertions)]
-    {
+    if current_profile(app) == Profile::Real {
         if let Some(workspace_root) = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent() {
             let workspace_mcp = workspace_root.join(".mcp.json");
             if workspace_mcp.is_file() {
@@ -962,8 +1167,8 @@ async fn send_teach_back_turn(
     let app_data_dir = resolve_app_data_dir(&app)?;
     let course_dir = app_data_dir.join("courses").join(&request.slug);
     let _ = fs::create_dir_all(&course_dir);
-    let store = OsKeyringStore;
-    let (_settings, backend) = resolve_active_backend(&app_data_dir, &store)?;
+    let store = secret_store(&app);
+    let (_settings, backend) = resolve_active_backend(&app_data_dir, &store, None)?;
     run_teach_back_turn(&request, course_dir, backend.as_ref()).await
 }
 
@@ -978,8 +1183,8 @@ async fn ask_node_tutor(
     let app_data_dir = resolve_app_data_dir(&app)?;
     let course_dir = app_data_dir.join("courses").join(&request.slug);
     let _ = fs::create_dir_all(&course_dir);
-    let store = OsKeyringStore;
-    let (_settings, backend) = resolve_active_backend(&app_data_dir, &store)?;
+    let store = secret_store(&app);
+    let (_settings, backend) = resolve_active_backend(&app_data_dir, &store, None)?;
     run_node_tutor_turn(&request, course_dir, backend.as_ref()).await
 }
 
@@ -1023,8 +1228,8 @@ async fn audit_project_milestone(
     let app_data_dir = resolve_app_data_dir(&app)?;
     let course_dir = app_data_dir.join("courses").join(&request.slug);
     let _ = fs::create_dir_all(&course_dir);
-    let store = OsKeyringStore;
-    let (_settings, backend) = resolve_active_backend(&app_data_dir, &store)?;
+    let store = secret_store(&app);
+    let (_settings, backend) = resolve_active_backend(&app_data_dir, &store, None)?;
     run_project_milestone_audit(&request, &diff, course_dir, backend.as_ref()).await
 }
 
@@ -1192,17 +1397,18 @@ fn build_text_response(
 
 fn collect_course_roots(app: &tauri::AppHandle) -> Vec<PathBuf> {
     let mut roots = Vec::new();
-    if let Ok(app_data) = app.path().app_data_dir() {
+    if let Ok(app_data) = resolve_app_data_dir(app) {
         roots.push(app_data.join("courses"));
     }
-    if let Ok(resource_dir) = app.path().resource_dir() {
-        roots.push(resource_dir.join("courses"));
-    }
+    // Before the bundled copy, which is only refreshed when Cargo reruns the build script.
     #[cfg(debug_assertions)]
     {
         if let Some(workspace_root) = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent() {
             roots.push(workspace_root.join("courses"));
         }
+    }
+    if let Ok(resource_dir) = app.path().resource_dir() {
+        roots.push(resource_dir.join("courses"));
     }
     roots
 }
@@ -1363,6 +1569,7 @@ pub fn run() {
         .plugin(
             tauri_plugin_sql::Builder::default()
                 .add_migrations("sqlite:atelier.db", sqlite_migrations())
+                .add_migrations(SANDBOX_DATABASE_URL, sqlite_migrations())
                 .build(),
         )
         .plugin(tauri_plugin_fs::init())
@@ -1377,7 +1584,16 @@ pub fn run() {
             read_appdata_book,
             read_appdata_chapter,
             save_book_blueprint,
+            get_app_bootstrap,
+            save_onboarding_state,
+            reset_onboarding_state,
+            set_labs_flag,
+            set_flag_override,
+            clear_flag_overrides,
+            reset_dev_sandbox,
+            set_dev_profile,
             get_ai_provider_status,
+            test_ai_provider,
             save_ai_provider_config,
             delete_ai_provider_secret,
             trigger_copilot_oauth_signin,

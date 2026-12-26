@@ -1,4 +1,5 @@
 export * from "./runtime";
+export * from "./profileScope";
 export * from "./router";
 export * from "./storage";
 export * from "./compiler";

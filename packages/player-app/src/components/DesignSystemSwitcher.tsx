@@ -2,7 +2,8 @@ import React, { useEffect, useId, useRef, useState } from "react";
 import { useDesignSystem, type DesignLanguage } from "../design-system";
 import { clearDraft } from "../intake/request";
 import { STUDIO_META } from "../intake/studios";
-import { formatRouteHref } from "../platform";
+import { formatRouteHref, getActiveProfile } from "../platform";
+import { isDebugPageEnabled } from "../platform/bootstrap";
 
 const DESIGN_OPTIONS: Array<{
   id: DesignLanguage;
@@ -148,6 +149,7 @@ export function DesignSystemSwitcher({
             <a
               href={formatRouteHref("/new")}
               className="al-appnav__link"
+              data-tour="new-course"
               data-active={isNewActive ? "true" : "false"}
               aria-current={isNewActive ? "page" : undefined}
               onClick={(e) => {
@@ -172,6 +174,20 @@ export function DesignSystemSwitcher({
             </a>
           </div>
         ) : null}
+        {navigate && isDebugPageEnabled() ? (
+          <a
+            href={formatRouteHref("/debug")}
+            className="al-debug-link"
+            data-sandbox={getActiveProfile() === "sandbox" ? "true" : "false"}
+            aria-current={pathname === "/debug" ? "page" : undefined}
+            onClick={(e) => {
+              e.preventDefault();
+              navigate("/debug");
+            }}
+          >
+            {getActiveProfile() === "sandbox" ? "Sandbox" : "Debug"}
+          </a>
+        ) : null}
       </div>
 
       <div className="al-switcher__controls">
@@ -180,6 +196,7 @@ export function DesignSystemSwitcher({
             <div
               className="al-switcher__group"
               role="group"
+              data-tour="layout-switch"
               aria-label="Design language"
             >
               {DESIGN_OPTIONS.map((opt) => {

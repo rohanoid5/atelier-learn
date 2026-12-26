@@ -7,6 +7,7 @@ import {
   type DesignStudio,
 } from "@atelier/schema";
 import { normalizeWeights, sumWeights, type ModeWeights, DEFAULT_WEIGHTS } from "./modes";
+import { scopedKey } from "../platform/profileScope";
 import { slugify } from "./slug";
 
 export type Goal = CourseRequest["goal"];
@@ -200,7 +201,7 @@ const DRAFT_STORAGE_KEY = "atelier.intakeDraft";
 
 export function loadDraft(): IntakeDraft {
   try {
-    const raw = window.localStorage.getItem(DRAFT_STORAGE_KEY);
+    const raw = window.localStorage.getItem(scopedKey(DRAFT_STORAGE_KEY));
     if (!raw) return EMPTY_DRAFT;
     const parsed = JSON.parse(raw) as Partial<IntakeDraft>;
     return {
@@ -215,7 +216,7 @@ export function loadDraft(): IntakeDraft {
 
 export function saveDraft(draft: IntakeDraft): void {
   try {
-    window.localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft));
+    window.localStorage.setItem(scopedKey(DRAFT_STORAGE_KEY), JSON.stringify(draft));
   } catch {
     // Storage unavailable
   }
@@ -223,7 +224,7 @@ export function saveDraft(draft: IntakeDraft): void {
 
 export function clearDraft(): void {
   try {
-    window.localStorage.removeItem(DRAFT_STORAGE_KEY);
+    window.localStorage.removeItem(scopedKey(DRAFT_STORAGE_KEY));
   } catch {
     // Storage unavailable
   }

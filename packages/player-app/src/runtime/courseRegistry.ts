@@ -9,6 +9,7 @@ import {
   type ChapterManifest,
   type CourseManifest,
 } from "@atelier/schema";
+import { getFlag } from "../flags";
 import { getDesktopCoursesAdapter } from "../platform/desktopCourses";
 import { isDesktopRuntime, isStaticSiteMode } from "../platform/runtime";
 import { bundledRegistrySource } from "./bundledCourses";
@@ -78,6 +79,14 @@ const defaultDynamicImporter: DynamicWidgetImporter = (specifier) => {
 
 let activeSource: CourseRegistrySource = defaultRegistrySource;
 let activeDynamicImporter: DynamicWidgetImporter = defaultDynamicImporter;
+const EMPTY_SOURCE: CourseRegistrySource = { manifests: {}, widgets: {} };
+
+function visibleSource(): CourseRegistrySource {
+  const samplesHidden =
+    activeSource === defaultRegistrySource && getFlag("debug-hide-samples") === "on";
+  return samplesHidden ? EMPTY_SOURCE : activeSource;
+}
+
 const runtimeManifests = new Map<string, unknown>();
 const runtimeBooks = new Map<string, unknown>();
 
@@ -218,7 +227,7 @@ export function resolveWidgetModuleUrl(
 
 export function listCompiledCourses(): CompiledCourseEntry[] {
   const entries: CompiledCourseEntry[] = [];
-  for (const [key, raw] of Object.entries(activeSource.manifests)) {
+  for (const [key, raw] of Object.entries(visibleSource().manifests)) {
     const slug = slugFromManifestPath(key);
     if (!slug) continue;
     const parsed = CourseManifestSchema.safeParse(raw);
@@ -249,7 +258,7 @@ export function getCompiledCourse(slug: string): CourseLookupResult {
   if (runtimeManifests.has(slug)) {
     return parseManifestLookup(slug, runtimeManifests.get(slug));
   }
-  for (const [key, raw] of Object.entries(activeSource.manifests)) {
+  for (const [key, raw] of Object.entries(visibleSource().manifests)) {
     const entrySlug = slugFromManifestPath(key);
     if (entrySlug !== slug) continue;
     return parseManifestLookup(slug, raw);
@@ -329,7 +338,7 @@ function findChapterLoader(
   chapterId: string,
 ): (() => Promise<unknown>) | undefined {
   const suffix = `courses/${slug}/chapters/${chapterId}/manifest.json`;
-  return Object.entries(activeSource.chapters ?? {}).find(([key]) =>
+  return Object.entries(visibleSource().chapters ?? {}).find(([key]) =>
     key.endsWith(suffix),
   )?.[1];
 }
@@ -338,7 +347,7 @@ export function getBook(slug: string): BookLookupResult {
   if (runtimeBooks.has(slug)) {
     return parseBookLookup(slug, runtimeBooks.get(slug));
   }
-  for (const [key, raw] of Object.entries(activeSource.books ?? {})) {
+  for (const [key, raw] of Object.entries(visibleSource().books ?? {})) {
     if (BOOK_PATH_RE.exec(key)?.[1] === slug) return parseBookLookup(slug, raw);
   }
   return { status: "not-found", slug };
@@ -346,7 +355,7 @@ export function getBook(slug: string): BookLookupResult {
 
 export function listBooks(): Array<{ slug: string; book: BookBlueprint }> {
   const slugs = new Set(runtimeBooks.keys());
-  for (const key of Object.keys(activeSource.books ?? {})) {
+  for (const key of Object.keys(visibleSource().books ?? {})) {
     const slug = BOOK_PATH_RE.exec(key)?.[1];
     if (slug) slugs.add(slug);
   }
@@ -445,7 +454,7 @@ export async function loadCourseWidget(
   }
 
   const courseLoaders: Array<{ fileStem: string; loader: WidgetModuleLoader }> = [];
-  for (const [key, loader] of Object.entries(activeSource.widgets)) {
+  for (const [key, loader] of Object.entries(visibleSource().widgets)) {
     const info = widgetInfoFromPath(key);
     if (info && info.slug === slug && info.chapterId === chapterId) {
       courseLoaders.push({ fileStem: info.fileStem, loader });

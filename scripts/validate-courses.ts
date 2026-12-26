@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { validateFlagRegistry } from "./validate-flags";
 import {
   BookBlueprintSchema,
   ChapterManifestSchema,
@@ -496,6 +497,7 @@ const isMain =
 if (isMain) {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const { coursesChecked, issues } = validateWorkspace(repoRoot);
+  issues.push(...validateFlagRegistry(repoRoot));
 
   if (issues.length > 0) {
     console.error(`Validation failed with ${issues.length} issue(s):`);

@@ -37,6 +37,7 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     globals: true,
+    env: { VITE_DEBUG_TOOLS: "true" },
     setupFiles: ["./vitest.setup.ts"],
     include: ["packages/**/*.test.{ts,tsx}", "scripts/**/*.test.ts"],
   },

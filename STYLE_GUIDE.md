@@ -87,7 +87,7 @@ Code blocks (`CodeSnippet`), `FaultSandbox` editors, and SVG code diagrams must 
 
 Atelier Learn enforces a strict boundary between **App Management Screens** and **Learning Workshops**:
 
-### A. Unified Non-Studio App Shell (`/`, `/new`, `/settings`, Static Academy)
+### A. Unified Non-Studio App Shell (`/`, `/welcome`, `/new`, `/settings`, Static Academy)
 - **Single Consistent UI:** Library, Course Creation/Onboarding, and Settings **never** change layout when a user switches workshop modes inside a course.
 - **Top Bar (`--al-topbar-h: 44px`, sticky):**
   - Left: Atelier Monogram + `Atelier Learn` wordmark → divider → primary navigation (`Library`, `New Course`, `Settings`).

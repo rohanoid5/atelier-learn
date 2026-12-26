@@ -1,4 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { useFlag } from "../../flags";
+import { updateOnboarding } from "../../onboarding/onboardingState";
+import { formatRouteHref } from "../../platform";
 import {
   CLI_AGENT_META,
   formatActiveProviderLabel,
@@ -14,6 +17,9 @@ import {
   type ProviderStatusResponse,
 } from "../../platform";
 import { AiProviderDrawer } from "./AiProviderDrawer";
+import { LabsSection } from "./LabsSection";
+import { McpServerForm } from "./McpServerForm";
+import { mcpSupportNote } from "./mcpSupport";
 
 const CLI_INTEGRATIONS: readonly CliAgentMode[] = [
   "claude",
@@ -51,7 +57,7 @@ function probeBadgeMeta(probe: McpProbeResult | undefined, server: McpServerSumm
 }
 
 export function McpSettingsPage({
-  navigate: _navigate,
+  navigate,
   initialOpenProviderDrawer = false,
 }: {
   navigate: (path: string) => void;
@@ -70,12 +76,6 @@ export function McpSettingsPage({
   const [probesById, setProbesById] = useState<Record<string, McpProbeResult>>({});
   const [probingIds, setProbingIds] = useState<Record<string, boolean>>({});
   const [showAddForm, setShowAddForm] = useState(false);
-  const [newId, setNewId] = useState("");
-  const [newCommand, setNewCommand] = useState("npx");
-  const [newArgs, setNewArgs] = useState("");
-  const [newEnvKey, setNewEnvKey] = useState("");
-  const [newEnvVal, setNewEnvVal] = useState("");
-  const [savingServer, setSavingServer] = useState(false);
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
 
   const refreshMcpServers = useCallback(async () => {
@@ -125,40 +125,6 @@ export function McpSettingsPage({
     await Promise.all(mcpServers.map((s) => handleProbeServer(s.id)));
   };
 
-  const handleAddServer = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!newId.trim() || !newCommand.trim()) return;
-    setSavingServer(true);
-    setMcpError(null);
-    try {
-      const args = newArgs
-        .trim()
-        .split(/\s+/)
-        .filter(Boolean);
-      const env: Record<string, string> = {};
-      if (newEnvKey.trim() && newEnvVal.trim()) {
-        env[newEnvKey.trim()] = newEnvVal.trim();
-      }
-      await getMcpConfigAdapter().saveServer({
-        id: newId.trim(),
-        command: newCommand.trim(),
-        args,
-        env,
-      });
-      setNewId("");
-      setNewCommand("npx");
-      setNewArgs("");
-      setNewEnvKey("");
-      setNewEnvVal("");
-      setShowAddForm(false);
-      await refreshMcpServers();
-    } catch (err) {
-      setMcpError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSavingServer(false);
-    }
-  };
-
   const handleRemoveServer = async (id: string) => {
     setConfirmRemoveId(null);
     setMcpError(null);
@@ -175,6 +141,11 @@ export function McpSettingsPage({
     }
   };
 
+  const onboardingEnabled = useFlag("onboarding") === "on";
+  const mcpNote = mcpSupportNote(
+    providerStatus?.desktopOnly ? null : providerStatus?.settings.authMode,
+    useFlag("mcp-sources"),
+  );
   const activeProviderSummary = formatActiveProviderLabel(providerStatus);
 
   return (
@@ -189,6 +160,20 @@ export function McpSettingsPage({
           OpenCode, Codex, or BYOK), inspect runtime adapters, and manage
           strictly read-only MCP servers.
         </p>
+        {onboardingEnabled ? (
+          <p className="al-intake-hint">
+            <a
+              href={formatRouteHref("/welcome")}
+              onClick={(e) => {
+                e.preventDefault();
+                updateOnboarding({ dismissedAt: null });
+                navigate("/welcome");
+              }}
+            >
+              Open the setup guide
+            </a>
+          </p>
+        ) : null}
       </header>
 
       <section className="al-intake__section" aria-label="AI Provider">
@@ -331,6 +316,8 @@ export function McpSettingsPage({
           the target course directory.
         </p>
 
+        {mcpNote ? <p className="al-intake-hint">{mcpNote}</p> : null}
+
         {mcpError ? (
           <p className="al-intake-error" role="alert">
             {mcpError}
@@ -338,74 +325,12 @@ export function McpSettingsPage({
         ) : null}
 
         {showAddForm ? (
-          <form className="al-mcp__form" onSubmit={(e) => void handleAddServer(e)}>
-            <div className="al-mcp__form-grid">
-              <label className="al-intake-field">
-                <span className="al-intake-label">Server ID</span>
-                <input
-                  type="text"
-                  className="al-intake-input al-intake-input--mono"
-                  placeholder="e.g. slack-readonly"
-                  value={newId}
-                  onChange={(e) => setNewId(e.target.value)}
-                  required
-                />
-              </label>
-              <label className="al-intake-field">
-                <span className="al-intake-label">Command</span>
-                <input
-                  type="text"
-                  className="al-intake-input al-intake-input--mono"
-                  placeholder="npx"
-                  value={newCommand}
-                  onChange={(e) => setNewCommand(e.target.value)}
-                  required
-                />
-              </label>
-            </div>
-            <label className="al-intake-field">
-              <span className="al-intake-label">Arguments (space-separated)</span>
-              <input
-                type="text"
-                className="al-intake-input al-intake-input--mono"
-                placeholder="-y @modelcontextprotocol/server-filesystem ./local-sources"
-                value={newArgs}
-                onChange={(e) => setNewArgs(e.target.value)}
-              />
-            </label>
-            <div className="al-mcp__form-grid">
-              <label className="al-intake-field">
-                <span className="al-intake-label">Env var key (optional)</span>
-                <input
-                  type="text"
-                  className="al-intake-input al-intake-input--mono"
-                  placeholder="GITHUB_PERSONAL_ACCESS_TOKEN"
-                  value={newEnvKey}
-                  onChange={(e) => setNewEnvKey(e.target.value)}
-                />
-              </label>
-              <label className="al-intake-field">
-                <span className="al-intake-label">Env value / placeholder</span>
-                <input
-                  type="text"
-                  className="al-intake-input al-intake-input--mono"
-                  placeholder="${GITHUB_READONLY_TOKEN}"
-                  value={newEnvVal}
-                  onChange={(e) => setNewEnvVal(e.target.value)}
-                />
-              </label>
-            </div>
-            <div className="al-intake-actions">
-              <button
-                type="submit"
-                className="al-intake-btn"
-                data-variant="primary"
-                disabled={savingServer}
-              >
-                {savingServer ? "Saving…" : "Save to .mcp.json"}
-              </button>
-            </div>
-          </form>
+          <McpServerForm
+            onSaved={() => {
+              setShowAddForm(false);
+              void refreshMcpServers();
+            }}
+          />
         ) : null}
 
         {mcpLoading ? (
@@ -500,6 +425,8 @@ export function McpSettingsPage({
           </ul>
         )}
       </section>
+
+      <LabsSection />
 
       <AiProviderDrawer
         open={drawerOpen}

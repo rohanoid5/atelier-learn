@@ -100,7 +100,7 @@ function EditorialBookLayout({
       data-layout="editorial"
       data-toc-open={tocOpen ? "true" : "false"}
     >
-      <aside className="al-editorial__sidebar" aria-label="Book contents">
+      <aside data-tour="lesson-nav" className="al-editorial__sidebar" aria-label="Book contents">
         <div className="al-editorial__sidebar-head">
           <div>
             <div className="al-editorial__book-title">{courseTitle}</div>
@@ -192,7 +192,7 @@ function EditorialSprintLayout({
           <h1 className="al-editorial__title">{courseTitle}</h1>
           <p className="al-editorial__subtitle">{courseSubtitle}</p>
 
-          <nav className="al-editorial__toc" aria-label="Module index">
+          <nav data-tour="lesson-nav" className="al-editorial__toc" aria-label="Module index">
             {nodes.map((node) => {
               const active = node.id === activeNodeId;
               return (

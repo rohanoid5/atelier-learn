@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 24 24" fill="none">
+  <!-- Same mark as AtelierLogoMark in DesignSystemSwitcher.tsx, inset to the macOS icon grid. -->
+  <g transform="translate(12 12) scale(0.878) translate(-12 -12)">
+    <rect x="1" y="1" width="22" height="22" rx="5" fill="#191918"/>
+    <path d="M6.8 18.8L12 7.4l5.2 11.4h-2.3l-1.05-2.45h-3.7L9.1 18.8H6.8zm3.95-4.45h2.5L12 11.45l-1.25 2.9z" fill="#FAF8F5"/>
+    <circle cx="12" cy="5.6" r="1.25" fill="#D94E28"/>
+  </g>
+</svg>

@@ -54,7 +54,7 @@ local-sources/              files you dropped in
 .mcp.json                   your source connections
 ```
 
-The desktop app keeps its own courses and progress in the app data folder. On a Mac that is `~/Library/Application Support/com.atelier.learn/`, with progress in `atelier.db`.
+The desktop app keeps its own courses and progress in the app data folder. On a Mac that is `~/Library/Application Support/com.atelier.learn/`, with progress in `atelier.db`. Debug builds may also have a `dev-sandbox/` folder there, used to test a fresh install. It is safe to delete while the app is closed and showing your real data.
 
 ## When something looks wrong
 

@@ -9,6 +9,7 @@ import type {
   FaultSandboxState,
   RetrievalGateState,
 } from "@atelier/ui-primitives";
+import { scopedKey } from "../platform/profileScope";
 import type { SpacedReviewItem } from "./spacedReview";
 
 export type NodeMasteryStatus =
@@ -430,7 +431,7 @@ export function normalizeCourseState(
 export function loadCourseStateSync(slug: string): PersistedCourseState {
   if (typeof window === "undefined") return createEmptyCourseState(slug);
   try {
-    const raw = window.localStorage.getItem(storageKey(slug));
+    const raw = window.localStorage.getItem(scopedKey(storageKey(slug)));
     if (!raw) return createEmptyCourseState(slug);
     return normalizeCourseState(slug, JSON.parse(raw));
   } catch {
@@ -444,7 +445,7 @@ function openCourseDb(): Promise<IDBDatabase | null> {
   }
   return new Promise((resolve) => {
     try {
-      const request = window.indexedDB.open(IDB_NAME, IDB_VERSION);
+      const request = window.indexedDB.open(scopedKey(IDB_NAME), IDB_VERSION);
       request.onupgradeneeded = () => {
         const db = request.result;
         if (!db.objectStoreNames.contains(IDB_STORE)) {
@@ -490,7 +491,7 @@ export function saveCourseStateToWeb(state: PersistedCourseState): void {
   };
 
   try {
-    window.localStorage.setItem(storageKey(state.slug), JSON.stringify(stamped));
+    window.localStorage.setItem(scopedKey(storageKey(state.slug)), JSON.stringify(stamped));
   } catch {
     // Ignore quota or storage restriction errors
   }

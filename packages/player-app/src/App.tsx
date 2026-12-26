@@ -1,23 +1,32 @@
-import React from "react";
+import React, { Suspense } from "react";
 import { BackgroundCompilePill } from "./components/BackgroundCompilePill";
 import { DesignSystemSwitcher } from "./components/DesignSystemSwitcher";
 import { DesignSystemProvider } from "./design-system";
+import { useFlag } from "./flags";
+import { TourOverlay } from "./onboarding/TourOverlay";
 import { CreditsPage } from "./pages/CreditsPage";
 import { HomePage } from "./pages/HomePage";
 import { KitchenSinkPage } from "./pages/KitchenSinkPage";
 import { CoursePlayerPage } from "./pages/course/CoursePlayerPage";
 import { NewCoursePage } from "./pages/new/NewCoursePage";
 import { PREVIEW_FRAME_PATH, PreviewFramePage } from "./pages/new/PreviewFramePage";
+import { WelcomePage } from "./pages/welcome/WelcomePage";
 import { McpSettingsPage } from "./pages/settings/McpSettingsPage";
 import {
   formatRouteHref,
   isAuthoringEnabled,
   useAppRouter,
 } from "./platform";
+import { DEBUG_TOOLS, isDebugPageEnabled } from "./platform/bootstrap";
+
+const DebugPage = DEBUG_TOOLS
+  ? React.lazy(() => import("./pages/debug/DebugPage"))
+  : null;
 
 export function App() {
   const { pathname, navigate } = useAppRouter();
   const authoringEnabled = isAuthoringEnabled();
+  const onboardingEnabled = useFlag("onboarding") === "on";
 
   if (authoringEnabled && pathname === PREVIEW_FRAME_PATH) {
     // Embedded iframe: its studio comes only from ?design= and must not clobber the parent's saved choice.
@@ -45,6 +54,14 @@ export function App() {
         navigate={navigate}
         initialOpenProviderDrawer={pathname === "/settings/ai-provider"}
       />
+    );
+  } else if (authoringEnabled && onboardingEnabled && pathname === "/welcome") {
+    page = <WelcomePage navigate={navigate} />;
+  } else if (DebugPage && isDebugPageEnabled() && pathname === "/debug") {
+    page = (
+      <Suspense fallback={null}>
+        <DebugPage navigate={navigate} />
+      </Suspense>
     );
   } else if (pathname === "/credits") {
     page = <CreditsPage />;
@@ -117,7 +134,10 @@ export function App() {
       />
       {page}
       {authoringEnabled ? (
-        <BackgroundCompilePill pathname={pathname} navigate={navigate} />
+        <>
+          <BackgroundCompilePill pathname={pathname} navigate={navigate} />
+          <TourOverlay pathname={pathname} navigate={navigate} />
+        </>
       ) : null}
     </DesignSystemProvider>
   );

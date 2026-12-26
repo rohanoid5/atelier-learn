@@ -108,6 +108,7 @@ export function InstrumentLayout({
       {/* Collapsible 240px Left Command Rail */}
       <aside
         className="al-instrument__rail"
+        data-tour="lesson-nav"
         aria-label="Course command rail"
         aria-hidden={railCollapsed}
       >

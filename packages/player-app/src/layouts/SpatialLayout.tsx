@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { bookNeighbors } from "./BookTree";
+import { scopedKey } from "../platform/profileScope";
 import type { ShellLayoutProps } from "./types";
 
 const NODE_WIDTH = 276;
@@ -15,7 +16,7 @@ function positionStorageKey(courseTitle: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
-  return `atelier.spatial.positions.v1.${slug || "default"}`;
+  return scopedKey(`atelier.spatial.positions.v1.${slug || "default"}`);
 }
 
 function loadSavedPositions(
@@ -546,6 +547,7 @@ export function SpatialLayout({
           <div
             className="al-spatial__filters"
             role="search"
+            data-tour="lesson-nav"
             aria-label="Filter concept DAG"
           >
             <input

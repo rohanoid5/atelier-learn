@@ -1,0 +1,45 @@
+{
+  "onboarding": {
+    "description": "First-run setup page at /welcome, plus its links in the Library and Settings.",
+    "kind": "release",
+    "variants": ["off", "on"],
+    "defaults": { "dev": "on", "beta": "on", "stable": "off" },
+    "labs": false,
+    "addedIn": "0.1.0",
+    "removeBy": "0.4.0"
+  },
+  "onboarding-tour": {
+    "description": "Short guided tour of the Library, a lesson, and New Course.",
+    "kind": "release",
+    "variants": ["off", "on"],
+    "defaults": { "dev": "on", "beta": "on", "stable": "off" },
+    "labs": false,
+    "addedIn": "0.1.0",
+    "removeBy": "0.4.0"
+  },
+  "mcp-sources": {
+    "description": "Give desktop compiles your MCP servers through the read-only proxy. \"tested\" covers Copilot and OpenCode; \"all\" adds Claude Code and Codex, which have not been tested live.",
+    "kind": "release",
+    "variants": ["off", "tested", "all"],
+    "defaults": { "dev": "tested", "beta": "tested", "stable": "off" },
+    "labs": false,
+    "addedIn": "0.1.0",
+    "removeBy": "0.4.0"
+  },
+  "debug-provider-state": {
+    "description": "Pretend the AI provider is missing, signed out, or ready. Desktop only.",
+    "kind": "debug",
+    "variants": ["real", "none", "needs-sign-in", "ready"],
+    "defaults": { "dev": "real", "beta": "real", "stable": "real" },
+    "labs": false,
+    "addedIn": "0.1.0"
+  },
+  "debug-hide-samples": {
+    "description": "Hide the sample courses that ship with the app, to see a completely empty Library.",
+    "kind": "debug",
+    "variants": ["off", "on"],
+    "defaults": { "dev": "off", "beta": "off", "stable": "off" },
+    "labs": false,
+    "addedIn": "0.1.0"
+  }
+}

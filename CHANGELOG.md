@@ -7,6 +7,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- **Setup guide (`/welcome`) and in-app tour:** on a fresh desktop install, walks through connecting an AI provider, adding sources, looking around a sample, and creating a first course. A provider only counts as connected after it answers a test prompt. On in dev and beta, off in stable.
+- **Feature flags and a debug page (`/debug`):** per-channel defaults, a Labs section in Settings, and a debug-only page to switch variants or open an empty copy of the app without touching real data. See `docs/FEATURE_FLAGS.md`.
+- **MCP sources in desktop compiles:** GitHub Copilot and OpenCode can now use the servers saved in Settings, through a proxy that hides and blocks tools that write. OpenCode compiles no longer load servers from your own OpenCode config. Claude Code and Codex are behind the `all` variant until tested. On in dev and beta, off in stable.
 - **Credits page (`/credits`) and `CREDITS.md`** listing the books and research behind the learning modes, linked from the Library, New Course, and exported sites.
 - **AGPL-3.0 licence** (`LICENSE`).
 - **Interactive Books (Phase A):**
@@ -61,6 +64,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The saved ids changed to match: `real-world-practice`, `active-recall`, `skip-what-you-know`, and the `teach-back-challenge` block. Courses, drafts, `.atelier` archives, and progress backups that use the old ids still load.
 
 ### Fixed
+- **Sample simulations in packaged apps:** the four sample courses are now included in the bundle, so their simulations load outside a source checkout.
+- **Desktop release builds:** added the full app icon set, which Windows builds require, and macOS builds no longer fail when no Apple certificate is configured.
 - **Browser compile no longer claims success:** on the Vite dev server, a sprint compile now shows **Inputs staged** with the command to run, and its Library card stays a draft until `manifest.json` exists.
 - **Browser drafts can be edited and resumed:** `/api/courses` returns the saved request, so draft cards get **Resume compile** and **Edit request**.
 - **Settings in the browser** shows **Desktop app only** instead of reporting AI tools as not installed, and no longer pretends to save a provider.

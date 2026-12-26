@@ -6,6 +6,7 @@ import {
   type LessonOutline,
   type MilestoneProject,
 } from "@atelier/schema";
+import { scopedKey } from "../platform/profileScope";
 
 const MAX_STARTER_CHAPTERS = 12;
 const LESSONS_PER_STARTER_CHAPTER = 3;
@@ -321,7 +322,7 @@ const DRAFT_PREFIX = "atelier.syllabusDraft.";
 /** Unsaved syllabus edits survive a reload; book.json on disk is the saved copy. */
 export function loadSyllabusDraft(slug: string): BookBlueprint | null {
   try {
-    const raw = window.localStorage.getItem(DRAFT_PREFIX + slug);
+    const raw = window.localStorage.getItem(scopedKey(DRAFT_PREFIX + slug));
     const parsed = raw ? BookBlueprintSchema.safeParse(JSON.parse(raw)) : null;
     return parsed?.success ? parsed.data : null;
   } catch {
@@ -332,7 +333,7 @@ export function loadSyllabusDraft(slug: string): BookBlueprint | null {
 export function saveSyllabusDraft(book: BookBlueprint): void {
   try {
     window.localStorage.setItem(
-      DRAFT_PREFIX + book.request.slug,
+      scopedKey(DRAFT_PREFIX + book.request.slug),
       JSON.stringify(book),
     );
   } catch {
@@ -342,7 +343,7 @@ export function saveSyllabusDraft(book: BookBlueprint): void {
 
 export function clearSyllabusDraft(slug: string): void {
   try {
-    window.localStorage.removeItem(DRAFT_PREFIX + slug);
+    window.localStorage.removeItem(scopedKey(DRAFT_PREFIX + slug));
   } catch {
     // Storage unavailable
   }

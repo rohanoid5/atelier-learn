@@ -145,14 +145,15 @@ function ModelPickerField({
   );
 }
 
-export function AiProviderDrawer({
-  open,
+/** Callbacks must be stable: a new `onStatusChange` reloads the provider status. */
+export function AiProviderForm({
   onClose,
   onStatusChange,
+  onSaved,
 }: {
-  open: boolean;
-  onClose: () => void;
+  onClose?: () => void;
   onStatusChange?: (status: ProviderStatusResponse) => void;
+  onSaved?: () => void;
 }) {
   const [status, setStatus] = useState<ProviderStatusResponse | null>(null);
   const [authMode, setAuthMode] = useState<AuthMode>("github-copilot");
@@ -256,22 +257,8 @@ export function AiProviderDrawer({
   }, [fetchModelsFor, hydrateFromStatus]);
 
   useEffect(() => {
-    if (!open) return;
     void refreshStatus();
-  }, [open, refreshStatus]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
-
-  if (!open) return null;
+  }, [refreshStatus]);
 
   const providerMeta = BYOK_PROVIDER_DEFAULTS[byokProvider];
 
@@ -373,6 +360,7 @@ export function AiProviderDrawer({
         tone: "pass",
         message: savedMessage,
       });
+      onSaved?.();
     } catch (err) {
       setFeedback({
         tone: "fail",
@@ -426,6 +414,456 @@ export function AiProviderDrawer({
   };
 
   return (
+    <form className="al-drawer__form" onSubmit={(e) => void handleSave(e)}>
+      <div className="al-intake-field">
+        <span className="al-intake-label" id="ai-auth-mode-label">
+          Authentication mode
+        </span>
+        <div
+          className="al-intake-segmented al-drawer__mode-grid"
+          role="radiogroup"
+          aria-labelledby="ai-auth-mode-label"
+        >
+          <button
+            type="button"
+            role="radio"
+            aria-checked={authMode === "github-copilot"}
+            data-active={authMode === "github-copilot" ? "true" : "false"}
+            className="al-intake-segmented__opt"
+            onClick={() => handleSwitchAuthMode("github-copilot")}
+          >
+            <span>GitHub Copilot</span>
+            <span className="al-intake-segmented__hint">
+              Crash-isolated stdio SDK
+            </span>
+          </button>
+          {CLI_AGENT_MODES.map((cliId) => {
+            const cliMeta = CLI_AGENT_META[cliId];
+            const cliStat = status?.[cliId];
+            return (
+              <button
+                key={cliId}
+                type="button"
+                role="radio"
+                aria-checked={authMode === cliId}
+                data-active={authMode === cliId ? "true" : "false"}
+                className="al-intake-segmented__opt"
+                onClick={() => handleSwitchAuthMode(cliId)}
+              >
+                <span>{cliMeta.label}</span>
+                <span className="al-intake-segmented__hint">
+                  {cliStat?.cliFound ? "CLI installed" : cliMeta.shortHint}
+                </span>
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            role="radio"
+            aria-checked={authMode === "byok"}
+            data-active={authMode === "byok" ? "true" : "false"}
+            className="al-intake-segmented__opt"
+            onClick={() => handleSwitchAuthMode("byok")}
+          >
+            <span>Bring Your Own Key</span>
+            <span className="al-intake-segmented__hint">
+              Anthropic, OpenAI, Gemini, Ollama
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {authMode === "github-copilot" ? (
+        <section
+          className="al-drawer__panel"
+          aria-label="GitHub Copilot authentication"
+        >
+          <div className="al-drawer__status-row">
+            <span className="al-intake-label">Copilot CLI / SDK status</span>
+            <span
+              className="al-intake-badge"
+              data-tone={status?.copilot.authenticated ? "pass" : "warn"}
+            >
+              {loading
+                ? "Checking…"
+                : status?.desktopOnly
+                  ? "Desktop app only"
+                  : status?.copilot.authenticated
+                    ? status.copilot.login
+                      ? `Signed in · @${status.copilot.login}`
+                      : "Authenticated"
+                    : "Not signed in"}
+            </span>
+          </div>
+
+          <p className="al-intake-hint">
+            {status?.copilot.statusMessage ??
+              "Checking local GitHub Copilot CLI and OAuth status…"}
+          </p>
+
+          <div className="al-intake-actions">
+            {!status?.copilot.authenticated && !status?.desktopOnly ? (
+              <button
+                type="button"
+                className="al-intake-btn"
+                data-variant="secondary"
+                disabled={saving || loading}
+                onClick={() => void handleTriggerOAuth()}
+              >
+                Sign in with GitHub OAuth
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="al-intake-btn"
+              data-variant="ghost"
+              disabled={saving || loading}
+              onClick={() => void refreshStatus()}
+            >
+              Re-check status
+            </button>
+          </div>
+
+          {oauthResult && !status?.copilot.authenticated ? (
+            <div
+              className="al-intake-status"
+              data-tone={oauthResult.authenticated ? "pass" : "conflict"}
+              role="status"
+            >
+              <p>{oauthResult.message}</p>
+              {oauthResult.commandHint ? (
+                <code>{oauthResult.commandHint}</code>
+              ) : null}
+            </div>
+          ) : null}
+
+          <ModelPickerField
+            id="copilot-model-select"
+            label="Copilot model"
+            model={model}
+            placeholder="claude-sonnet-4.5"
+            models={models}
+            fetching={fetchingModels}
+            fetchError={modelsError}
+            onSelectModel={setModel}
+            onFetchModels={() =>
+              void fetchModelsFor({
+                authMode: "github-copilot",
+                byokProvider,
+              })
+            }
+          />
+        </section>
+      ) : isCliAgentMode(authMode) ? (
+        (() => {
+          const cliMeta = CLI_AGENT_META[authMode];
+          const cliStatus = status?.[authMode];
+          const hasKeyForCli =
+            Boolean(status?.hasStoredSecret) &&
+            status?.storedSecretAccount === cliMeta.keychainAccount;
+
+          return (
+            <section
+              className="al-drawer__panel"
+              aria-label={`${cliMeta.label} CLI configuration`}
+            >
+              <div className="al-drawer__status-row">
+                <span className="al-intake-label">
+                  {cliMeta.label} CLI status
+                </span>
+                <span
+                  className="al-intake-badge"
+                  data-tone={
+                    cliStatus?.cliFound
+                      ? cliStatus.authenticated
+                        ? "pass"
+                        : "pending"
+                      : "pending"
+                  }
+                >
+                  {loading
+                    ? "Checking…"
+                    : status?.desktopOnly
+                      ? "Desktop app only"
+                      : cliStatus?.cliFound
+                        ? cliStatus.authenticated
+                          ? cliStatus.version
+                            ? `Ready · ${cliStatus.version}`
+                            : "Ready"
+                          : "Installed"
+                        : "Not found on PATH"}
+                </span>
+              </div>
+
+              <p className="al-intake-hint">
+                {cliStatus?.statusMessage ??
+                  `Checking local ${cliMeta.label} CLI (\`${cliMeta.binary}\`) installation…`}
+              </p>
+
+              {cliStatus?.cliPath ? (
+                <p className="al-intake-hint">
+                  Binary: <code>{cliStatus.cliPath}</code>
+                </p>
+              ) : (
+                <p className="al-intake-hint">
+                  Install: <code>{cliStatus?.installHint ?? cliMeta.installHint}</code>
+                </p>
+              )}
+
+              <div className="al-intake-actions">
+                <button
+                  type="button"
+                  className="al-intake-btn"
+                  data-variant="ghost"
+                  disabled={saving || loading}
+                  onClick={() => void refreshStatus()}
+                >
+                  Re-check status
+                </button>
+              </div>
+
+              {cliMeta.supportsOptionalApiKey ? (
+                <div className="al-intake-field">
+                  <div className="al-drawer__status-row">
+                    <label
+                      htmlFor={`cli-apikey-${authMode}`}
+                      className="al-intake-label"
+                    >
+                      {cliMeta.apiKeyLabel}
+                    </label>
+                    {hasKeyForCli ? (
+                      <span className="al-intake-badge" data-tone="pass">
+                        Stored in OS Keychain
+                      </span>
+                    ) : null}
+                  </div>
+                  <input
+                    id={`cli-apikey-${authMode}`}
+                    type="password"
+                    autoComplete="off"
+                    className="al-intake-input al-intake-input--mono"
+                    value={apiKeyInput}
+                    placeholder={
+                      hasKeyForCli
+                        ? "•••••••••••••••• (leave blank to keep stored key)"
+                        : cliMeta.apiKeyPlaceholder
+                    }
+                    onChange={(e) => setApiKeyInput(e.target.value)}
+                  />
+                </div>
+              ) : null}
+
+              <ModelPickerField
+                id={`cli-model-${authMode}`}
+                label={`${cliMeta.label} model`}
+                model={model}
+                placeholder={cliMeta.modelPlaceholder}
+                allowEmptyDefault={authMode === "opencode"}
+                emptyLabel={
+                  authMode === "opencode"
+                    ? "Use OpenCode default model"
+                    : undefined
+                }
+                models={models}
+                fetching={fetchingModels}
+                fetchError={modelsError}
+                onSelectModel={setModel}
+                onFetchModels={() =>
+                  void fetchModelsFor({
+                    authMode,
+                    byokProvider,
+                    apiKey: apiKeyInput,
+                  })
+                }
+              />
+
+              {hasKeyForCli ? (
+                <div className="al-intake-actions">
+                  <button
+                    type="button"
+                    className="al-intake-btn"
+                    data-variant="ghost"
+                    disabled={saving}
+                    onClick={() => void handleDeleteSecret()}
+                  >
+                    Remove stored key from Keychain
+                  </button>
+                </div>
+              ) : null}
+            </section>
+          );
+        })()
+      ) : (
+        <section
+          className="al-drawer__panel"
+          aria-label="BYOK provider configuration"
+        >
+          <div className="al-intake-field">
+            <label htmlFor="byok-provider-select" className="al-intake-label">
+              Provider
+            </label>
+            <select
+              id="byok-provider-select"
+              className="al-intake-input"
+              value={byokProvider}
+              onChange={(e) =>
+                handleSelectByokProvider(
+                  e.target.value as ByokProviderKind,
+                )
+              }
+            >
+              {BYOK_PROVIDERS.map((id) => (
+                <option key={id} value={id}>
+                  {BYOK_PROVIDER_DEFAULTS[id].label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="al-intake-field">
+            <label htmlFor="byok-endpoint-input" className="al-intake-label">
+              {byokProvider === "ollama"
+                ? "Local Ollama endpoint URL"
+                : "Custom endpoint URL (optional)"}
+            </label>
+            <input
+              id="byok-endpoint-input"
+              type="url"
+              className="al-intake-input al-intake-input--mono"
+              value={endpointUrl}
+              placeholder={providerMeta.defaultEndpoint}
+              onChange={(e) => setEndpointUrl(e.target.value)}
+            />
+          </div>
+
+          <div className="al-intake-field">
+            <div className="al-drawer__status-row">
+              <label htmlFor="byok-apikey-input" className="al-intake-label">
+                {providerMeta.requiresApiKey
+                  ? "API key (stored in OS Keychain)"
+                  : "Optional auth token (stored in OS Keychain)"}
+              </label>
+              {status?.hasStoredSecret &&
+              status.storedSecretAccount === `byok:${byokProvider}` ? (
+                <span className="al-intake-badge" data-tone="pass">
+                  Stored in OS Keychain
+                </span>
+              ) : null}
+            </div>
+            <input
+              id="byok-apikey-input"
+              type="password"
+              autoComplete="off"
+              className="al-intake-input al-intake-input--mono"
+              value={apiKeyInput}
+              placeholder={
+                status?.hasStoredSecret &&
+                status.storedSecretAccount === `byok:${byokProvider}`
+                  ? "•••••••••••••••• (leave blank to keep stored key)"
+                  : providerMeta.keyPlaceholder
+              }
+              onChange={(e) => setApiKeyInput(e.target.value)}
+            />
+          </div>
+
+          <ModelPickerField
+            id="byok-model-select"
+            label="Model"
+            model={model}
+            placeholder={providerMeta.defaultModel}
+            models={models}
+            fetching={fetchingModels}
+            fetchError={modelsError}
+            onSelectModel={setModel}
+            onFetchModels={() =>
+              void fetchModelsFor({
+                authMode: "byok",
+                byokProvider,
+                endpointUrl,
+                apiKey: apiKeyInput,
+              })
+            }
+          />
+
+          {status?.hasStoredSecret &&
+          status.storedSecretAccount === `byok:${byokProvider}` ? (
+            <div className="al-intake-actions">
+              <button
+                type="button"
+                className="al-intake-btn"
+                data-variant="ghost"
+                disabled={saving}
+                onClick={() => void handleDeleteSecret()}
+              >
+                Remove stored key from Keychain
+              </button>
+            </div>
+          ) : null}
+        </section>
+      )}
+
+      {feedback ? (
+        <div
+          className="al-intake-status"
+          data-tone={feedback.tone}
+          role="status"
+        >
+          <p>{feedback.message}</p>
+        </div>
+      ) : null}
+
+      <div className="al-drawer__footer">
+        <button
+          type="submit"
+          className="al-intake-btn"
+          data-variant="primary"
+          disabled={saving || Boolean(status?.desktopOnly)}
+          title={
+            status?.desktopOnly
+              ? "AI providers can only be set up in the desktop app"
+              : undefined
+          }
+        >
+          {saving ? "Saving…" : "Save AI Provider"}
+        </button>
+        {onClose ? (
+          <button
+            type="button"
+            className="al-intake-btn"
+            data-variant="ghost"
+            onClick={onClose}
+          >
+            Done
+          </button>
+        ) : null}
+      </div>
+    </form>
+  );
+}
+
+export function AiProviderDrawer({
+  open,
+  onClose,
+  onStatusChange,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onStatusChange?: (status: ProviderStatusResponse) => void;
+}) {
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  return (
     <div
       className="al-drawer-backdrop"
       role="presentation"
@@ -465,428 +903,7 @@ export function AiProviderDrawer({
           <code>com.atelier.learn</code> — never written to disk or SQLite.
         </p>
 
-        <form className="al-drawer__form" onSubmit={(e) => void handleSave(e)}>
-          <div className="al-intake-field">
-            <span className="al-intake-label" id="ai-auth-mode-label">
-              Authentication mode
-            </span>
-            <div
-              className="al-intake-segmented al-drawer__mode-grid"
-              role="radiogroup"
-              aria-labelledby="ai-auth-mode-label"
-            >
-              <button
-                type="button"
-                role="radio"
-                aria-checked={authMode === "github-copilot"}
-                data-active={authMode === "github-copilot" ? "true" : "false"}
-                className="al-intake-segmented__opt"
-                onClick={() => handleSwitchAuthMode("github-copilot")}
-              >
-                <span>GitHub Copilot</span>
-                <span className="al-intake-segmented__hint">
-                  Crash-isolated stdio SDK
-                </span>
-              </button>
-              {CLI_AGENT_MODES.map((cliId) => {
-                const cliMeta = CLI_AGENT_META[cliId];
-                const cliStat = status?.[cliId];
-                return (
-                  <button
-                    key={cliId}
-                    type="button"
-                    role="radio"
-                    aria-checked={authMode === cliId}
-                    data-active={authMode === cliId ? "true" : "false"}
-                    className="al-intake-segmented__opt"
-                    onClick={() => handleSwitchAuthMode(cliId)}
-                  >
-                    <span>{cliMeta.label}</span>
-                    <span className="al-intake-segmented__hint">
-                      {cliStat?.cliFound ? "CLI installed" : cliMeta.shortHint}
-                    </span>
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                role="radio"
-                aria-checked={authMode === "byok"}
-                data-active={authMode === "byok" ? "true" : "false"}
-                className="al-intake-segmented__opt"
-                onClick={() => handleSwitchAuthMode("byok")}
-              >
-                <span>Bring Your Own Key</span>
-                <span className="al-intake-segmented__hint">
-                  Anthropic, OpenAI, Gemini, Ollama
-                </span>
-              </button>
-            </div>
-          </div>
-
-          {authMode === "github-copilot" ? (
-            <section
-              className="al-drawer__panel"
-              aria-label="GitHub Copilot authentication"
-            >
-              <div className="al-drawer__status-row">
-                <span className="al-intake-label">Copilot CLI / SDK status</span>
-                <span
-                  className="al-intake-badge"
-                  data-tone={status?.copilot.authenticated ? "pass" : "warn"}
-                >
-                  {loading
-                    ? "Checking…"
-                    : status?.desktopOnly
-                      ? "Desktop app only"
-                      : status?.copilot.authenticated
-                        ? status.copilot.login
-                          ? `Signed in · @${status.copilot.login}`
-                          : "Authenticated"
-                        : "Not signed in"}
-                </span>
-              </div>
-
-              <p className="al-intake-hint">
-                {status?.copilot.statusMessage ??
-                  "Checking local GitHub Copilot CLI and OAuth status…"}
-              </p>
-
-              <div className="al-intake-actions">
-                {!status?.copilot.authenticated && !status?.desktopOnly ? (
-                  <button
-                    type="button"
-                    className="al-intake-btn"
-                    data-variant="secondary"
-                    disabled={saving || loading}
-                    onClick={() => void handleTriggerOAuth()}
-                  >
-                    Sign in with GitHub OAuth
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  className="al-intake-btn"
-                  data-variant="ghost"
-                  disabled={saving || loading}
-                  onClick={() => void refreshStatus()}
-                >
-                  Re-check status
-                </button>
-              </div>
-
-              {oauthResult && !status?.copilot.authenticated ? (
-                <div
-                  className="al-intake-status"
-                  data-tone={oauthResult.authenticated ? "pass" : "conflict"}
-                  role="status"
-                >
-                  <p>{oauthResult.message}</p>
-                  {oauthResult.commandHint ? (
-                    <code>{oauthResult.commandHint}</code>
-                  ) : null}
-                </div>
-              ) : null}
-
-              <ModelPickerField
-                id="copilot-model-select"
-                label="Copilot model"
-                model={model}
-                placeholder="claude-sonnet-4.5"
-                models={models}
-                fetching={fetchingModels}
-                fetchError={modelsError}
-                onSelectModel={setModel}
-                onFetchModels={() =>
-                  void fetchModelsFor({
-                    authMode: "github-copilot",
-                    byokProvider,
-                  })
-                }
-              />
-            </section>
-          ) : isCliAgentMode(authMode) ? (
-            (() => {
-              const cliMeta = CLI_AGENT_META[authMode];
-              const cliStatus = status?.[authMode];
-              const hasKeyForCli =
-                Boolean(status?.hasStoredSecret) &&
-                status?.storedSecretAccount === cliMeta.keychainAccount;
-
-              return (
-                <section
-                  className="al-drawer__panel"
-                  aria-label={`${cliMeta.label} CLI configuration`}
-                >
-                  <div className="al-drawer__status-row">
-                    <span className="al-intake-label">
-                      {cliMeta.label} CLI status
-                    </span>
-                    <span
-                      className="al-intake-badge"
-                      data-tone={
-                        cliStatus?.cliFound
-                          ? cliStatus.authenticated
-                            ? "pass"
-                            : "pending"
-                          : "pending"
-                      }
-                    >
-                      {loading
-                        ? "Checking…"
-                        : status?.desktopOnly
-                          ? "Desktop app only"
-                          : cliStatus?.cliFound
-                            ? cliStatus.authenticated
-                              ? cliStatus.version
-                                ? `Ready · ${cliStatus.version}`
-                                : "Ready"
-                              : "Installed"
-                            : "Not found on PATH"}
-                    </span>
-                  </div>
-
-                  <p className="al-intake-hint">
-                    {cliStatus?.statusMessage ??
-                      `Checking local ${cliMeta.label} CLI (\`${cliMeta.binary}\`) installation…`}
-                  </p>
-
-                  {cliStatus?.cliPath ? (
-                    <p className="al-intake-hint">
-                      Binary: <code>{cliStatus.cliPath}</code>
-                    </p>
-                  ) : (
-                    <p className="al-intake-hint">
-                      Install: <code>{cliStatus?.installHint ?? cliMeta.installHint}</code>
-                    </p>
-                  )}
-
-                  <div className="al-intake-actions">
-                    <button
-                      type="button"
-                      className="al-intake-btn"
-                      data-variant="ghost"
-                      disabled={saving || loading}
-                      onClick={() => void refreshStatus()}
-                    >
-                      Re-check status
-                    </button>
-                  </div>
-
-                  {cliMeta.supportsOptionalApiKey ? (
-                    <div className="al-intake-field">
-                      <div className="al-drawer__status-row">
-                        <label
-                          htmlFor={`cli-apikey-${authMode}`}
-                          className="al-intake-label"
-                        >
-                          {cliMeta.apiKeyLabel}
-                        </label>
-                        {hasKeyForCli ? (
-                          <span className="al-intake-badge" data-tone="pass">
-                            Stored in OS Keychain
-                          </span>
-                        ) : null}
-                      </div>
-                      <input
-                        id={`cli-apikey-${authMode}`}
-                        type="password"
-                        autoComplete="off"
-                        className="al-intake-input al-intake-input--mono"
-                        value={apiKeyInput}
-                        placeholder={
-                          hasKeyForCli
-                            ? "•••••••••••••••• (leave blank to keep stored key)"
-                            : cliMeta.apiKeyPlaceholder
-                        }
-                        onChange={(e) => setApiKeyInput(e.target.value)}
-                      />
-                    </div>
-                  ) : null}
-
-                  <ModelPickerField
-                    id={`cli-model-${authMode}`}
-                    label={`${cliMeta.label} model`}
-                    model={model}
-                    placeholder={cliMeta.modelPlaceholder}
-                    allowEmptyDefault={authMode === "opencode"}
-                    emptyLabel={
-                      authMode === "opencode"
-                        ? "Use OpenCode default model"
-                        : undefined
-                    }
-                    models={models}
-                    fetching={fetchingModels}
-                    fetchError={modelsError}
-                    onSelectModel={setModel}
-                    onFetchModels={() =>
-                      void fetchModelsFor({
-                        authMode,
-                        byokProvider,
-                        apiKey: apiKeyInput,
-                      })
-                    }
-                  />
-
-                  {hasKeyForCli ? (
-                    <div className="al-intake-actions">
-                      <button
-                        type="button"
-                        className="al-intake-btn"
-                        data-variant="ghost"
-                        disabled={saving}
-                        onClick={() => void handleDeleteSecret()}
-                      >
-                        Remove stored key from Keychain
-                      </button>
-                    </div>
-                  ) : null}
-                </section>
-              );
-            })()
-          ) : (
-            <section
-              className="al-drawer__panel"
-              aria-label="BYOK provider configuration"
-            >
-              <div className="al-intake-field">
-                <label htmlFor="byok-provider-select" className="al-intake-label">
-                  Provider
-                </label>
-                <select
-                  id="byok-provider-select"
-                  className="al-intake-input"
-                  value={byokProvider}
-                  onChange={(e) =>
-                    handleSelectByokProvider(
-                      e.target.value as ByokProviderKind,
-                    )
-                  }
-                >
-                  {BYOK_PROVIDERS.map((id) => (
-                    <option key={id} value={id}>
-                      {BYOK_PROVIDER_DEFAULTS[id].label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="al-intake-field">
-                <label htmlFor="byok-endpoint-input" className="al-intake-label">
-                  {byokProvider === "ollama"
-                    ? "Local Ollama endpoint URL"
-                    : "Custom endpoint URL (optional)"}
-                </label>
-                <input
-                  id="byok-endpoint-input"
-                  type="url"
-                  className="al-intake-input al-intake-input--mono"
-                  value={endpointUrl}
-                  placeholder={providerMeta.defaultEndpoint}
-                  onChange={(e) => setEndpointUrl(e.target.value)}
-                />
-              </div>
-
-              <div className="al-intake-field">
-                <div className="al-drawer__status-row">
-                  <label htmlFor="byok-apikey-input" className="al-intake-label">
-                    {providerMeta.requiresApiKey
-                      ? "API key (stored in OS Keychain)"
-                      : "Optional auth token (stored in OS Keychain)"}
-                  </label>
-                  {status?.hasStoredSecret &&
-                  status.storedSecretAccount === `byok:${byokProvider}` ? (
-                    <span className="al-intake-badge" data-tone="pass">
-                      Stored in OS Keychain
-                    </span>
-                  ) : null}
-                </div>
-                <input
-                  id="byok-apikey-input"
-                  type="password"
-                  autoComplete="off"
-                  className="al-intake-input al-intake-input--mono"
-                  value={apiKeyInput}
-                  placeholder={
-                    status?.hasStoredSecret &&
-                    status.storedSecretAccount === `byok:${byokProvider}`
-                      ? "•••••••••••••••• (leave blank to keep stored key)"
-                      : providerMeta.keyPlaceholder
-                  }
-                  onChange={(e) => setApiKeyInput(e.target.value)}
-                />
-              </div>
-
-              <ModelPickerField
-                id="byok-model-select"
-                label="Model"
-                model={model}
-                placeholder={providerMeta.defaultModel}
-                models={models}
-                fetching={fetchingModels}
-                fetchError={modelsError}
-                onSelectModel={setModel}
-                onFetchModels={() =>
-                  void fetchModelsFor({
-                    authMode: "byok",
-                    byokProvider,
-                    endpointUrl,
-                    apiKey: apiKeyInput,
-                  })
-                }
-              />
-
-              {status?.hasStoredSecret &&
-              status.storedSecretAccount === `byok:${byokProvider}` ? (
-                <div className="al-intake-actions">
-                  <button
-                    type="button"
-                    className="al-intake-btn"
-                    data-variant="ghost"
-                    disabled={saving}
-                    onClick={() => void handleDeleteSecret()}
-                  >
-                    Remove stored key from Keychain
-                  </button>
-                </div>
-              ) : null}
-            </section>
-          )}
-
-          {feedback ? (
-            <div
-              className="al-intake-status"
-              data-tone={feedback.tone}
-              role="status"
-            >
-              <p>{feedback.message}</p>
-            </div>
-          ) : null}
-
-          <div className="al-drawer__footer">
-            <button
-              type="submit"
-              className="al-intake-btn"
-              data-variant="primary"
-              disabled={saving || Boolean(status?.desktopOnly)}
-              title={
-                status?.desktopOnly
-                  ? "AI providers can only be set up in the desktop app"
-                  : undefined
-              }
-            >
-              {saving ? "Saving…" : "Save AI Provider"}
-            </button>
-            <button
-              type="button"
-              className="al-intake-btn"
-              data-variant="ghost"
-              onClick={onClose}
-            >
-              Done
-            </button>
-          </div>
-        </form>
+        <AiProviderForm onClose={onClose} onStatusChange={onStatusChange} />
       </aside>
     </div>
   );

@@ -14,6 +14,12 @@ const isStaticSite = appTarget === "static-site";
 const base = isStaticSite ? "./" : "/";
 const tauriDevHost = process.env.TAURI_DEV_HOST;
 
+/** The dev server and `tauri build --debug`. Release and static-site bundles leave the tools out. */
+function hasDebugTools(command: "serve" | "build"): boolean {
+  if (isStaticSite) return false;
+  return command === "serve" || process.env.TAURI_ENV_DEBUG === "true";
+}
+
 function atelierSharedImportMapPlugin(assetBase: string): Plugin {
   let command: "serve" | "build" = "serve";
   return {
@@ -41,8 +47,11 @@ function atelierSharedImportMapPlugin(assetBase: string): Plugin {
   };
 }
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   base,
+  define: {
+    "import.meta.env.VITE_DEBUG_TOOLS": JSON.stringify(String(hasDebugTools(command))),
+  },
   clearScreen: false,
   envPrefix: ["VITE_", "TAURI_ENV_"],
   plugins: [
@@ -125,4 +134,4 @@ export default defineConfig({
       allow: [path.resolve(__dirname, "../..")],
     },
   },
-});
+}));

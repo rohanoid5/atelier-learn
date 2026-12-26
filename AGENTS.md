@@ -30,6 +30,9 @@ All primitives in `packages/ui-primitives/` MUST consume semantic CSS custom pro
 - Do NOT use arbitrary Tailwind hex classes (`bg-[#...]`, `text-[#...]`); lint against non-tokenized colors.
 - Generated widgets in `courses/<slug>/widgets/*.tsx` (Sprints) and `courses/<slug>/chapters/<chapterId>/widgets/*.tsx` (Books) MUST compose `@atelier/ui-primitives` (`ScrubbableNumber`, `SimulationFrame`, `ParameterBar`, `ProvenancePopover`, `RetrievalGate`, `FaultSandbox`, `CodeSnippet`, `WorkedExampleStepper`, `ExerciseSet`, `DesignDrill`) and only import `react` + `@atelier/ui-primitives` so Oxc Desktop/Static bundling succeeds cleanly.
 
+## Feature Flags
+Put any big user-facing or compiler feature behind a flag in `packages/player-app/src/flags/flags.json`. See [docs/FEATURE_FLAGS.md](./docs/FEATURE_FLAGS.md).
+
 ## Operational Boundaries
 - ALWAYS: Validate new/modified courses and books with `pnpm check`, run relevant `pnpm test:run` / `cargo test --manifest-path src-tauri/Cargo.toml` suites, and run browser visual verification across all 3 `data-design` modes (`editorial`, `instrument`, `spatial`), Light & Dark themes, and mobile (`390px`) widths.
 - ASK FIRST: Modifying `packages/schema/` contracts (mirroring `src-tauri/src/manifest_schema.rs`) or adding heavy external runtime dependencies.

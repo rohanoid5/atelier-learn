@@ -4,6 +4,7 @@ import {
   getCurrentSearchParams,
   updateCurrentSearchParams,
 } from "./platform/router";
+import { scopedKey } from "./platform/profileScope";
 
 export type DesignLanguage = DesignStudio;
 export type ColorMode = "light" | "dark";
@@ -61,7 +62,7 @@ function readInitialDesign(defaultDesign: DesignLanguage, persist: boolean): Des
   }
   if (!persist) return defaultDesign;
   try {
-    const stored = window.localStorage.getItem(STORAGE_DESIGN_KEY);
+    const stored = window.localStorage.getItem(scopedKey(STORAGE_DESIGN_KEY));
     if (stored && VALID_DESIGNS.has(stored)) {
       return stored as DesignLanguage;
     }
@@ -80,7 +81,7 @@ function readInitialMode(defaultMode: ColorMode, persist: boolean): ColorMode {
   }
   if (!persist) return defaultMode;
   try {
-    const stored = window.localStorage.getItem(STORAGE_MODE_KEY);
+    const stored = window.localStorage.getItem(scopedKey(STORAGE_MODE_KEY));
     if (stored && VALID_MODES.has(stored)) {
       return stored as ColorMode;
     }
@@ -137,8 +138,8 @@ export function DesignSystemProvider({
       if (!persist) return;
       if (writeGlobalStorage) {
         try {
-          window.localStorage.setItem(STORAGE_DESIGN_KEY, nextDesign);
-          window.localStorage.setItem(STORAGE_MODE_KEY, nextMode);
+          window.localStorage.setItem(scopedKey(STORAGE_DESIGN_KEY), nextDesign);
+          window.localStorage.setItem(scopedKey(STORAGE_MODE_KEY), nextMode);
         } catch {
           // Ignore storage restrictions
         }

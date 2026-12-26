@@ -815,6 +815,7 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
       getStatus: vi.fn(),
       saveConfig: vi.fn(),
       deleteSecret: vi.fn(),
+      testConnection: vi.fn(),
       triggerCopilotOAuth: vi.fn(),
       listModels: vi.fn(async () => []),
       sendTeachBackTurn: sendTurnMock,

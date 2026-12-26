@@ -20,6 +20,8 @@ Open <http://localhost:5173>. The repo comes with two sprints and two books that
 pnpm tauri:dev
 ```
 
+The first time it opens, a setup guide helps you connect an AI provider, add sources, look around a sample, and create a course. You can skip it. Come back through **Continue setup** in the Library or **Open the setup guide** in Settings. The guide is still being rolled out, so stable releases may not show it yet.
+
 ## Three versions of the same app
 
 The studying part is the same everywhere. What differs is who does the AI work and what can touch your disk.

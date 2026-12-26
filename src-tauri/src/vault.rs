@@ -5,8 +5,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
+use crate::profile::Profile;
+
 /// OS Keychain service identifier for all Atelier Learn AI credentials.
 pub const KEYRING_SERVICE: &str = "com.atelier.learn";
+const SANDBOX_KEYRING_SERVICE: &str = "com.atelier.learn.sandbox";
 
 const PROVIDER_CONFIG_FILENAME: &str = "provider-config.json";
 
@@ -275,12 +278,26 @@ pub trait SecretStore: Send + Sync {
 }
 
 /// Production OS Keychain vault backed by the `keyring` crate under `"com.atelier.learn"`.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct OsKeyringStore;
+/// The debug sandbox uses its own service so it never sees or changes real credentials.
+#[derive(Debug, Clone, Copy)]
+pub struct OsKeyringStore {
+    service: &'static str,
+}
+
+impl OsKeyringStore {
+    pub fn for_profile(profile: Profile) -> Self {
+        Self {
+            service: match profile {
+                Profile::Real => KEYRING_SERVICE,
+                Profile::Sandbox => SANDBOX_KEYRING_SERVICE,
+            },
+        }
+    }
+}
 
 impl SecretStore for OsKeyringStore {
     fn set_secret(&self, account: &str, secret: &str) -> Result<(), String> {
-        let entry = keyring::Entry::new(KEYRING_SERVICE, account)
+        let entry = keyring::Entry::new(self.service, account)
             .map_err(|e| format!("Failed to initialize OS Keychain entry ({account}): {e}"))?;
         entry
             .set_password(secret)
@@ -288,7 +305,7 @@ impl SecretStore for OsKeyringStore {
     }
 
     fn get_secret(&self, account: &str) -> Result<Option<String>, String> {
-        let entry = keyring::Entry::new(KEYRING_SERVICE, account)
+        let entry = keyring::Entry::new(self.service, account)
             .map_err(|e| format!("Failed to initialize OS Keychain entry ({account}): {e}"))?;
         match entry.get_password() {
             Ok(secret) => Ok(Some(secret)),
@@ -300,7 +317,7 @@ impl SecretStore for OsKeyringStore {
     }
 
     fn delete_secret(&self, account: &str) -> Result<(), String> {
-        let entry = keyring::Entry::new(KEYRING_SERVICE, account)
+        let entry = keyring::Entry::new(self.service, account)
             .map_err(|e| format!("Failed to initialize OS Keychain entry ({account}): {e}"))?;
         match entry.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
@@ -345,18 +362,23 @@ impl SecretStore for MemorySecretStore {
     }
 }
 
+pub const KEYCHAIN_ACCOUNTS: &[&str] = &[
+    "github-copilot:oauth",
+    "cli:claude",
+    "cli:opencode",
+    "cli:codex",
+    "byok:anthropic",
+    "byok:openai",
+    "byok:gemini",
+    "byok:ollama",
+];
+
 pub fn is_valid_keychain_account(account: &str) -> bool {
-    matches!(
-        account,
-        "github-copilot:oauth"
-            | "cli:claude"
-            | "cli:opencode"
-            | "cli:codex"
-            | "byok:anthropic"
-            | "byok:openai"
-            | "byok:gemini"
-            | "byok:ollama"
-    )
+    KEYCHAIN_ACCOUNTS.contains(&account)
+}
+
+pub fn has_provider_config(app_data_dir: &Path) -> bool {
+    app_data_dir.join(PROVIDER_CONFIG_FILENAME).is_file()
 }
 
 pub fn load_provider_settings(app_data_dir: &Path) -> ProviderSettings {
@@ -455,6 +477,17 @@ fn candidate_extra_bin_dirs() -> Vec<PathBuf> {
         dirs.push(PathBuf::from("/usr/local/bin"));
     }
     dirs
+}
+
+/// `PATH` for child processes that start other tools by name.
+pub fn path_with_common_bin_dirs(first: Option<&Path>) -> std::ffi::OsString {
+    let inherited = std::env::var_os("PATH").unwrap_or_default();
+    let dirs = first
+        .map(Path::to_path_buf)
+        .into_iter()
+        .chain(std::env::split_paths(&inherited))
+        .chain(candidate_extra_bin_dirs());
+    std::env::join_paths(dirs).unwrap_or(inherited)
 }
 
 /// Locates an executable binary on `PATH` (with fallback to common user/Homebrew
@@ -809,6 +842,39 @@ pub fn build_provider_status_with_copilot(
         claude: probe_cli_agent_status(CliAgentKind::Claude, store),
         opencode: probe_cli_agent_status(CliAgentKind::Opencode, store),
         codex: probe_cli_agent_status(CliAgentKind::Codex, store),
+    }
+}
+
+/// Applies the `debug-provider-state` flag so setup screens can be tested without
+/// uninstalling or signing out of real tools.
+pub fn simulate_provider_status(status: &mut ProviderStatusResponse, variant: &str) {
+    let (cli_found, authenticated) = match variant {
+        "none" => (false, false),
+        "needs-sign-in" => (true, false),
+        "ready" => (true, true),
+        _ => return,
+    };
+    let note = "Simulated by the debug-provider-state flag.";
+    status.settings = ProviderSettings::default();
+    status.has_stored_secret = false;
+    status.stored_secret_account = status.settings.active_keychain_account().to_string();
+    status.copilot = CopilotAuthStatus {
+        cli_found,
+        cli_path: None,
+        authenticated,
+        login: authenticated.then(|| "simulated".to_string()),
+        status_message: note.to_string(),
+    };
+    for (kind, cli) in [
+        (CliAgentKind::Claude, &mut status.claude),
+        (CliAgentKind::Opencode, &mut status.opencode),
+        (CliAgentKind::Codex, &mut status.codex),
+    ] {
+        *cli = CliAgentStatus {
+            status_message: note.to_string(),
+            install_hint: kind.install_hint().to_string(),
+            ..CliAgentStatus::default()
+        };
     }
 }
 

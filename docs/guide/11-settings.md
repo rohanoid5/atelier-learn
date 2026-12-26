@@ -77,6 +77,8 @@ Your key is kept in the system keychain, not in a file. A saved key can be remov
 
 MCP is a standard way to let an AI read from other tools. Each "server" here is one connection: GitHub, Atlassian (Confluence and Jira), library docs, or a local folder.
 
+In the desktop app, GitHub Copilot and OpenCode can use these connections when they build a course. Atelier passes them through a filter that hides tools that post, edit, or delete. Claude Code, Codex, and API key providers cannot use them yet, and Settings says so when it applies. This is still being rolled out, so stable releases may not have it yet.
+
 ![Settings, section 03, after Test all](images/settings-mcp.png)
 
 *Settings, section 03, after Test all.*

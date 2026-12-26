@@ -142,6 +142,11 @@ export interface CopilotOAuthResult {
   commandHint?: string | null;
 }
 
+export interface ProviderTestResult {
+  providerLabel: string;
+  elapsedMs: number;
+}
+
 export interface ProviderModelOption {
   id: string;
   name: string;
@@ -292,6 +297,8 @@ export interface AiProviderAdapter {
   saveConfig(input: SaveProviderInput): Promise<ProviderStatusResponse>;
   deleteSecret(account: string): Promise<ProviderStatusResponse>;
   triggerCopilotOAuth(): Promise<CopilotOAuthResult>;
+  /** Sends one tiny prompt through the saved provider. Rejects when it does not answer. */
+  testConnection(): Promise<ProviderTestResult>;
   listModels(request: ListModelsRequest): Promise<ProviderModelOption[]>;
   sendTeachBackTurn(request: TeachBackTurnRequest): Promise<TeachBackTurnResponse>;
   askNodeTutor(request: NodeTutorRequest): Promise<NodeTutorResponse>;
@@ -323,6 +330,10 @@ export class TauriAiProviderAdapter implements AiProviderAdapter {
 
   triggerCopilotOAuth(): Promise<CopilotOAuthResult> {
     return this.invokeFn<CopilotOAuthResult>("trigger_copilot_oauth_signin");
+  }
+
+  testConnection(): Promise<ProviderTestResult> {
+    return this.invokeFn<ProviderTestResult>("test_ai_provider");
   }
 
   listModels(request: ListModelsRequest): Promise<ProviderModelOption[]> {
@@ -408,6 +419,10 @@ export class BrowserDevAiProviderAdapter implements AiProviderAdapter {
         "OAuth sign-in is only available inside the Tauri Desktop Studio shell.",
       commandHint: "copilot login --web-flow",
     };
+  }
+
+  async testConnection(): Promise<ProviderTestResult> {
+    throw new Error("AI providers can only be tested in the desktop app.");
   }
 
   async listModels(request: ListModelsRequest): Promise<ProviderModelOption[]> {

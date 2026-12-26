@@ -16,9 +16,11 @@ import {
   saveCourseStateToWeb,
 } from "../runtime/persistence";
 import type { SpacedReviewItem } from "../runtime/spacedReview";
+import { getActiveProfile, scopedKey } from "./profileScope";
 import { isDesktopRuntime } from "./runtime";
 
 export const SQLITE_DATABASE_URL = "sqlite:atelier.db";
+export const SANDBOX_DATABASE_URL = "sqlite:dev-sandbox/atelier.db";
 const WEB_CATALOG_KEY = "atelier.course.catalog.v1";
 
 export interface CourseCatalogRecord {
@@ -135,7 +137,7 @@ export class WebStorageAdapter implements StorageAdapter {
       const map = new Map(existing.map((c) => [c.slug, c]));
       map.set(entry.slug, entry);
       window.localStorage.setItem(
-        WEB_CATALOG_KEY,
+        scopedKey(WEB_CATALOG_KEY),
         JSON.stringify([...map.values()]),
       );
     } catch {
@@ -146,7 +148,7 @@ export class WebStorageAdapter implements StorageAdapter {
   async listCourseCatalog(): Promise<CourseCatalogRecord[]> {
     if (typeof window === "undefined") return [];
     try {
-      const raw = window.localStorage.getItem(WEB_CATALOG_KEY);
+      const raw = window.localStorage.getItem(scopedKey(WEB_CATALOG_KEY));
       if (!raw) return [];
       const parsed = JSON.parse(raw);
       return Array.isArray(parsed) ? (parsed as CourseCatalogRecord[]) : [];
@@ -163,7 +165,9 @@ export class TauriSqliteStorageAdapter implements StorageAdapter {
 
   constructor(
     loader: () => Promise<SqlDatabaseLike> = () =>
-      Database.load(SQLITE_DATABASE_URL),
+      Database.load(
+        getActiveProfile() === "sandbox" ? SANDBOX_DATABASE_URL : SQLITE_DATABASE_URL,
+      ),
   ) {
     this.loader = loader;
   }

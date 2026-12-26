@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { CourseRequest } from "@atelier/schema";
 import { clearDraft, loadDraft } from "../intake/request";
+import { completeOnboardingStep } from "../onboarding/onboardingState";
 import type { LearnerContext } from "./bookRuntime";
 import {
   getCompilerAdapter,
@@ -211,6 +212,7 @@ export function startBackgroundCompile(
 
   jobsMap.set(request.slug, initialJob);
   emitChange();
+  completeOnboardingStep("create");
 
   const onEvent = (event: CompileEvent) => {
     const current = jobsMap.get(request.slug);

@@ -396,6 +396,7 @@ export function CourseToolbar({
             aria-pressed={mentorOpen}
             onClick={toggleMentor}
             data-testid="mentor-toggle-btn"
+            data-tour="mentor"
           >
             Mentor <kbd className="al-course-btn__kbd">M</kbd>
           </button>

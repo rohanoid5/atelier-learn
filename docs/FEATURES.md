@@ -33,6 +33,8 @@ In Desktop Studio compilation runs inside the app via `compile_book_blueprint` /
 
 ## 02 · Multi-Source MCP Ingestion, Provenance & Staleness Resolution
 
+- **Read-only MCP proxy for desktop compiles (`src-tauri/src/mcp_proxy.rs`, flag `mcp-sources`):**
+  - Agents connect to Atelier's proxy instead of the real server. It hides write tools and refuses calls to them, even for agents that run with their own permission checks bypassed. Tested live with GitHub Copilot and OpenCode.
 - **Live `.mcp.json` Server Manager (`/settings`):**
   - Reads, adds, and removes MCP server definitions directly from `.mcp.json` (or `$APPDATA/mcp.json` in packaged Desktop builds).
   - One-click **Test** and **Test all** connectivity probes verifying executable availability on `PATH`, required `${ENV_VAR}` tokens, local source paths, and remote SSE endpoint reachability (`ready`, `auth-required`, `missing-env`, `missing-path`, `missing-binary`, `unreachable`).

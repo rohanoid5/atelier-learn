@@ -1,0 +1,384 @@
+/* Setup guide (/welcome), in-app tour, debug page, and Library setup strip. */
+
+.al-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.al-link-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-interactive);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.al-welcome {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 2.5rem 2rem 6rem;
+  display: flex;
+  flex-direction: column;
+  gap: 2rem;
+  font-family: var(--font-ui);
+  color: var(--ink-primary);
+}
+
+.al-welcome__body {
+  display: grid;
+  grid-template-columns: minmax(0, 20rem) minmax(0, 1fr);
+  gap: 3rem;
+  align-items: start;
+  border-top: 1px solid var(--border-hairline);
+  padding-top: 1.5rem;
+}
+
+.al-welcome__steps {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1rem;
+}
+
+.al-welcome__steps ol {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.al-welcome__step {
+  display: flex;
+  gap: 0.75rem;
+  width: 100%;
+  padding: 0.75rem;
+  border: 0;
+  border-left: 2px solid transparent;
+  background: transparent;
+  color: var(--ink-primary);
+  font-family: var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+.al-welcome__step:hover {
+  background: var(--surface-elevated);
+}
+
+.al-welcome__step[aria-current="step"] {
+  border-left-color: var(--accent-interactive);
+  background: var(--surface-elevated);
+}
+
+.al-welcome__step:focus-visible,
+.al-link-btn:focus-visible,
+.al-debug-link:focus-visible {
+  outline: 2px solid var(--accent-interactive);
+  outline-offset: 2px;
+}
+
+.al-welcome__mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1.15rem;
+  height: 1.15rem;
+  margin-top: 0.1rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  font-size: 0.7rem;
+  line-height: 1;
+}
+
+.al-welcome__step[data-done="true"] .al-welcome__mark {
+  border-color: var(--status-pass);
+  color: var(--status-pass);
+}
+
+.al-welcome__step-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.al-welcome__step-title {
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.al-welcome__step-summary {
+  font-size: 0.83rem;
+  line-height: 1.45;
+  color: var(--ink-secondary);
+}
+
+.al-welcome__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+  min-width: 0;
+  font-size: 0.95rem;
+  line-height: 1.55;
+}
+
+.al-welcome__panel h2 {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 1.5rem;
+  font-weight: 500;
+}
+
+.al-welcome__panel h3 {
+  margin: 0.4rem 0 -0.4rem;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.al-welcome__panel p {
+  margin: 0;
+}
+
+.al-welcome__ok {
+  color: var(--status-pass);
+  font-weight: 500;
+}
+
+.al-welcome__note {
+  padding-left: 0.75rem;
+  border-left: 2px solid var(--provenance-conflict);
+  color: var(--ink-secondary);
+}
+
+.al-welcome__list,
+.al-flags {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.al-welcome__list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.al-welcome__list li > div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.al-welcome__list li span {
+  font-size: 0.85rem;
+  color: var(--ink-secondary);
+}
+
+.al-welcome__keys {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+}
+
+.al-welcome__keys div {
+  display: grid;
+  grid-template-columns: 5.5rem minmax(0, 1fr);
+  align-items: baseline;
+}
+
+.al-welcome__keys dt {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.al-welcome__keys dd {
+  margin: 0;
+  color: var(--ink-secondary);
+}
+
+.al-welcome__formats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.al-welcome__formats .al-intake-segmented__opt {
+  align-items: flex-start;
+  text-align: left;
+}
+
+.al-welcome__formats .al-intake-segmented__hint {
+  text-align: left;
+}
+
+.al-setup-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.5rem;
+  padding: 0.75rem 1rem;
+  border-left: 2px solid var(--accent-interactive);
+  background: var(--surface-elevated);
+}
+
+.al-setup-strip p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.9rem;
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.al-setup-strip__count {
+  color: var(--ink-secondary);
+  font-variant-numeric: var(--tabular, tabular-nums);
+}
+
+.al-tour__ring {
+  position: fixed;
+  z-index: 200;
+  border: 2px solid var(--accent-interactive);
+  border-radius: var(--radius-md);
+  pointer-events: none;
+}
+
+.al-tour__card {
+  position: fixed;
+  z-index: 201;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 1rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-canvas);
+  color: var(--ink-primary);
+  font-family: var(--font-ui);
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.al-tour__card h2 {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 1.15rem;
+  font-weight: 500;
+}
+
+.al-tour__card p {
+  margin: 0 0 0.35rem;
+  color: var(--ink-secondary);
+}
+
+.al-tour__count {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-variant-numeric: var(--tabular, tabular-nums);
+  color: var(--ink-secondary);
+}
+
+.al-debug-link {
+  padding: 0.2rem 0.5rem;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--ink-secondary);
+  font-family: var(--font-ui);
+  font-size: 0.75rem;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.al-debug-link[data-sandbox="true"] {
+  border-style: solid;
+  border-color: var(--provenance-conflict);
+  color: var(--provenance-conflict);
+  font-weight: 600;
+}
+
+.al-flags__item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1.5rem;
+  padding: 0.9rem 0;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.al-flags__text {
+  min-width: 0;
+}
+
+.al-flags__text p {
+  margin: 0.25rem 0;
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+.al-flags__key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.6rem;
+  font-weight: 600;
+}
+
+.al-flags__source,
+.al-flags__meta {
+  font-size: 0.78rem;
+  font-weight: 400;
+  font-variant-numeric: var(--tabular, tabular-nums);
+  color: var(--ink-secondary);
+}
+
+.al-flags__source[data-source="override"] {
+  color: var(--accent-interactive);
+}
+
+.al-flags__control {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.25rem;
+  width: 9rem;
+}
+
+.al-flag-toggle {
+  display: flex;
+  gap: 0.6rem;
+  align-items: baseline;
+  font-size: 0.9rem;
+}
+
+@media (max-width: 760px) {
+  .al-welcome {
+    padding: 1.5rem 1rem 4rem;
+  }
+
+  .al-welcome__body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.5rem;
+  }
+
+  .al-welcome__formats {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .al-flags__item {
+    flex-direction: column;
+    gap: 0.6rem;
+  }
+
+  .al-flags__control {
+    width: 100%;
+  }
+}
