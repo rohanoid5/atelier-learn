@@ -67,7 +67,7 @@
       "prerequisites": [],
       "prunedByTimeBudget": false,
       "activeModes": [
-        "make-it-stick",
+        "active-recall",
         "explorable",
         "deliberate-practice"
       ],
@@ -78,7 +78,7 @@
       "blocks": [
         {
           "kind": "retrieval-gate",
-          "modeOrigin": "make-it-stick",
+          "modeOrigin": "active-recall",
           "timing": "pre-test",
           "prompt": "A hash set gives `O(L)` exact string lookup. Why do autocomplete engines and IP routers still reach for a Trie (or Radix Tree)?",
           "options": [
@@ -321,7 +321,7 @@
       "activeModes": [
         "explorable",
         "deliberate-practice",
-        "ultralearning"
+        "real-world-practice"
       ],
       "position": {
         "x": 420,
@@ -445,7 +445,7 @@
       ],
       "prunedByTimeBudget": false,
       "activeModes": [
-        "make-it-stick",
+        "active-recall",
         "explorable",
         "deliberate-practice",
         "teach-back"
@@ -457,7 +457,7 @@
       "blocks": [
         {
           "kind": "retrieval-gate",
-          "modeOrigin": "make-it-stick",
+          "modeOrigin": "active-recall",
           "timing": "interleaved-check",
           "prompt": "In Kahn's algorithm, you peel off vertices whose `inDegree === 0` and decrement neighbors' in-degrees. How do you know with 100% certainty that the graph contains a directed cycle?",
           "options": [
@@ -588,7 +588,7 @@
           ]
         },
         {
-          "kind": "feynman-challenger",
+          "kind": "teach-back-challenge",
           "modeOrigin": "teach-back",
           "persona": "Skeptical Build-System Architect",
           "openingChallenge": "Our task scheduler needs both shortest critical-path latency and cycle detection. Explain clearly why we can't just run Dijkstra on a graph with negative reward edges, and why Kahn's algorithm detects cycles without risking recursion stack overflow.",

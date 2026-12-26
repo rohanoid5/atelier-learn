@@ -14,10 +14,10 @@
     "modeWeights": {
       "explorable": 30,
       "deliberate-practice": 25,
-      "make-it-stick": 20,
-      "ultralearning": 10,
+      "active-recall": 20,
+      "real-world-practice": 10,
       "teach-back": 10,
-      "bloom-2sigma": 5
+      "skip-what-you-know": 5
     },
     "sources": {
       "useWebSearch": true,

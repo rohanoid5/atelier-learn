@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CourseManifest, CourseRequest } from "@atelier/schema";
@@ -44,6 +45,7 @@ import {
   setCompilerAdapterForTest,
   setDesktopCoursesAdapterForTest,
   setDesktopExporterAdapterForTest,
+  setMcpConfigAdapterForTest,
   setPlatformOverridesForTest,
   setStorageAdapterForTest,
   type AiProviderAdapter,
@@ -63,11 +65,11 @@ const SAMPLE_REQUEST: CourseRequest = {
   priorKnowledge: "intermediate",
   modeWeights: {
     explorable: 30,
-    "make-it-stick": 20,
+    "active-recall": 20,
     "deliberate-practice": 20,
     "teach-back": 15,
-    "bloom-2sigma": 10,
-    ultralearning: 5,
+    "skip-what-you-know": 10,
+    "real-world-practice": 5,
   },
   sources: {
     useWebSearch: true,
@@ -101,7 +103,7 @@ function buildSampleManifest(): CourseManifest {
         position: { x: 40, y: 80 },
         blocks: [
           {
-            kind: "feynman-challenger",
+            kind: "teach-back-challenge",
             modeOrigin: "teach-back",
             persona: "Skeptical Distributed Systems Engineer",
             openingChallenge: "Why can't two leaders win in the same term?",
@@ -236,12 +238,12 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
     ).toBeInTheDocument();
   });
 
-  it("renders Static Socratic Self-Check fallback on feynman-challenger when no desktop runtime is present", () => {
+  it("renders Static Socratic Self-Check fallback on teach-back-challenge when no desktop runtime is present", () => {
     setPlatformOverridesForTest({ appTarget: "static-site", isTauri: false });
     window.history.replaceState(null, "", "/#/course/raft-safety");
     render(<App />);
 
-    expect(screen.getByTestId("feynman-static-fallback")).toBeInTheDocument();
+    expect(screen.getByTestId("teach-back-static-fallback")).toBeInTheDocument();
     expect(
       screen.getByText(/TEACH-BACK · STATIC SOCRATIC SELF-CHECK/i),
     ).toBeInTheDocument();
@@ -256,7 +258,7 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Run Socratic Self-Check" }),
     );
-    expect(screen.getByTestId("feynman-selfcheck-summary")).toHaveTextContent(
+    expect(screen.getByTestId("teach-back-selfcheck-summary")).toHaveTextContent(
       "02/02 rubric checkpoints detected",
     );
 
@@ -266,10 +268,10 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
     window.history.replaceState(null, "", "/course/raft-safety");
     render(<App />);
     expect(
-      screen.queryByTestId("feynman-static-fallback"),
+      screen.queryByTestId("teach-back-static-fallback"),
     ).not.toBeInTheDocument();
     expect(
-      screen.getByText(/TEACH-BACK · FEYNMAN CHALLENGER · DESKTOP STUDIO/i),
+      screen.getByText(/TEACH-BACK CHALLENGE · DESKTOP STUDIO/i),
     ).toBeInTheDocument();
   });
 
@@ -800,7 +802,7 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
     );
   });
 
-  it("conducts live multi-turn Socratic Feynman questioning in Desktop Studio and invokes cancel_course_compile", async () => {
+  it("conducts live multi-turn Socratic teach-back questioning in Desktop Studio and invokes cancel_course_compile", async () => {
     const sendTurnMock = vi.fn(async () => ({
       reply: "What if a stale leader wakes up from a GC pause after two terms?",
       coveredRubricIndices: [0],
@@ -815,7 +817,7 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
       deleteSecret: vi.fn(),
       triggerCopilotOAuth: vi.fn(),
       listModels: vi.fn(async () => []),
-      sendFeynmanTurn: sendTurnMock,
+      sendTeachBackTurn: sendTurnMock,
       askNodeTutor: vi.fn(),
     };
 
@@ -824,7 +826,7 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
     window.history.replaceState(null, "", "/course/raft-safety");
     render(<App />);
 
-    expect(screen.getByTestId("feynman-live-thread")).toBeInTheDocument();
+    expect(screen.getByTestId("teach-back-live-thread")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Live Socratic reply"), {
       target: {
         value: "Any two majorities must share at least one overlapping voter.",
@@ -1037,7 +1039,7 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
           totalNodeCount: 2,
           preferredStudio: "editorial",
           allowDynamicStudioSwitch: true,
-          modeWeights: { explorable: 60, "make-it-stick": 40 },
+          modeWeights: { explorable: 60, "active-recall": 40 },
           compiledAt: "2026-12-18T10:00:00Z",
           widgetCount: 1,
         },
@@ -1391,6 +1393,115 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
       ),
     );
     expect(cancelSpy).not.toHaveBeenCalled();
+  });
+
+  it("allows website export when the library only has books", async () => {
+    setPlatformOverridesForTest({ appTarget: "desktop", isTauri: true });
+    setCourseRegistrySource({ manifests: {}, widgets: {} });
+    setDesktopCoursesAdapterForTest({
+      listCourses: vi.fn(async () => [
+        {
+          slug: "only-book",
+          hasRequest: true,
+          hasManifest: false,
+          hasBook: true,
+          widgetCount: 0,
+          updatedAt: "2026-12-24T10:00:00Z",
+        },
+      ]),
+      readBook: vi.fn(async () => null),
+      readChapter: vi.fn(async () => null),
+      readManifest: vi.fn(async () => null),
+    });
+    window.history.replaceState(null, "", "/");
+    render(<App />);
+    await screen.findByTestId("studio-course-only-book");
+    expect(screen.getByRole("button", { name: "Export Static Website" })).toBeEnabled();
+  });
+
+  it("does not call a staged browser request compiled, and offers drafts for editing", async () => {
+    const saved = { ...SAMPLE_REQUEST, slug: "saved-draft", topic: "Saved Draft Topic" };
+    setPlatformOverridesForTest({ appTarget: "desktop", isTauri: false });
+    setCourseRegistrySource({ manifests: {}, widgets: {} });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          courses: [
+            { slug: saved.slug, hasRequest: true, hasManifest: false, topic: saved.topic, request: saved },
+          ],
+        }),
+      ),
+    );
+    const adapter = new ViteDevCompilerAdapter();
+    adapter.startCourseCompile = (request, onEvent) => {
+      onEvent({
+        kind: "completed",
+        slug: request.slug,
+        manifestPath: `courses/${request.slug}/manifest.json`,
+        message: "Request staged.",
+        timestamp: "1",
+      });
+      return { cancel: () => undefined, done: Promise.resolve() };
+    };
+    setCompilerAdapterForTest(adapter);
+
+    window.history.replaceState(null, "", "/new");
+    render(<App />);
+    fireEvent.change(screen.getByLabelText("Topic"), {
+      target: { value: "Kafka Rebalancing" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Start compile stream" }));
+
+    expect(await screen.findByText("INPUTS STAGED")).toBeInTheDocument();
+    expect(screen.getByLabelText("Compile command")).toHaveValue(
+      "@curriculum-compiler Compile courses/kafka-rebalancing/request.json",
+    );
+    expect(screen.queryByText("Open compiled studio →")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("link", { name: "Library" }));
+    expect(await screen.findByTestId("bg-compile-job-kafka-rebalancing")).toHaveTextContent(
+      "RUN IN YOUR CODING AGENT",
+    );
+    expect(screen.getByTestId("studio-course-kafka-rebalancing")).toHaveTextContent("Draft");
+    expect(screen.getByTestId("home-active-provider")).toHaveTextContent("Coding agent");
+
+    const draftCard = await screen.findByTestId("studio-course-saved-draft");
+    fireEvent.click(within(draftCard).getByRole("button", { name: "Edit request" }));
+    expect(await screen.findByLabelText("Topic")).toHaveValue("Saved Draft Topic");
+    vi.unstubAllGlobals();
+  });
+
+  it("asks before removing an MCP server and does not claim browser tools are missing", async () => {
+    const server = {
+      id: "github",
+      command: "npx",
+      args: [],
+      envKeys: [],
+      missingEnvVars: [],
+      transport: "stdio" as const,
+      policy: "read-only" as const,
+    };
+    const removeServer = vi.fn(async () => true);
+    setPlatformOverridesForTest({ appTarget: "desktop", isTauri: false });
+    setMcpConfigAdapterForTest({
+      listServers: vi.fn(async () => [server]),
+      saveServer: vi.fn(),
+      removeServer,
+      probeServer: vi.fn(),
+    });
+    window.history.replaceState(null, "", "/settings");
+    render(<App />);
+
+    const row = await screen.findByTestId("mcp-server-github");
+    fireEvent.click(within(row).getByRole("button", { name: "Remove" }));
+    expect(removeServer).not.toHaveBeenCalled();
+    fireEvent.click(within(row).getByRole("button", { name: "Confirm remove" }));
+    expect(removeServer).toHaveBeenCalledWith("github");
+
+    await waitFor(() => expect(screen.getAllByText("Desktop app only")).toHaveLength(4));
+    expect(screen.queryByText("Not installed")).not.toBeInTheDocument();
+    setMcpConfigAdapterForTest(null);
   });
 
   it("renders multi-chapter Interactive Books with chapter/project metadata in StaticAcademyHome", async () => {

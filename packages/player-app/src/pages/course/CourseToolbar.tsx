@@ -769,7 +769,7 @@ export function CourseToolbar({
                             </p>
                             <textarea
                               aria-label="Active recall notes"
-                              className="al-feynman__probe-input"
+                              className="al-teachback__probe-input"
                               rows={3}
                               placeholder="Recall the core mechanism and edge cases from memory before revealing checkpoints…"
                               value={reviewRubricDraft}

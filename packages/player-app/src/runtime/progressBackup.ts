@@ -24,7 +24,7 @@ export async function buildProgressBackupBundle(
       Object.keys(state.spacedReviews).length > 0 ||
       Object.keys(state.retrievalGates).length > 0 ||
       Object.keys(state.sandboxDrafts).length > 0 ||
-      Object.keys(state.feynmanDrafts).length > 0 ||
+      Object.keys(state.teachBackDrafts).length > 0 ||
       Object.keys(state.savedBonusBlocks).length > 0 ||
       Object.keys(state.projectWorkspaces).length > 0 ||
       Object.values(state.chapterCalibration).some((c) => c.completed) ||

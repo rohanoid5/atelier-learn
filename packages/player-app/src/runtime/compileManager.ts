@@ -165,6 +165,14 @@ function applyCompileEvent(job: CompileJob, event: CompileEvent): CompileJob {
   }
 }
 
+/**
+ * The dev server only stages inputs for a coding agent, so a "completed" job
+ * there has not built anything yet.
+ */
+export function isHandoffCompile(): boolean {
+  return getCompilerAdapter().mode === "vite-dev-sse";
+}
+
 /** Human-readable name of what a job is compiling. */
 export function describeCompileTarget(
   request: CourseRequest,

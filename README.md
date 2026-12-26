@@ -4,6 +4,7 @@
 
 Atelier Learn splits course creation from playback: your coding agent / harness acts as the **Curriculum Compiler** (via strictly read-only MCP servers and skills), while the web and native Tauri v2 desktop app acts as a high-craft **Interactive Runtime Player**.
 
+> **User Guide:** See [docs/guide](./docs/guide/README.md) for a plain-language walkthrough with annotated screenshots, a tutorial, and a glossary.  
 > **Full Feature Catalog:** See [docs/FEATURES.md](./docs/FEATURES.md) for the complete reference across sprints, interactive books, book primitives, local workspace projects, AI Book Mentor, design systems, spaced review, freshness, and team export.  
 > **Release History:** See [CHANGELOG.md](./CHANGELOG.md).  
 > **Agent Constitution:** See [AGENTS.md](./AGENTS.md).  
@@ -28,7 +29,7 @@ Most technical learning tools break down for working engineers:
   - **Study Sprints (`format: "sprint"`, up to 60 days):** Single-manifest Concept DAGs (4–9 nodes) sized to your exact schedule (`days × minutesPerDay`) with expandable optional deep dives (`prunedByTimeBudget`).
   - **Interactive Books (`format: "book"`, up to 84 days / 12 weeks):** 2-step **Syllabus-First JIT Compilation** — draft and edit a `book.json` outline (chapters, lesson outlines, per-chapter local sources, inline milestone projects), compile Chapter 1 immediately, and compile Chapters 2..N Just-In-Time (on demand or in the background at ≥70% mastery) conditioned on your cross-chapter `learnerProfile`.
 - **Strictly Read-Only Multi-Source Ingestion:** Connects to Context7, GitHub, Atlassian (Confluence/Jira), Slack, and local files via `.mcp.json` with live connectivity probes and runtime-enforced read-only permission guardrails.
-- **6 Composable Book-Grounded Learning Modes:** Mix *Make It Stick*, *Explorable Explanations*, *Ultralearning*, *Deliberate Practice (Peak)*, *Feynman Teach-Back*, and *Bloom 2-Sigma Calibration* to sum to 100%.
+- **6 Composable Learning Modes:** Mix *Active Recall*, *Explorable*, *Real-World Practice*, *Deliberate Practice*, *Teach-Back*, and *Skip What You Know* to sum to 100%. See [CREDITS.md](./CREDITS.md) for the research behind them.
 - **Interactive Book Primitives & Bespoke TSX Visualizers:**
   - **Bespoke TSX Simulations:** Domain-specific React/SVG visualizers synchronized with inline `{{scrub:param}}` prose tokens via exact schema-backed `paramSpecs` (`min`, `max`, `step`, `precision`, `label`).
   - **`WorkedExampleStepper`:** Keyboard-stepped (`←`/`→`) synchronized syntax-highlighted code + tabular state/trace tables with mutated-cell highlights.
@@ -138,8 +139,18 @@ atelier-learn/
 
 ## Documentation
 
+- [User Guide with Tutorial & Glossary (`docs/guide/`)](./docs/guide/README.md)
 - [Complete Feature Reference (`docs/FEATURES.md`)](./docs/FEATURES.md)
 - [Interactive Book & Multi-Week Track Plan (`docs/INTERACTIVE_BOOK_PLAN.md`)](./docs/INTERACTIVE_BOOK_PLAN.md)
 - [Brand & Design Style Guide (`STYLE_GUIDE.md`)](./STYLE_GUIDE.md)
+- [Credits: the books and research behind the learning modes (`CREDITS.md`)](./CREDITS.md)
 - [Changelog (`CHANGELOG.md`)](./CHANGELOG.md)
 - [Agent Constitution & Anti-Slop UI Rules (`AGENTS.md`)](./AGENTS.md)
+
+---
+
+## License
+
+Copyright (C) 2026 Rohan Dey.
+
+Atelier Learn is free software under the [GNU Affero General Public License, version 3](./LICENSE) (`AGPL-3.0-only`). If you change it and let people use your version over a network, you must offer them your source code. It comes with no warranty.

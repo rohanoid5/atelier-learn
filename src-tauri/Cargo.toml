@@ -2,7 +2,8 @@
 name = "atelier-learn"
 version = "0.1.0"
 description = "Atelier Learn — Local-First Interactive Authoring Studio"
-authors = ["Atelier Learn"]
+authors = ["Rohan Dey"]
+license = "AGPL-3.0-only"
 edition = "2021"
 
 [lib]

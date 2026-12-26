@@ -7,13 +7,39 @@ export const DesignStudioId = z.enum([
 ]);
 
 export const LearningModeId = z.enum([
-  "ultralearning", // Scott Young: Directness & Isolated Sub-skill Drill
-  "make-it-stick", // Brown/Roediger: Pre-test Retrieval & Interleaving
-  "deliberate-practice", // Anders Ericsson (Peak): Fault-Injection & Tight Telemetry
-  "explorable", // Sweller / Bret Victor: Dual-Coding Scrubbable State Models
-  "teach-back", // Oakley / Feynman: Skeptical Teammate Challenger
-  "bloom-2sigma", // Benjamin Bloom: Adaptive Calibration & Mastery Gates
+  "real-world-practice", // Real schemas, payloads and commands instead of foo/bar
+  "active-recall", // Pre-test retrieval & interleaved checks
+  "deliberate-practice", // Fault injection with tight feedback
+  "explorable", // Prose coupled to scrubbable simulations
+  "teach-back", // Explaining to a skeptical teammate
+  "skip-what-you-know", // Calibration that unlocks foundational nodes
 ]);
+
+/** Names used before the modes were renamed. Saved courses, drafts and backups may still contain them. */
+const LEGACY_LEARNING_MODE_IDS = new Map<unknown, z.infer<typeof LearningModeId>>([
+  ["ultralearning", "real-world-practice"],
+  ["make-it-stick", "active-recall"],
+  ["bloom-2sigma", "skip-what-you-know"],
+]);
+
+const upgradeModeId = (raw: unknown): unknown => LEGACY_LEARNING_MODE_IDS.get(raw) ?? raw;
+
+/** Renames legacy mode keys in a weights record. A current key wins over its legacy twin. */
+export function upgradeModeWeights<T>(raw: T): T {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    const id = String(upgradeModeId(key));
+    if (id === key || !(id in raw)) out[id] = value;
+  }
+  return out as T;
+}
+
+function upgradeBlockKind(raw: unknown): unknown {
+  return raw && typeof raw === "object" && "kind" in raw && raw.kind === "feynman-challenger"
+    ? { ...raw, kind: "teach-back-challenge" }
+    : raw;
+}
 
 export const CourseFormatId = z.enum([
   "sprint", // Single-manifest Study Sprint (courses/<slug>/manifest.json)
@@ -41,7 +67,10 @@ export const CourseRequestSchema = z.object({
   }),
   priorKnowledge: z.enum(["novice", "intermediate", "senior-adjacent"]),
   // Composable mode mixer: weights sum to 100
-  modeWeights: z.record(LearningModeId, z.number().min(0).max(100)),
+  modeWeights: z.preprocess(
+    upgradeModeWeights,
+    z.record(LearningModeId, z.number().min(0).max(100)),
+  ),
   sources: z.object({
     useWebSearch: z.boolean().default(true),
     useContext7: z.boolean().default(true),
@@ -237,7 +266,7 @@ export const DesignDecisionCardSchema = z.object({
   options: z.array(DesignDecisionOptionSchema).min(2),
 });
 
-export const LessonBlockSchema = z.discriminatedUnion("kind", [
+const CurrentLessonBlockSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("prose"),
     markdown: z.string(), // Supports inline {{scrub:varName}} tokens
@@ -245,7 +274,7 @@ export const LessonBlockSchema = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("retrieval-gate"),
-    modeOrigin: z.literal("make-it-stick"),
+    modeOrigin: z.preprocess(upgradeModeId, z.literal("active-recall")),
     timing: z.enum(["pre-test", "interleaved-check"]),
     prompt: z.string(),
     options: z.array(
@@ -259,7 +288,7 @@ export const LessonBlockSchema = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("interactive-widget"),
-    modeOrigin: z.enum(["explorable", "ultralearning"]),
+    modeOrigin: z.preprocess(upgradeModeId, z.enum(["explorable", "real-world-practice"])),
     widgetComponent: z.string(), // Export name inside courses/<slug>/widgets/
     caption: z.string(),
     initialParams: z.record(z.string(), z.number()),
@@ -267,7 +296,10 @@ export const LessonBlockSchema = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("fault-sandbox"),
-    modeOrigin: z.enum(["deliberate-practice", "ultralearning"]),
+    modeOrigin: z.preprocess(
+      upgradeModeId,
+      z.enum(["deliberate-practice", "real-world-practice"]),
+    ),
     runtime: SandboxRuntimeId,
     scenarioTitle: z.string(),
     brokenCode: z.string(),
@@ -277,7 +309,7 @@ export const LessonBlockSchema = z.discriminatedUnion("kind", [
     referenceSolution: z.string().optional(),
   }),
   z.object({
-    kind: z.literal("feynman-challenger"),
+    kind: z.literal("teach-back-challenge"),
     modeOrigin: z.literal("teach-back"),
     persona: z.string(), // e.g., "Skeptical Staff SRE"
     openingChallenge: z.string(),
@@ -286,7 +318,7 @@ export const LessonBlockSchema = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("worked-example"),
-    modeOrigin: LearningModeId.optional(),
+    modeOrigin: z.preprocess(upgradeModeId, LearningModeId.optional()),
     title: z.string().min(1),
     language: z.string().optional(),
     code: z.string().optional(),
@@ -294,19 +326,21 @@ export const LessonBlockSchema = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("exercise-set"),
-    modeOrigin: LearningModeId.optional(),
+    modeOrigin: z.preprocess(upgradeModeId, LearningModeId.optional()),
     title: z.string().min(1),
     exercises: z.array(ExerciseItemSchema).min(1),
   }),
   z.object({
     kind: z.literal("design-drill"),
-    modeOrigin: LearningModeId.optional(),
+    modeOrigin: z.preprocess(upgradeModeId, LearningModeId.optional()),
     title: z.string().min(1),
     scenario: z.string().min(1),
     estimator: DesignEstimatorSchema.optional(),
     decisionCards: z.array(DesignDecisionCardSchema).default([]),
   }),
 ]);
+
+export const LessonBlockSchema = z.preprocess(upgradeBlockKind, CurrentLessonBlockSchema);
 
 export const ConceptNodeSchema = z.object({
   id: z.string(),
@@ -316,14 +350,14 @@ export const ConceptNodeSchema = z.object({
   prerequisites: z.array(z.string()),
   prunedByTimeBudget: z.boolean().default(false),
   pruneReason: z.string().optional(),
-  activeModes: z.array(LearningModeId),
+  activeModes: z.array(z.preprocess(upgradeModeId, LearningModeId)),
   position: z.object({ x: z.number(), y: z.number() }), // Used directly by Spatial Studio & DAG bar
   blocks: z.array(LessonBlockSchema),
 });
 
 export const CalibrationQuestionSchema = z.object({
   id: z.string(),
-  unlocksNodeId: z.string(), // Passing this pre-masters the node (Bloom 2-Sigma)
+  unlocksNodeId: z.string(), // Passing this pre-masters the node
   question: z.string(),
   options: z.array(z.string()),
   correctIndex: z.number().int(),

@@ -21,18 +21,19 @@ impl Default for DesignStudioId {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum LearningModeId {
-    #[serde(rename = "ultralearning")]
-    Ultralearning,
-    #[serde(rename = "make-it-stick")]
-    MakeItStick,
+    // Aliases keep courses compiled before the mode rename loading.
+    #[serde(rename = "real-world-practice", alias = "ultralearning")]
+    RealWorldPractice,
+    #[serde(rename = "active-recall", alias = "make-it-stick")]
+    ActiveRecall,
     #[serde(rename = "deliberate-practice")]
     DeliberatePractice,
     #[serde(rename = "explorable")]
     Explorable,
     #[serde(rename = "teach-back")]
     TeachBack,
-    #[serde(rename = "bloom-2sigma")]
-    Bloom2Sigma,
+    #[serde(rename = "skip-what-you-know", alias = "bloom-2sigma")]
+    SkipWhatYouKnow,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -398,8 +399,8 @@ pub enum LessonBlock {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reference_solution: Option<String>,
     },
-    #[serde(rename_all = "camelCase")]
-    FeynmanChallenger {
+    #[serde(rename_all = "camelCase", alias = "feynman-challenger")]
+    TeachBackChallenge {
         mode_origin: LearningModeId,
         persona: String,
         opening_challenge: String,
@@ -762,9 +763,9 @@ fn validate_nodes(
                     correct_option_id,
                     ..
                 } => {
-                    if *mode_origin != LearningModeId::MakeItStick {
+                    if *mode_origin != LearningModeId::ActiveRecall {
                         errors.push(format!(
-                            "{label}: node \"{}\" block[{idx}] retrieval-gate modeOrigin must be \"make-it-stick\"",
+                            "{label}: node \"{}\" block[{idx}] retrieval-gate modeOrigin must be \"active-recall\"",
                             node.id
                         ));
                     }
@@ -782,10 +783,10 @@ fn validate_nodes(
                 } => {
                     if !matches!(
                         mode_origin,
-                        LearningModeId::Explorable | LearningModeId::Ultralearning
+                        LearningModeId::Explorable | LearningModeId::RealWorldPractice
                     ) {
                         errors.push(format!(
-                            "{label}: node \"{}\" block[{idx}] interactive-widget modeOrigin must be \"explorable\" or \"ultralearning\"",
+                            "{label}: node \"{}\" block[{idx}] interactive-widget modeOrigin must be \"explorable\" or \"real-world-practice\"",
                             node.id
                         ));
                     }
@@ -803,10 +804,10 @@ fn validate_nodes(
                 } => {
                     if !matches!(
                         mode_origin,
-                        LearningModeId::DeliberatePractice | LearningModeId::Ultralearning
+                        LearningModeId::DeliberatePractice | LearningModeId::RealWorldPractice
                     ) {
                         errors.push(format!(
-                            "{label}: node \"{}\" block[{idx}] fault-sandbox modeOrigin must be \"deliberate-practice\" or \"ultralearning\"",
+                            "{label}: node \"{}\" block[{idx}] fault-sandbox modeOrigin must be \"deliberate-practice\" or \"real-world-practice\"",
                             node.id
                         ));
                     }
@@ -817,7 +818,7 @@ fn validate_nodes(
                         ));
                     }
                 }
-                LessonBlock::FeynmanChallenger {
+                LessonBlock::TeachBackChallenge {
                     mode_origin,
                     edge_case_probes,
                     rubric_key_points,
@@ -825,19 +826,19 @@ fn validate_nodes(
                 } => {
                     if *mode_origin != LearningModeId::TeachBack {
                         errors.push(format!(
-                            "{label}: node \"{}\" block[{idx}] feynman-challenger modeOrigin must be \"teach-back\"",
+                            "{label}: node \"{}\" block[{idx}] teach-back-challenge modeOrigin must be \"teach-back\"",
                             node.id
                         ));
                     }
                     if edge_case_probes.len() < 2 {
                         errors.push(format!(
-                            "{label}: node \"{}\" block[{idx}] feynman-challenger must have at least 2 edgeCaseProbes",
+                            "{label}: node \"{}\" block[{idx}] teach-back-challenge must have at least 2 edgeCaseProbes",
                             node.id
                         ));
                     }
                     if rubric_key_points.len() < 2 {
                         errors.push(format!(
-                            "{label}: node \"{}\" block[{idx}] feynman-challenger must have at least 2 rubricKeyPoints",
+                            "{label}: node \"{}\" block[{idx}] teach-back-challenge must have at least 2 rubricKeyPoints",
                             node.id
                         ));
                     }
@@ -1664,5 +1665,32 @@ mod tests {
         assert!(errs.contains("must include an estimator or at least 1 decisionCard"));
         assert!(errs.contains("must be a valid identifier"));
         assert!(errs.contains("default must be within [min, max]"));
+    }
+    #[test]
+    fn loads_legacy_mode_names_and_saves_current_ones() {
+        let weights: HashMap<LearningModeId, f64> = serde_json::from_value(serde_json::json!({
+            "ultralearning": 30, "make-it-stick": 50, "bloom-2sigma": 20
+        }))
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(&weights).unwrap(),
+            serde_json::json!({
+                "real-world-practice": 30.0, "active-recall": 50.0, "skip-what-you-know": 20.0
+            })
+        );
+
+        let block: LessonBlock = serde_json::from_value(serde_json::json!({
+            "kind": "feynman-challenger",
+            "modeOrigin": "teach-back",
+            "persona": "SRE",
+            "openingChallenge": "Why?",
+            "edgeCaseProbes": ["a", "b"],
+            "rubricKeyPoints": ["a", "b"]
+        }))
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(&block).unwrap()["kind"],
+            "teach-back-challenge"
+        );
     }
 }

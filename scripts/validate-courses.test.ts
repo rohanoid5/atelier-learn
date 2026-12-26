@@ -38,12 +38,12 @@ describe("validate-courses", () => {
       timeBudget: { days: 1, minutesPerDay: 30 },
       priorKnowledge: "intermediate",
       modeWeights: {
-        ultralearning: 20,
-        "make-it-stick": 20,
+        "real-world-practice": 20,
+        "active-recall": 20,
         "deliberate-practice": 20,
         explorable: 20,
         "teach-back": 0,
-        "bloom-2sigma": 10, // Sums to 90 != 100
+        "skip-what-you-know": 10, // Sums to 90 != 100
       },
       sources: {},
     };

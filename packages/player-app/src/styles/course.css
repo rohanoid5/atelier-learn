@@ -694,7 +694,7 @@
   border-color: var(--accent-interactive);
 }
 
-.al-feynman__scan-hint {
+.al-teachback__scan-hint {
   margin: 0.32rem 0 0 1.45rem;
   font-size: 0.76rem;
   line-height: 1.45;
@@ -937,7 +937,7 @@
 }
 
 /* --------------------------------------------------------------------------
-   Bloom 2-Sigma Calibration Panel
+   Calibration Panel
    -------------------------------------------------------------------------- */
 .al-calibration {
   margin-top: 0.75rem;
@@ -1106,7 +1106,7 @@
 }
 
 /* --------------------------------------------------------------------------
-   Node Blocks, Prose, Interactive Fallbacks, Feynman Challenger
+   Node Blocks, Prose, Interactive Fallbacks, Teach-Back Challenge
    -------------------------------------------------------------------------- */
 .al-node-blocks,
 .al-stage-stack {
@@ -1303,8 +1303,8 @@
   color: var(--ink-primary);
 }
 
-/* Feynman Challenger */
-.al-feynman {
+/* Teach-Back Challenge */
+.al-teachback {
   padding: 1rem 1.05rem;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-strong);
@@ -1312,7 +1312,7 @@
   font-family: var(--font-ui);
 }
 
-.al-feynman__head {
+.al-teachback__head {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
@@ -1323,7 +1323,7 @@
   border-bottom: 1px solid var(--border-hairline);
 }
 
-.al-feynman__eyebrow {
+.al-teachback__eyebrow {
   font-family: var(--font-mono);
   font-size: 0.68rem;
   font-weight: 600;
@@ -1331,7 +1331,7 @@
   color: var(--accent-interactive);
 }
 
-.al-feynman__persona {
+.al-teachback__persona {
   margin: 0.15rem 0 0;
   font-family: var(--font-display);
   font-size: 1.05rem;
@@ -1339,7 +1339,7 @@
   color: var(--ink-primary);
 }
 
-.al-feynman__status {
+.al-teachback__status {
   font-family: var(--font-mono);
   font-size: 0.7rem;
   font-weight: 600;
@@ -1347,11 +1347,11 @@
   color: var(--ink-secondary);
 }
 
-.al-feynman__status[data-complete="true"] {
+.al-teachback__status[data-complete="true"] {
   color: var(--status-pass);
 }
 
-.al-feynman__fallback-notice {
+.al-teachback__fallback-notice {
   margin: 0 0 0.75rem;
   padding: 0.5rem 0.7rem;
   border-left: 2px solid var(--border-strong);
@@ -1361,7 +1361,7 @@
   color: var(--ink-secondary);
 }
 
-.al-feynman__selfcheck {
+.al-teachback__selfcheck {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1378,7 +1378,7 @@
   color: var(--ink-secondary);
 }
 
-.al-feynman__scan-tag {
+.al-teachback__scan-tag {
   margin-left: auto;
   padding: 0.05rem 0.35rem;
   border-radius: var(--radius-sm);
@@ -1391,12 +1391,12 @@
   color: var(--ink-muted);
 }
 
-.al-feynman__scan-tag[data-covered="true"] {
+.al-teachback__scan-tag[data-covered="true"] {
   border-color: var(--status-pass);
   color: var(--status-pass);
 }
 
-.al-feynman__challenge {
+.al-teachback__challenge {
   margin: 0 0 0.85rem;
   padding: 0.55rem 0.8rem;
   border-left: 2px solid var(--accent-interactive);
@@ -1407,11 +1407,11 @@
   color: var(--ink-primary);
 }
 
-.al-feynman__field {
+.al-teachback__field {
   margin-bottom: 0.85rem;
 }
 
-.al-feynman__label {
+.al-teachback__label {
   display: block;
   margin-bottom: 0.3rem;
   font-size: 0.76rem;
@@ -1419,8 +1419,8 @@
   color: var(--ink-secondary);
 }
 
-.al-feynman__textarea,
-.al-feynman__probe-input,
+.al-teachback__textarea,
+.al-teachback__probe-input,
 .al-capstone__notes {
   width: 100%;
   padding: 0.55rem 0.7rem;
@@ -1434,14 +1434,14 @@
   resize: vertical;
 }
 
-.al-feynman__textarea:focus,
-.al-feynman__probe-input:focus,
+.al-teachback__textarea:focus,
+.al-teachback__probe-input:focus,
 .al-capstone__notes:focus {
   outline: 2px solid var(--accent-interactive);
   outline-offset: 1px;
 }
 
-.al-feynman__subhead {
+.al-teachback__subhead {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1456,12 +1456,12 @@
   color: var(--ink-muted);
 }
 
-.al-feynman__probes {
+.al-teachback__probes {
   margin-bottom: 0.85rem;
 }
 
-.al-feynman__probe-list,
-.al-feynman__rubric-list {
+.al-teachback__probe-list,
+.al-teachback__rubric-list {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -1470,14 +1470,14 @@
   gap: 0.5rem;
 }
 
-.al-feynman__probe-item {
+.al-teachback__probe-item {
   padding: 0.55rem 0.65rem;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-hairline);
   background: var(--surface-canvas);
 }
 
-.al-feynman__probe-q {
+.al-teachback__probe-q {
   display: flex;
   gap: 0.45rem;
   margin-bottom: 0.4rem;
@@ -1486,7 +1486,7 @@
   color: var(--ink-primary);
 }
 
-.al-feynman__probe-num {
+.al-teachback__probe-num {
   font-family: var(--font-mono);
   font-size: 0.7rem;
   font-weight: 600;
@@ -1494,7 +1494,7 @@
   color: var(--accent-interactive);
 }
 
-.al-feynman__rubric-label {
+.al-teachback__rubric-label {
   display: flex;
   align-items: flex-start;
   gap: 0.5rem;
@@ -1504,12 +1504,12 @@
   cursor: pointer;
 }
 
-.al-feynman__rubric-label input {
+.al-teachback__rubric-label input {
   margin-top: 0.18rem;
   accent-color: var(--accent-interactive);
 }
 
-.al-feynman__live {
+.al-teachback__live {
   margin-bottom: 0.95rem;
   padding: 0.75rem 0.8rem;
   border-radius: var(--radius-sm);
@@ -1520,7 +1520,7 @@
   gap: 0.6rem;
 }
 
-.al-feynman__turns {
+.al-teachback__turns {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -1529,18 +1529,18 @@
   gap: 0.55rem;
 }
 
-.al-feynman__turn {
+.al-teachback__turn {
   padding: 0.55rem 0.7rem;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-hairline);
   background: var(--surface-elevated);
 }
 
-.al-feynman__turn[data-role="assistant"] {
+.al-teachback__turn[data-role="assistant"] {
   border-left: 2px solid var(--accent-interactive);
 }
 
-.al-feynman__turn-meta {
+.al-teachback__turn-meta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1554,12 +1554,12 @@
   color: var(--ink-muted);
 }
 
-.al-feynman__turn-provider {
+.al-teachback__turn-provider {
   font-weight: 500;
   color: var(--accent-interactive);
 }
 
-.al-feynman__turn-body {
+.al-teachback__turn-body {
   margin: 0;
   font-size: 0.84rem;
   line-height: 1.5;
@@ -1567,18 +1567,18 @@
   white-space: pre-wrap;
 }
 
-.al-feynman__composer {
+.al-teachback__composer {
   display: flex;
   flex-direction: column;
   gap: 0.45rem;
 }
 
-.al-feynman__composer-actions {
+.al-teachback__composer-actions {
   display: flex;
   justify-content: flex-end;
 }
 
-.al-feynman__error {
+.al-teachback__error {
   padding: 0.5rem 0.65rem;
   border-radius: var(--radius-sm);
   border: 1px solid var(--status-fail);
@@ -3193,7 +3193,7 @@ button.al-spatial__crumb {
   grid-template-columns: 1fr;
 }
 
-.al-mentor__preview-feynman {
+.al-mentor__preview-teachback {
   display: flex;
   flex-direction: column;
   gap: 0.4rem;

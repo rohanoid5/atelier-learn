@@ -11,7 +11,7 @@ import {
 import { DesignDrillBlock } from "./DesignDrillBlock";
 import { ExerciseSetBlock } from "./ExerciseSetBlock";
 import { FaultSandboxBlock } from "./FaultSandboxBlock";
-import { FeynmanChallengerBlock } from "./FeynmanChallengerBlock";
+import { TeachBackChallengeBlock } from "./TeachBackChallengeBlock";
 import { InteractiveWidgetBlock } from "./InteractiveWidgetBlock";
 import { ProseBlock } from "./ProseBlock";
 import { WorkedExampleBlock } from "./WorkedExampleBlock";
@@ -58,7 +58,7 @@ const BONUS_KIND_LABELS: Record<LessonBlock["kind"], string> = {
   "retrieval-gate": "Retrieval Check",
   "interactive-widget": "Simulation",
   "fault-sandbox": "Fault Sandbox",
-  "feynman-challenger": "Teach-Back",
+  "teach-back-challenge": "Teach-Back",
   "worked-example": "Worked Example",
   "exercise-set": "Practice Variation",
   "design-drill": "Design Drill",
@@ -171,9 +171,9 @@ export function useLessonShellNodes(
               }
             />,
           );
-        } else if (block.kind === "feynman-challenger") {
+        } else if (block.kind === "teach-back-challenge") {
           pushNarrative(
-            <FeynmanChallengerBlock
+            <TeachBackChallengeBlock
               key={blockKey}
               nodeId={node.id}
               blockKey={blockKey}
@@ -256,14 +256,14 @@ export function useLessonShellNodes(
               />
             </BonusBlockFrame>,
           );
-        } else if (block.kind === "feynman-challenger") {
+        } else if (block.kind === "teach-back-challenge") {
           pushNarrative(
             <BonusBlockFrame
               key={blockKey}
               kindLabel={kindLabel}
               onRemove={onRemove}
             >
-              <FeynmanChallengerBlock
+              <TeachBackChallengeBlock
                 nodeId={node.id}
                 blockKey={blockKey}
                 block={block}

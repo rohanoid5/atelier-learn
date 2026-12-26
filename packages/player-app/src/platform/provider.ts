@@ -51,6 +51,8 @@ export interface ProviderStatusResponse {
   claude?: CliAgentStatus;
   opencode?: CliAgentStatus;
   codex?: CliAgentStatus;
+  /** Set in the browser, where installed tools and sign-in cannot be checked. */
+  desktopOnly?: true;
 }
 
 export const CLI_AGENT_META: Record<
@@ -110,6 +112,7 @@ export function formatActiveProviderLabel(
   status: ProviderStatusResponse | null,
 ): string {
   if (!status) return "Loading…";
+  if (status.desktopOnly) return "Coding agent";
   const { authMode, byokProvider, model } = status.settings;
   const trimmedModel = model.trim();
   if (authMode === "github-copilot") {
@@ -152,12 +155,12 @@ export interface ListModelsRequest {
   apiKey?: string;
 }
 
-export interface FeynmanChatMessage {
+export interface TeachBackChatMessage {
   role: "user" | "assistant";
   content: string;
 }
 
-export interface FeynmanTurnRequest {
+export interface TeachBackTurnRequest {
   slug: string;
   nodeId: string;
   nodeTitle: string;
@@ -165,11 +168,11 @@ export interface FeynmanTurnRequest {
   openingChallenge: string;
   edgeCaseProbes: string[];
   rubricKeyPoints: string[];
-  history: FeynmanChatMessage[];
+  history: TeachBackChatMessage[];
   userMessage: string;
 }
 
-export interface FeynmanTurnResponse {
+export interface TeachBackTurnResponse {
   reply: string;
   coveredRubricIndices: number[];
   providerLabel: string;
@@ -227,7 +230,7 @@ export interface NodeTutorRequest {
   proseContext: string;
   liveParams: Record<string, number>;
   citations: NodeTutorCitation[];
-  history: FeynmanChatMessage[];
+  history: TeachBackChatMessage[];
   question: string;
   stance?: MentorStance;
   codeBuffers?: MentorCodeBuffer[];
@@ -290,7 +293,7 @@ export interface AiProviderAdapter {
   deleteSecret(account: string): Promise<ProviderStatusResponse>;
   triggerCopilotOAuth(): Promise<CopilotOAuthResult>;
   listModels(request: ListModelsRequest): Promise<ProviderModelOption[]>;
-  sendFeynmanTurn(request: FeynmanTurnRequest): Promise<FeynmanTurnResponse>;
+  sendTeachBackTurn(request: TeachBackTurnRequest): Promise<TeachBackTurnResponse>;
   askNodeTutor(request: NodeTutorRequest): Promise<NodeTutorResponse>;
 }
 
@@ -328,8 +331,8 @@ export class TauriAiProviderAdapter implements AiProviderAdapter {
     });
   }
 
-  sendFeynmanTurn(request: FeynmanTurnRequest): Promise<FeynmanTurnResponse> {
-    return this.invokeFn<FeynmanTurnResponse>("send_feynman_turn", {
+  sendTeachBackTurn(request: TeachBackTurnRequest): Promise<TeachBackTurnResponse> {
+    return this.invokeFn<TeachBackTurnResponse>("send_teach_back_turn", {
       request,
     });
   }
@@ -379,6 +382,7 @@ export class BrowserDevAiProviderAdapter implements AiProviderAdapter {
       claude: devCliStatus("claude"),
       opencode: devCliStatus("opencode"),
       codex: devCliStatus("codex"),
+      desktopOnly: true,
     };
   }
 
@@ -437,11 +441,11 @@ export class BrowserDevAiProviderAdapter implements AiProviderAdapter {
     return [{ id: def.defaultModel, name: def.defaultModel }];
   }
 
-  async sendFeynmanTurn(
-    _request: FeynmanTurnRequest,
-  ): Promise<FeynmanTurnResponse> {
+  async sendTeachBackTurn(
+    _request: TeachBackTurnRequest,
+  ): Promise<TeachBackTurnResponse> {
     throw new Error(
-      "Live Feynman Challenger requires the Tauri Desktop Studio shell.",
+      "Live teach-back requires the Tauri Desktop Studio shell.",
     );
   }
 

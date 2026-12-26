@@ -31,6 +31,7 @@ import {
   describeCompileTarget,
   dismissCompileJob,
   formatCompileElapsed,
+  isHandoffCompile,
   useCompileManager,
   type CompileJob,
 } from "../runtime/compileManager";
@@ -429,7 +430,9 @@ function AuthoringHomePage({
         hasRequest: true,
         hasManifest:
           Boolean(existing?.hasManifest) ||
-          (job.target.kind === "course" && job.status === "completed"),
+          (job.target.kind === "course" &&
+            job.status === "completed" &&
+            !isHandoffCompile()),
         topic: job.request.topic || existing?.topic,
         preferredStudio:
           job.request.preferredStudio ?? existing?.preferredStudio,
@@ -846,7 +849,7 @@ function AuthoringHomePage({
                   type="button"
                   className="al-intake-btn"
                   data-variant="ghost"
-                  disabled={!compiledCourses.some((c) => c.hasManifest)}
+                  disabled={compiledCourses.length === 0}
                   onClick={() => setExportModalOpen(true)}
                 >
                   Export Static Website
@@ -1037,6 +1040,10 @@ function AuthoringHomePage({
           data-testid="home-background-builds"
         >
           {compileJobs.map((job) => {
+            const awaitingAgent =
+              job.target.kind === "course" &&
+              isHandoffCompile() &&
+              !getCompiledCourse(job.slug).manifest;
             const stateAttr =
               job.status === "failed"
                 ? "error"
@@ -1049,7 +1056,9 @@ function AuthoringHomePage({
               job.status === "running"
                 ? `COMPILING · ${COMPILE_PHASE_LABELS[job.phase]}`
                 : job.status === "completed"
-                  ? job.target.kind === "course"
+                  ? isHandoffCompile()
+                    ? "INPUTS STAGED · RUN IN YOUR CODING AGENT"
+                    : job.target.kind === "course"
                     ? "READY · COMPILE COMPLETE"
                     : "STEP COMPLETE"
                   : job.status === "cancelled"
@@ -1128,7 +1137,8 @@ function AuthoringHomePage({
                           Cancel
                         </button>
                       </>
-                    ) : job.status === "completed" && job.target.kind === "blueprint" ? (
+                    ) : job.status === "completed" &&
+                      (job.target.kind === "blueprint" || awaitingAgent) ? (
                       <>
                         <button
                           type="button"
@@ -1136,7 +1146,7 @@ function AuthoringHomePage({
                           data-variant="primary"
                           onClick={() => inspectCompileJob(job)}
                         >
-                          Review syllabus →
+                          {awaitingAgent ? "View command →" : "Review syllabus →"}
                         </button>
                         <button
                           type="button"
@@ -1640,6 +1650,17 @@ function AuthoringHomePage({
           </div>
 
           <footer className="al-studio-home__footer">
+            <a
+              href={formatRouteHref("/credits")}
+              className="al-intake-btn"
+              data-variant="ghost"
+              onClick={(e) => {
+                e.preventDefault();
+                navigate("/credits");
+              }}
+            >
+              Credits &amp; licence
+            </a>
             <a
               href={formatRouteHref("/kitchen-sink")}
               className="al-intake-btn"

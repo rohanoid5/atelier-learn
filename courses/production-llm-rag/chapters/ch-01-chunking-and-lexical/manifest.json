@@ -67,7 +67,7 @@
       "prerequisites": [],
       "prunedByTimeBudget": false,
       "activeModes": [
-        "make-it-stick",
+        "active-recall",
         "explorable",
         "deliberate-practice"
       ],
@@ -78,7 +78,7 @@
       "blocks": [
         {
           "kind": "retrieval-gate",
-          "modeOrigin": "make-it-stick",
+          "modeOrigin": "active-recall",
           "timing": "pre-test",
           "prompt": "Your RAG pipeline uses a top-tier embedding model, yet users complain it misses exact retry thresholds stored inside runbook markdown tables. What is the highest-leverage first place to inspect?",
           "options": [
@@ -260,7 +260,7 @@
       "activeModes": [
         "explorable",
         "deliberate-practice",
-        "ultralearning"
+        "real-world-practice"
       ],
       "position": {
         "x": 420,
@@ -375,7 +375,7 @@
         },
         {
           "kind": "exercise-set",
-          "modeOrigin": "ultralearning",
+          "modeOrigin": "real-world-practice",
           "title": "BM25 & Chunking Drills (TypeScript + Python)",
           "exercises": [
             {
@@ -460,7 +460,7 @@
       ],
       "prunedByTimeBudget": false,
       "activeModes": [
-        "make-it-stick",
+        "active-recall",
         "explorable",
         "teach-back"
       ],
@@ -471,7 +471,7 @@
       "blocks": [
         {
           "kind": "retrieval-gate",
-          "modeOrigin": "make-it-stick",
+          "modeOrigin": "active-recall",
           "timing": "interleaved-check",
           "prompt": "Why does placing your system prompt + tool definitions *before* per-query retrieved chunks dramatically reduce RAG inference cost?",
           "options": [
@@ -606,7 +606,7 @@
           ]
         },
         {
-          "kind": "feynman-challenger",
+          "kind": "teach-back-challenge",
           "modeOrigin": "teach-back",
           "persona": "Skeptical Staff ML Platform Engineer",
           "openingChallenge": "Models now advertise 200k+ context windows. Give me a concrete, numbers-backed explanation of why our production support assistant still needs chunking, BM25, and tight top-K context packing instead of dumping entire docs into the prompt.",

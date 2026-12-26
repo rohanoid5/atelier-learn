@@ -1,6 +1,7 @@
 import {
   CourseRequestSchema,
   MAX_BUDGET_DAYS,
+  upgradeModeWeights,
   type CourseFormat,
   type CourseRequest,
   type DesignStudio,
@@ -135,12 +136,12 @@ export function draftFromCourseRequest(req: CourseRequest): IntakeDraft {
     days: req.timeBudget.days,
     minutesPerDay: req.timeBudget.minutesPerDay,
     weights: {
-      ultralearning: req.modeWeights.ultralearning ?? 0,
-      "make-it-stick": req.modeWeights["make-it-stick"] ?? 0,
+      "real-world-practice": req.modeWeights["real-world-practice"] ?? 0,
+      "active-recall": req.modeWeights["active-recall"] ?? 0,
       "deliberate-practice": req.modeWeights["deliberate-practice"] ?? 0,
       explorable: req.modeWeights.explorable ?? 0,
       "teach-back": req.modeWeights["teach-back"] ?? 0,
-      "bloom-2sigma": req.modeWeights["bloom-2sigma"] ?? 0,
+      "skip-what-you-know": req.modeWeights["skip-what-you-know"] ?? 0,
     },
     useWebSearch: req.sources.useWebSearch,
     useContext7: req.sources.useContext7,
@@ -202,7 +203,11 @@ export function loadDraft(): IntakeDraft {
     const raw = window.localStorage.getItem(DRAFT_STORAGE_KEY);
     if (!raw) return EMPTY_DRAFT;
     const parsed = JSON.parse(raw) as Partial<IntakeDraft>;
-    return { ...EMPTY_DRAFT, ...parsed, weights: { ...EMPTY_DRAFT.weights, ...parsed.weights } };
+    return {
+      ...EMPTY_DRAFT,
+      ...parsed,
+      weights: { ...EMPTY_DRAFT.weights, ...upgradeModeWeights(parsed.weights) },
+    };
   } catch {
     return EMPTY_DRAFT;
   }

@@ -84,12 +84,12 @@ export function recommendStudio(
     };
   }
 
-  const drill = weights["deliberate-practice"] + weights.ultralearning;
+  const drill = weights["deliberate-practice"] + weights["real-world-practice"];
   const explore = weights.explorable + weights["teach-back"];
   if (drill > explore) {
     return {
       studio: "instrument",
-      reason: `${drill}% drill weight (deliberate practice + ultralearning) suits a keyboard workbench.`,
+      reason: `${drill}% drill weight (deliberate practice + real-world practice) suits a keyboard workbench.`,
     };
   }
   return {

@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "identifier": "com.atelier.learn",
   "build": {
-    "beforeDevCommand": "pnpm --filter @atelier/player-app dev",
+    "beforeDevCommand": "pnpm build:player-template && pnpm --filter @atelier/player-app dev",
     "devUrl": "http://localhost:5173",
     "beforeBuildCommand": "pnpm build && pnpm build:player-template",
     "frontendDist": "../packages/player-app/dist"

@@ -304,8 +304,18 @@ describe("Interactive Book player", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Mark Milestone Complete" }));
 
-    // Link local folder, run allowlisted tests, and audit git diff
+    // Scaffolding into an unlinked folder links it and keeps the list of created files
     const pathInput = screen.getByLabelText("Local workspace folder path");
+    fireEvent.change(pathInput, { target: { value: "/tmp/fresh-folder" } });
+    fireEvent.click(screen.getByRole("button", { name: "Scaffold Starter Files…" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Create .* Starter$/ }));
+    await screen.findByText("LINKED");
+    await screen.findByTestId("workspace-meta");
+    expect(screen.getByText("Created: README.md, MILESTONES.md, solution.py")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Unlink" }));
+    expect(screen.queryByText(/^Created:/)).not.toBeInTheDocument();
+
+    // Link local folder, run allowlisted tests, and audit git diff
     fireEvent.change(pathInput, { target: { value: "/tmp/eval-harness" } });
     fireEvent.click(screen.getByRole("button", { name: "Link Folder" }));
     await screen.findByTestId("workspace-meta");

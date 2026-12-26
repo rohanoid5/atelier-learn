@@ -17,19 +17,19 @@ export type NodeMasteryStatus =
   | "mastered"
   | "pre-mastered";
 
-export interface FeynmanTurnEntry {
+export interface TeachBackTurnEntry {
   role: "user" | "assistant";
   content: string;
   timestamp: string;
   providerLabel?: string;
 }
 
-export interface FeynmanBlockState {
+export interface TeachBackBlockState {
   explanation: string;
   probeResponses: Record<number, string>;
   revealedProbes: number;
   checkedRubricIndices: number[];
-  transcript?: FeynmanTurnEntry[];
+  transcript?: TeachBackTurnEntry[];
 }
 
 export interface CalibrationProgress {
@@ -117,7 +117,7 @@ export interface PersistedCourseState {
   widgetParams: Record<string, Record<string, number>>;
   retrievalGates: Record<string, RetrievalGateState>;
   sandboxDrafts: Record<string, FaultSandboxState>;
-  feynmanDrafts: Record<string, FeynmanBlockState>;
+  teachBackDrafts: Record<string, TeachBackBlockState>;
   workedExampleSteps: Record<string, number>;
   exerciseSets: Record<string, ExerciseSetState>;
   designDrills: Record<string, DesignDrillState>;
@@ -175,7 +175,7 @@ export function createEmptyCourseState(slug: string): PersistedCourseState {
     widgetParams: {},
     retrievalGates: {},
     sandboxDrafts: {},
-    feynmanDrafts: {},
+    teachBackDrafts: {},
     workedExampleSteps: {},
     exerciseSets: {},
     designDrills: {},
@@ -385,7 +385,10 @@ export function normalizeCourseState(
 ): PersistedCourseState {
   const base = createEmptyCourseState(slug);
   if (!raw || typeof raw !== "object") return base;
-  const record = raw as Partial<PersistedCourseState>;
+  // `feynmanDrafts` is the pre-rename name, still present in saved progress and backups.
+  const { feynmanDrafts, ...record } = raw as Partial<PersistedCourseState> & {
+    feynmanDrafts?: PersistedCourseState["teachBackDrafts"];
+  };
   return {
     ...base,
     ...record,
@@ -400,7 +403,7 @@ export function normalizeCourseState(
     widgetParams: { ...(record.widgetParams ?? {}) },
     retrievalGates: { ...(record.retrievalGates ?? {}) },
     sandboxDrafts: { ...(record.sandboxDrafts ?? {}) },
-    feynmanDrafts: { ...(record.feynmanDrafts ?? {}) },
+    teachBackDrafts: { ...(feynmanDrafts ?? {}), ...(record.teachBackDrafts ?? {}) },
     workedExampleSteps: { ...(record.workedExampleSteps ?? {}) },
     exerciseSets: { ...(record.exerciseSets ?? {}) },
     designDrills: { ...(record.designDrills ?? {}) },

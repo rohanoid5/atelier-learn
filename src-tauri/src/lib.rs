@@ -15,9 +15,9 @@ use atelier_archive::{
 use compiler::{
     list_available_models, load_bundled_skills, now_timestamp, probe_copilot_sdk_auth,
     resolve_active_backend, run_blueprint_compile_pipeline, run_chapter_compile_pipeline,
-    run_course_compile_pipeline, run_feynman_turn, run_node_tutor_turn,
+    run_course_compile_pipeline, run_teach_back_turn, run_node_tutor_turn,
     run_project_milestone_audit, BundledSkillSet, CompileCancelRegistry, CompileEvent,
-    CompilerAgentBackend, FeynmanTurnRequest, FeynmanTurnResponse, LearnerContext,
+    CompilerAgentBackend, TeachBackTurnRequest, TeachBackTurnResponse, LearnerContext,
     ListModelsRequest, NodeTutorRequest, NodeTutorResponse, ProjectAuditRequest,
     ProjectAuditResponse, ProviderModelOption,
 };
@@ -603,10 +603,8 @@ async fn read_appdata_course_manifest(
 
 fn collect_player_template_roots(app: &tauri::AppHandle) -> Vec<PathBuf> {
     let mut roots = Vec::new();
-    if let Ok(resource_dir) = app.path().resource_dir() {
-        roots.push(resource_dir.join("player-template"));
-        roots.push(resource_dir.join("resources").join("player-template"));
-    }
+    // Dev builds read the freshly built template. The copy next to the binary is only
+    // refreshed when Cargo reruns the build script, so it can be out of date.
     #[cfg(debug_assertions)]
     {
         roots.push(
@@ -614,6 +612,10 @@ fn collect_player_template_roots(app: &tauri::AppHandle) -> Vec<PathBuf> {
                 .join("resources")
                 .join("player-template"),
         );
+    }
+    if let Ok(resource_dir) = app.path().resource_dir() {
+        roots.push(resource_dir.join("player-template"));
+        roots.push(resource_dir.join("resources").join("player-template"));
     }
     roots
 }
@@ -950,10 +952,10 @@ async fn probe_mcp_server(app: tauri::AppHandle, id: String) -> Result<McpProbeR
 }
 
 #[tauri::command]
-async fn send_feynman_turn(
+async fn send_teach_back_turn(
     app: tauri::AppHandle,
-    request: FeynmanTurnRequest,
-) -> Result<FeynmanTurnResponse, String> {
+    request: TeachBackTurnRequest,
+) -> Result<TeachBackTurnResponse, String> {
     if !is_valid_slug(&request.slug) {
         return Err(format!("Unsafe or invalid course slug: {}", request.slug));
     }
@@ -962,7 +964,7 @@ async fn send_feynman_turn(
     let _ = fs::create_dir_all(&course_dir);
     let store = OsKeyringStore;
     let (_settings, backend) = resolve_active_backend(&app_data_dir, &store)?;
-    run_feynman_turn(&request, course_dir, backend.as_ref()).await
+    run_teach_back_turn(&request, course_dir, backend.as_ref()).await
 }
 
 #[tauri::command]
@@ -1382,7 +1384,7 @@ pub fn run() {
             list_ai_provider_models,
             list_appdata_courses,
             read_appdata_course_manifest,
-            send_feynman_turn,
+            send_teach_back_turn,
             ask_node_tutor,
             inspect_project_workspace_dir,
             scaffold_project_workspace_files,

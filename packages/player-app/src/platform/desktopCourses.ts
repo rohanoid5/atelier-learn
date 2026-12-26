@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { CourseRequest } from "@atelier/schema";
+import { upgradeModeWeights, type CourseRequest } from "@atelier/schema";
 import type { TauriInvokeFn } from "./compiler";
 import { isDesktopRuntime } from "./runtime";
 
@@ -30,8 +30,20 @@ export class TauriDesktopCoursesAdapter implements DesktopCoursesAdapter {
     this.invokeFn = invokeFn;
   }
 
-  listCourses(): Promise<DesktopCourseSummary[]> {
-    return this.invokeFn<DesktopCourseSummary[]>("list_appdata_courses");
+  /** The backend returns request.json as saved, so legacy mode names are upgraded here. */
+  async listCourses(): Promise<DesktopCourseSummary[]> {
+    const courses = await this.invokeFn<DesktopCourseSummary[]>("list_appdata_courses");
+    return courses.map((course) =>
+      course.request
+        ? {
+            ...course,
+            request: {
+              ...course.request,
+              modeWeights: upgradeModeWeights(course.request.modeWeights),
+            },
+          }
+        : course,
+    );
   }
 
   readManifest(slug: string): Promise<unknown | null> {

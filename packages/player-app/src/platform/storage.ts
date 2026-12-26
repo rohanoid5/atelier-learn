@@ -4,7 +4,7 @@ import type { FaultSandboxState, RetrievalGateState } from "@atelier/ui-primitiv
 import type {
   CalibrationProgress,
   CapstoneProgress,
-  FeynmanBlockState,
+  TeachBackBlockState,
   NodeMasteryStatus,
   PersistedCourseState,
 } from "../runtime/persistence";
@@ -309,7 +309,7 @@ export class TauriSqliteStorageAdapter implements StorageAdapter {
           course?.retrieval_gates_json,
           {},
         ),
-        feynmanDrafts: safeJsonParse<Record<string, FeynmanBlockState>>(
+        teachBackDrafts: safeJsonParse<Record<string, TeachBackBlockState>>(
           course?.feynman_drafts_json,
           {},
         ),
@@ -377,7 +377,7 @@ export class TauriSqliteStorageAdapter implements StorageAdapter {
           JSON.stringify(stamped.capstone),
           JSON.stringify(stamped.widgetParams),
           JSON.stringify(stamped.retrievalGates),
-          JSON.stringify(stamped.feynmanDrafts),
+          JSON.stringify(stamped.teachBackDrafts),
           stamped.updatedAt,
         ],
       );
