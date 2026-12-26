@@ -136,16 +136,47 @@ jobs:
       - name: Run Rust test suite
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
-      - name: Build and publish Tauri Desktop bundles
-        uses: tauri-apps/tauri-action@v0
+      # v0.2.0-beta.1 builds the beta channel. Keep the app version itself plain (0.2.0),
+      # because Windows MSI bundles reject prerelease versions.
+      - name: Choose release channel
+        id: channel
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          case "$TAG" in
+            *-beta*) echo "channel=beta" >> "$GITHUB_OUTPUT" ;;
+            *) echo "channel=stable" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      # Tauri treats an empty APPLE_CERTIFICATE as a broken certificate and fails, so these
+      # are only set when the secrets exist. Without them the app gets an ad-hoc signature.
+      - name: Configure macOS signing
+        if: runner.os == 'macOS'
+        env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -z "$APPLE_CERTIFICATE" ]; then
+            echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
+            echo "::warning::No Apple certificate configured. Users must approve the app in System Settings > Privacy & Security."
+            exit 0
+          fi
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            if [ -n "${!name}" ]; then
+              { echo "$name<<ATELIER_EOF"; echo "${!name}"; echo "ATELIER_EOF"; } >> "$GITHUB_ENV"
+            fi
+          done
+
+      - name: Build and publish Tauri Desktop bundles
+        uses: tauri-apps/tauri-action@v0
+        env:
+          ATELIER_CHANNEL: ${{ steps.channel.outputs.channel }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
@@ -153,7 +184,8 @@ jobs:
           releaseName: "Atelier Learn ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
           releaseBody: |
             Atelier Learn Desktop Authoring Studio release artifacts for macOS (Apple Silicon & Intel), Windows, and Linux.
+            If macOS says it cannot verify the app, open System Settings > Privacy & Security and choose Open Anyway.
             Includes the bundled zero-Node static website exporter (`player-template`) and portable `.atelier` course archive support.
           releaseDraft: true
-          prerelease: false
+          prerelease: ${{ steps.channel.outputs.channel == 'beta' }}
           args: ${{ matrix.args }}
