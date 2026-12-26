@@ -76,6 +76,7 @@ export function McpSettingsPage({
   const [newEnvKey, setNewEnvKey] = useState("");
   const [newEnvVal, setNewEnvVal] = useState("");
   const [savingServer, setSavingServer] = useState(false);
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
 
   const refreshMcpServers = useCallback(async () => {
     setMcpLoading(true);
@@ -159,6 +160,7 @@ export function McpSettingsPage({
   };
 
   const handleRemoveServer = async (id: string) => {
+    setConfirmRemoveId(null);
     setMcpError(null);
     try {
       await getMcpConfigAdapter().removeServer(id);
@@ -218,11 +220,13 @@ export function McpSettingsPage({
                 providerStatus?.copilot.authenticated ? "pass" : "pending"
               }
             >
-              {providerStatus?.copilot.authenticated
-                ? "Ready"
-                : providerStatus?.copilot.cliFound
-                  ? "Sign-in needed"
-                  : "Not installed"}
+              {providerStatus?.desktopOnly
+                ? "Desktop app only"
+                : providerStatus?.copilot.authenticated
+                  ? "Ready"
+                  : providerStatus?.copilot.cliFound
+                    ? "Sign-in needed"
+                    : "Not installed"}
             </span>
           </div>
           {CLI_INTEGRATIONS.map((cliId) => {
@@ -235,12 +239,23 @@ export function McpSettingsPage({
                   className="al-intake-badge"
                   data-tone={stat?.cliFound ? "pass" : "pending"}
                 >
-                  {stat?.cliFound ? "Installed" : "Not installed"}
+                  {providerStatus?.desktopOnly
+                    ? "Desktop app only"
+                    : stat?.cliFound
+                      ? "Installed"
+                      : "Not installed"}
                 </span>
               </div>
             );
           })}
         </div>
+        {providerStatus?.desktopOnly ? (
+          <p className="al-intake-hint">
+            The browser cannot check or run these tools. Here, your own coding
+            agent compiles courses. To compile inside the app, run{" "}
+            <code>pnpm tauri:dev</code>.
+          </p>
+        ) : null}
         <div className="al-intake-actions">
           <button
             type="button"
@@ -449,14 +464,35 @@ export function McpSettingsPage({
                     >
                       {isProbing ? "Testing…" : "Test"}
                     </button>
-                    <button
-                      type="button"
-                      className="al-intake-btn"
-                      data-variant="ghost"
-                      onClick={() => void handleRemoveServer(server.id)}
-                    >
-                      Remove
-                    </button>
+                    {confirmRemoveId === server.id ? (
+                      <>
+                        <button
+                          type="button"
+                          className="al-intake-btn"
+                          data-variant="secondary"
+                          onClick={() => void handleRemoveServer(server.id)}
+                        >
+                          Confirm remove
+                        </button>
+                        <button
+                          type="button"
+                          className="al-intake-btn"
+                          data-variant="ghost"
+                          onClick={() => setConfirmRemoveId(null)}
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        className="al-intake-btn"
+                        data-variant="ghost"
+                        onClick={() => setConfirmRemoveId(server.id)}
+                      >
+                        Remove
+                      </button>
+                    )}
                   </div>
                 </li>
               );

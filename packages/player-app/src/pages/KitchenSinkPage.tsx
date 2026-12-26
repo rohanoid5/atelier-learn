@@ -590,11 +590,11 @@ export function KitchenSinkPage() {
       code: "N-02",
       title: "Pre-Test & Interleaved Recall Gates",
       subtitle:
-        "Make It Stick retrieval priming with misconception-targeted diagnostic feedback.",
+        "Active recall priming with misconception-targeted diagnostic feedback.",
       estimatedMinutes: 8,
       prerequisites: ["backoff-wavefront"],
       position: { x: 400, y: 40 },
-      tags: ["make-it-stick", "retrieval-gate"],
+      tags: ["active-recall", "retrieval-gate"],
       narrative: (
         <>
           <p>
@@ -706,7 +706,7 @@ export function KitchenSinkPage() {
       estimatedMinutes: 10,
       prerequisites: ["retrieval-gate-check", "fault-injection-sandbox"],
       position: { x: 760, y: 140 },
-      tags: ["bloom-2sigma", "synthesis"],
+      tags: ["skip-what-you-know", "synthesis"],
       narrative: (
         <>
           <p>

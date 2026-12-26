@@ -537,11 +537,13 @@ export function AiProviderDrawer({
                 >
                   {loading
                     ? "Checking…"
-                    : status?.copilot.authenticated
-                      ? status.copilot.login
-                        ? `Signed in · @${status.copilot.login}`
-                        : "Authenticated"
-                      : "Not signed in"}
+                    : status?.desktopOnly
+                      ? "Desktop app only"
+                      : status?.copilot.authenticated
+                        ? status.copilot.login
+                          ? `Signed in · @${status.copilot.login}`
+                          : "Authenticated"
+                        : "Not signed in"}
                 </span>
               </div>
 
@@ -551,7 +553,7 @@ export function AiProviderDrawer({
               </p>
 
               <div className="al-intake-actions">
-                {!status?.copilot.authenticated ? (
+                {!status?.copilot.authenticated && !status?.desktopOnly ? (
                   <button
                     type="button"
                     className="al-intake-btn"
@@ -632,13 +634,15 @@ export function AiProviderDrawer({
                     >
                       {loading
                         ? "Checking…"
-                        : cliStatus?.cliFound
-                          ? cliStatus.authenticated
-                            ? cliStatus.version
-                              ? `Ready · ${cliStatus.version}`
-                              : "Ready"
-                            : "Installed"
-                          : "Not found on PATH"}
+                        : status?.desktopOnly
+                          ? "Desktop app only"
+                          : cliStatus?.cliFound
+                            ? cliStatus.authenticated
+                              ? cliStatus.version
+                                ? `Ready · ${cliStatus.version}`
+                                : "Ready"
+                              : "Installed"
+                            : "Not found on PATH"}
                     </span>
                   </div>
 
@@ -864,7 +868,12 @@ export function AiProviderDrawer({
               type="submit"
               className="al-intake-btn"
               data-variant="primary"
-              disabled={saving}
+              disabled={saving || Boolean(status?.desktopOnly)}
+              title={
+                status?.desktopOnly
+                  ? "AI providers can only be set up in the desktop app"
+                  : undefined
+              }
             >
               {saving ? "Saving…" : "Save AI Provider"}
             </button>

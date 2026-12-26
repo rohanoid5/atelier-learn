@@ -61,7 +61,7 @@ const KIND_LABELS: Record<LessonBlock["kind"], string> = {
   "retrieval-gate": "Retrieval Check",
   "interactive-widget": "Simulation",
   "fault-sandbox": "Fault Sandbox",
-  "feynman-challenger": "Teach-Back",
+  "teach-back-challenge": "Teach-Back",
   "worked-example": "Worked Example",
   "exercise-set": "Practice Variation",
   "design-drill": "Design Drill",
@@ -209,8 +209,8 @@ function BonusBlockPreview({
             state={designState}
             onStateChange={setDesignState}
           />
-        ) : block.kind === "feynman-challenger" ? (
-          <div className="al-mentor__preview-feynman">
+        ) : block.kind === "teach-back-challenge" ? (
+          <div className="al-mentor__preview-teachback">
             <div className="al-mentor__preview-meta">Persona · {block.persona}</div>
             <p className="al-mentor__preview-text">
               <InlineFormattedText text={block.openingChallenge} />
@@ -237,6 +237,9 @@ function BonusBlockPreview({
     </div>
   );
 }
+
+/** Matches the breakpoint in course.css where the Mentor covers the lesson. */
+const MENTOR_OVERLAY_QUERY = "(max-width: 1079px)";
 
 export function MentorSidebar({
   activeProject = null,
@@ -269,6 +272,7 @@ export function MentorSidebar({
   const [conceptDraft, setConceptDraft] = useState("");
   const [misconceptionDraft, setMisconceptionDraft] = useState("");
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const asideRef = useRef<HTMLElement>(null);
   const desktopRuntime = isDesktopRuntime();
 
   const threadKey = activeProject
@@ -322,6 +326,26 @@ export function MentorSidebar({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [toggleMentor]);
+
+  // Esc closes the Mentor when it is being used or covers the lesson. Otherwise the
+  // docked sidebar stays put and Esc belongs to whatever else is open.
+  useEffect(() => {
+    if (!mentorOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      const inMentor =
+        event.target instanceof Node &&
+        Boolean(asideRef.current?.contains(event.target));
+      const isOverlay = window.matchMedia?.(MENTOR_OVERLAY_QUERY).matches ?? false;
+      const otherDialogOpen = document.querySelector('[role="dialog"]') !== null;
+      if (!inMentor && (!isOverlay || otherDialogOpen)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setMentorOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [mentorOpen, setMentorOpen]);
 
   // Honor prompt requests from ExerciseSet ("Generate 1 more variation")
   useEffect(() => {
@@ -488,6 +512,7 @@ export function MentorSidebar({
         onClick={() => setMentorOpen(false)}
       />
       <aside
+        ref={asideRef}
         className="al-mentor"
         aria-label="AI Book Mentor"
         data-testid="mentor-sidebar"
@@ -832,25 +857,25 @@ export function MentorSidebar({
               </p>
             </div>
           ) : (
-            <ol className="al-feynman__turns al-mentor__turns">
+            <ol className="al-teachback__turns al-mentor__turns">
               {activeTurns.map((turn) => (
                 <li
                   key={turn.id}
-                  className="al-feynman__turn"
+                  className="al-teachback__turn"
                   data-role={turn.role}
                 >
-                  <div className="al-feynman__turn-meta">
+                  <div className="al-teachback__turn-meta">
                     <span>
                       {turn.role === "assistant" ? "Book Mentor" : "You"}
                       {turn.stance ? ` · ${turn.stance}` : ""}
                     </span>
                     {turn.providerLabel ? (
-                      <span className="al-feynman__turn-provider">
+                      <span className="al-teachback__turn-provider">
                         {turn.providerLabel}
                       </span>
                     ) : null}
                   </div>
-                  <div className="al-feynman__turn-body">
+                  <div className="al-teachback__turn-body">
                     <InlineFormattedText text={turn.content} blockifyCode />
                   </div>
                   {turn.citedIds && turn.citedIds.length > 0 ? (

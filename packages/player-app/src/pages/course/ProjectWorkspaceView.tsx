@@ -481,9 +481,7 @@ export function ProjectWorkspaceStage({
   const [lastDiff, setLastDiff] = useState<WorkspaceDiffSnapshot | null>(null);
   const [showDiffPreview, setShowDiffPreview] = useState(false);
 
-  // Keep input synchronized when switching between projects in the same book.
-  useEffect(() => {
-    setPathInput(workspace.localPath ?? "");
+  const clearWorkspaceResults = () => {
     setInspection(null);
     setInspectError(null);
     setScaffoldResult(null);
@@ -492,10 +490,21 @@ export function ProjectWorkspaceStage({
     setTestError(null);
     setLastDiff(null);
     setAuditError(null);
+  };
+
+  // Results belong to one project, so start clean when switching projects.
+  useEffect(clearWorkspaceResults, [project.id]);
+
+  // Saved progress can load after mount, so keep the inputs in step with it.
+  useEffect(() => {
+    setPathInput(workspace.localPath ?? "");
+  }, [project.id, workspace.localPath]);
+
+  useEffect(() => {
     if (workspace.preferredRunner) {
       setSelectedRunner(workspace.preferredRunner);
     }
-  }, [project.id, workspace.localPath, workspace.preferredRunner]);
+  }, [project.id, workspace.preferredRunner]);
 
   // Auto-inspect already linked local path on mount.
   useEffect(() => {
@@ -545,6 +554,7 @@ export function ProjectWorkspaceStage({
     setInspectError(null);
     try {
       const info = await adapter.inspectWorkspace(trimmed);
+      if (info.canonicalPath !== linkedPath) clearWorkspaceResults();
       setInspection(info);
       setPathInput(info.canonicalPath);
       const nextRunner =
@@ -576,10 +586,8 @@ export function ProjectWorkspaceStage({
 
   const handleUnlink = () => {
     activeRunRef.current?.cancel();
-    setInspection(null);
-    setInspectError(null);
+    clearWorkspaceResults();
     setPathInput("");
-    setLastDiff(null);
     updateProjectWorkspace(project.id, (prev) => ({
       ...prev,
       localPath: undefined,

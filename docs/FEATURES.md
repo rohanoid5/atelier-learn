@@ -48,18 +48,20 @@ In Desktop Studio compilation runs inside the app via `compile_book_blueprint` /
 
 ---
 
-## 03 · Composable Book-Grounded Pedagogy
+## 03 · Composable Learning Modes
 
-Courses combine 6 evidence-based frameworks according to `request.modeWeights`:
+Courses combine 6 learning modes according to `request.modeWeights`. The books and research behind them are listed in [CREDITS.md](../CREDITS.md) and on the in-app `/credits` page.
 
-| Mode | Grounding | Concrete Player Mechanic |
+| Mode | Saved id | Concrete Player Mechanic |
 |---|---|---|
-| **Make It Stick** | Brown, Roediger & McDaniel | `retrieval-gate` pre-tests before prose explanations + Day 2+ `interleaved-check` synthesis gates with per-option diagnostic feedback. |
-| **Explorable** | Sweller Dual-Coding & Bret Victor | Short prose paragraphs containing inline `{{scrub:param}}` controls synchronized in real time with `interactive-widget` simulations. |
-| **Ultralearning** | Scott Young | Directness — authentic production schemas, Redis keys, API payloads, equations, and CLI flags extracted from connected sources. |
-| **Deliberate Practice** | Anders Ericsson (*Peak*) | `fault-sandbox` exercises seeded with realistic bugs, executable assertions, a 3-rung hint ladder, and gated reference diffs. |
-| **Teach-Back** | Feynman & Barbara Oakley | `feynman-challenger` synthesis drills where a skeptical domain persona probes edge cases against an explicit rubric. |
-| **Bloom 2-Sigma** | Benjamin Bloom | Root `calibrationQuestions` mapped via `unlocksNodeId` so experienced learners pre-master foundational nodes and see exact minutes saved from their budget. |
+| **Active Recall** | `active-recall` | `retrieval-gate` pre-tests before prose explanations + Day 2+ `interleaved-check` synthesis gates with per-option diagnostic feedback. |
+| **Explorable** | `explorable` | Short prose paragraphs containing inline `{{scrub:param}}` controls synchronized in real time with `interactive-widget` simulations. |
+| **Real-World Practice** | `real-world-practice` | Authentic production schemas, Redis keys, API payloads, equations, and CLI flags extracted from connected sources. |
+| **Deliberate Practice** | `deliberate-practice` | `fault-sandbox` exercises seeded with realistic bugs, executable assertions, a 3-rung hint ladder, and gated reference diffs. |
+| **Teach-Back** | `teach-back` | `teach-back-challenge` synthesis drills where a skeptical domain persona probes edge cases against an explicit rubric. |
+| **Skip What You Know** | `skip-what-you-know` | Root `calibrationQuestions` mapped via `unlocksNodeId` so experienced learners pre-master foundational nodes and see exact minutes saved from their budget. |
+
+Courses saved with the older ids (`ultralearning`, `make-it-stick`, `bloom-2sigma`) and the older `feynman-challenger` block still load.
 
 Each course concludes with a **Capstone Rubric** view (`CapstoneView`) featuring an interactive evaluation checklist and persisted architecture notes.
 
@@ -88,7 +90,7 @@ Each course concludes with a **Capstone Rubric** view (`CapstoneView`) featuring
 
 ## 05 · Unified Brand & Three Workshop Layout Modes
 
-Non-studio routes (`/`, `/new`, `/settings`) share one calm **Warm Archival Atelier** App Shell without layout-mode switching. Inside Workshops (`/course/:slug`, `/kitchen-sink`), switch spatial ergonomics or light/dark theme at any time from the 44px sticky top bar without losing live simulation parameters, quiz answers, sandbox/exercise code drafts, design-drill estimates, or Mentor transcripts.
+Non-studio routes (`/`, `/new`, `/settings`, `/credits`) share one calm **Warm Archival Atelier** App Shell without layout-mode switching. Inside Workshops (`/course/:slug`, `/kitchen-sink`), switch spatial ergonomics or light/dark theme at any time from the 44px sticky top bar without losing live simulation parameters, quiz answers, sandbox/exercise code drafts, design-drill estimates, or Mentor transcripts.
 
 | Studio | Layout & Ergonomics | Best For |
 |---|---|---|
@@ -109,7 +111,7 @@ Non-studio routes (`/`, `/new`, `/settings`) share one calm **Warm Archival Atel
 | `[` | Collapse / Expand left command rail | Precision Instrument |
 | `Cmd+K` / `Ctrl+K` | Open Node Command Palette | Precision Instrument |
 | `←` / `→` / `Home` / `End` | Step through `WorkedExampleStepper` frames | Focused `WorkedExampleStepper` |
-| `Esc` | Close active modal, palette, popover, Mentor overlay, or Spatial sheet | Global |
+| `Esc` | Close active modal, palette, popover, Spatial sheet, or the Mentor (when it is an overlay or has focus) | Global |
 | `Cmd+Enter` / `Ctrl+Enter` | Run `FaultSandbox` or `ExerciseSet` assertions | Inside code editors |
 
 ---
@@ -132,8 +134,8 @@ Non-studio routes (`/`, `/new`, `/settings`) share one calm **Warm Archival Atel
   - **Transparent Mentor Memory (`learnerProfile`):** Learner-editable panel tracking preferred explanation depth (`concise`, `balanced`, `in-depth`), mastered concepts, and recurring misconceptions—persisted across chapters (SQLite `0002_books.sql` on Desktop, IndexedDB/`localStorage` on Web) and injected into future JIT chapter compiles.
   - **Save Generated Bonus Exercises (`AI PRACTICE`):** Generated exercises are validated against `LessonBlockSchema` in both Rust (`validate_generated_bonus_block`) and TypeScript (`validateBonusExerciseBlock`, rejecting `prose`/`interactive-widget`), previewed interactively inside the Mentor sidebar, and saved directly into the lesson (`savedBonusBlocks`) with an `AI PRACTICE` badge, clean removal/state reindexing, Spaced Review integration, and Progress Backup JSON inclusion.
   - On Desktop Studio, calls `ask_node_tutor` with strict citation authority ordering (`tribal-override > authoritative > superseded-by-newer`). On Web / Static Player (or offline fallback), runs a deterministic citation-grounded local Mentor so answers never hallucinate past an override.
-- **Feynman Teach-Back Challenger:**
-  - Live multi-turn Socratic dialogue on Desktop Studio (`send_feynman_turn`) with automatic rubric coverage tracking.
+- **Teach-Back Challenge:**
+  - Live multi-turn Socratic dialogue on Desktop Studio (`send_teach_back_turn`) with automatic rubric coverage tracking.
   - Enhanced Static Socratic Self-Check on Web / Static Player with stemmed concept detection (`DETECTED` / `PARTIAL` / `MISSING`), targeted follow-up hints linked to edge-case probes, and one-click **Check detected**.
 
 ---
@@ -178,7 +180,7 @@ Non-studio routes (`/`, `/new`, `/settings`) share one calm **Warm Archival Atel
     - **Internal Wiki / S3 / Nginx:** Subpath-safe relative ESM bundle + `DEPLOY.md`
   - Built-in pure-Rust localhost static preview server (`start_static_preview_server`) for instant verification before publishing.
 - **Portable Progress JSON Backup / Restore:**
-  - Export and restore cross-course mastery, spaced-review schedules, sandbox/exercise drafts, Feynman rubrics, capstone notes, `learnerProfile`, `savedBonusBlocks` (`AI PRACTICE`), and `projectWorkspaces` as a versioned JSON file on both Authoring Studio (`/`) and exported Static Academies.
+  - Export and restore cross-course mastery, spaced-review schedules, sandbox/exercise drafts, teach-back rubrics, capstone notes, `learnerProfile`, `savedBonusBlocks` (`AI PRACTICE`), and `projectWorkspaces` as a versioned JSON file on both Authoring Studio (`/`) and exported Static Academies.
 
 ---
 

@@ -389,14 +389,14 @@ pub enum CompileEvent {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct FeynmanChatMessage {
+pub struct TeachBackChatMessage {
     pub role: String,
     pub content: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct FeynmanTurnRequest {
+pub struct TeachBackTurnRequest {
     pub slug: String,
     pub node_id: String,
     pub node_title: String,
@@ -405,13 +405,13 @@ pub struct FeynmanTurnRequest {
     pub edge_case_probes: Vec<String>,
     pub rubric_key_points: Vec<String>,
     #[serde(default)]
-    pub history: Vec<FeynmanChatMessage>,
+    pub history: Vec<TeachBackChatMessage>,
     pub user_message: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct FeynmanTurnResponse {
+pub struct TeachBackTurnResponse {
     pub reply: String,
     pub covered_rubric_indices: Vec<usize>,
     pub provider_label: String,
@@ -478,7 +478,7 @@ pub struct NodeTutorRequest {
     #[serde(default)]
     pub citations: Vec<NodeTutorCitation>,
     #[serde(default)]
-    pub history: Vec<FeynmanChatMessage>,
+    pub history: Vec<TeachBackChatMessage>,
     pub question: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stance: Option<String>,
@@ -2179,13 +2179,13 @@ Rules:
 }
 
 const COMPACT_BLOCK_CONTRACT: &str = r#"Inline Schema & Widget Contract (do NOT scan the host repo to rediscover these):
-- ConceptNode: { id, title, dayIndex (>=1), estimatedMinutes (>=5), prerequisites: string[], prunedByTimeBudget?: false, activeModes: ("ultralearning"|"make-it-stick"|"deliberate-practice"|"explorable"|"teach-back"|"bloom-2sigma")[], position: { x, y }, blocks: LessonBlock[] }
+- ConceptNode: { id, title, dayIndex (>=1), estimatedMinutes (>=5), prerequisites: string[], prunedByTimeBudget?: false, activeModes: ("real-world-practice"|"active-recall"|"deliberate-practice"|"explorable"|"teach-back"|"skip-what-you-know")[], position: { x, y }, blocks: LessonBlock[] }
 - LessonBlock (discriminated by "kind", deny unknown fields):
   * prose: { kind, markdown, citationIds: string[] } (supports inline {{scrub:paramName}} tokens)
-  * retrieval-gate: { kind, modeOrigin: "make-it-stick", timing: "pre-test"|"interleaved-check", prompt, options: [{ id, label, diagnosticFeedback }], correctOptionId }
-  * interactive-widget: { kind, modeOrigin: "explorable"|"ultralearning", widgetComponent, caption, initialParams: Record<string, number>, paramSpecs?: Record<string, { min, max, step?, unit?, label?, precision? }> }
-  * fault-sandbox: { kind, modeOrigin: "deliberate-practice"|"ultralearning", runtime: "typescript"|"python-pyodide"|"sql"|"json-payload", scenarioTitle, brokenCode, hintLadder: string[1..3], assertionsDescription, assertions?: FaultAssertionSpec[], referenceSolution? }
-  * feynman-challenger: { kind, modeOrigin: "teach-back", persona, openingChallenge, edgeCaseProbes: string[>=2], rubricKeyPoints: string[>=2] }
+  * retrieval-gate: { kind, modeOrigin: "active-recall", timing: "pre-test"|"interleaved-check", prompt, options: [{ id, label, diagnosticFeedback }], correctOptionId }
+  * interactive-widget: { kind, modeOrigin: "explorable"|"real-world-practice", widgetComponent, caption, initialParams: Record<string, number>, paramSpecs?: Record<string, { min, max, step?, unit?, label?, precision? }> }
+  * fault-sandbox: { kind, modeOrigin: "deliberate-practice"|"real-world-practice", runtime: "typescript"|"python-pyodide"|"sql"|"json-payload", scenarioTitle, brokenCode, hintLadder: string[1..3], assertionsDescription, assertions?: FaultAssertionSpec[], referenceSolution? }
+  * teach-back-challenge: { kind, modeOrigin: "teach-back", persona, openingChallenge, edgeCaseProbes: string[>=2], rubricKeyPoints: string[>=2] }
   * worked-example: { kind, modeOrigin?, title, language?, code?, steps: [{ title, explanation, highlightLines?: number[], annotations?: Record<string,string>, stateRows?: Record<string,string>[], callout? }] }
   * exercise-set: { kind, modeOrigin?, title, exercises: [{ id, title?, difficulty: "warmup"|"core"|"edge-case"|"interview-twist", runtime, prompt, starterCode, visibleTests: FaultAssertionSpec[>=1], hiddenTests?: FaultAssertionSpec[], complexityHint?, hintLadder: string[1..3], referenceSolution? }] }
   * design-drill: { kind, modeOrigin?, title, scenario, estimator?: { inputs: [{ id, label, default, min, max, step?, unit?, precision? }], formulas: [{ id, label, expression, unit?, precision?, minExpected?, maxExpected?, note? }] }, decisionCards?: [{ id, prompt, options: [{ id, label, tradeOffs, failureModes, latencyImpact, costImpact, recommended, rationale? }] }] }
@@ -2270,7 +2270,7 @@ There is no "request" or "capstone" key.
 Execution & Budget Rules (critical for fast completion):
 - Do NOT search or inspect the host Atelier repository (`packages/schema`, `packages/ui-primitives`, etc.) — all schema & primitive contracts are inlined above.
 - Do NOT run `pnpm check`, `verify-course`, or edit `book.json` — the Desktop compiler validates with strict `serde` + `oxc` and updates `book.json` automatically once you finish.
-- {widget_budget} For other lessons, use native interactive blocks (`worked-example`, `exercise-set`, `design-drill`, `retrieval-gate`, `fault-sandbox`, `feynman-challenger`).
+- {widget_budget} For other lessons, use native interactive blocks (`worked-example`, `exercise-set`, `design-drill`, `retrieval-gate`, `fault-sandbox`, `teach-back-challenge`).
 - Create one unpruned node for every lesson outline, reusing its `id` exactly. Extra nodes are allowed only for remediation.
 - Node ids must not contain "::". Node prerequisites may only name nodes in this chapter.
 - `dayIndex` counts from 1 within this chapter. Active node minutes must total at most {minutes}.
@@ -3004,12 +3004,12 @@ where
 }
 
 // ---------------------------------------------------------------------------
-// Live Desktop Feynman Challenger
+// Live Desktop Teach-Back Challenge
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct RawFeynmanJson {
+struct RawTeachBackJson {
     reply: String,
     #[serde(default)]
     covered_rubric_indices: Vec<usize>,
@@ -3017,13 +3017,13 @@ struct RawFeynmanJson {
     mastery_ready: Option<bool>,
 }
 
-pub fn parse_feynman_model_response(
+pub fn parse_teach_back_model_response(
     raw: &str,
     rubric_len: usize,
     provider_label: String,
-) -> FeynmanTurnResponse {
+) -> TeachBackTurnResponse {
     if let Some(json_slice) = extract_json_candidate(raw) {
-        if let Ok(parsed) = serde_json::from_str::<RawFeynmanJson>(json_slice) {
+        if let Ok(parsed) = serde_json::from_str::<RawTeachBackJson>(json_slice) {
             let mut indices: Vec<usize> = parsed
                 .covered_rubric_indices
                 .into_iter()
@@ -3034,7 +3034,7 @@ pub fn parse_feynman_model_response(
             let mastery_ready = parsed
                 .mastery_ready
                 .unwrap_or_else(|| rubric_len > 0 && indices.len() >= rubric_len);
-            return FeynmanTurnResponse {
+            return TeachBackTurnResponse {
                 reply: parsed.reply.trim().to_string(),
                 covered_rubric_indices: indices,
                 provider_label,
@@ -3043,7 +3043,7 @@ pub fn parse_feynman_model_response(
         }
     }
 
-    FeynmanTurnResponse {
+    TeachBackTurnResponse {
         reply: raw.trim().to_string(),
         covered_rubric_indices: Vec::new(),
         provider_label,
@@ -3051,13 +3051,13 @@ pub fn parse_feynman_model_response(
     }
 }
 
-pub async fn run_feynman_turn(
-    req: &FeynmanTurnRequest,
+pub async fn run_teach_back_turn(
+    req: &TeachBackTurnRequest,
     working_dir: PathBuf,
     backend: &dyn CompilerAgentBackend,
-) -> Result<FeynmanTurnResponse, String> {
+) -> Result<TeachBackTurnResponse, String> {
     if req.user_message.trim().is_empty() {
-        return Err("Please write an explanation before sending a Feynman turn.".to_string());
+        return Err("Please write an explanation before sending a teach-back turn.".to_string());
     }
 
     let rubric_lines = req
@@ -3076,7 +3076,7 @@ pub async fn run_feynman_turn(
         .join("\n");
 
     let system_prompt = format!(
-        "You are roleplaying as \"{persona}\" conducting a live Feynman Teach-Back Socratic drill for the concept \"{node_title}\" (course `{slug}`).\n\
+        "You are roleplaying as \"{persona}\" conducting a live teach-back Socratic drill for the concept \"{node_title}\" (course `{slug}`).\n\
 Opening challenge: \"{opening}\"\n\n\
 Edge-case probes to challenge the learner with when gaps remain:\n{probe_lines}\n\n\
 Rubric key points (0-based indices):\n{rubric_lines}\n\n\
@@ -3113,7 +3113,7 @@ Rules:\n\
     session.shutdown().await;
     let raw_reply = raw_reply?;
 
-    Ok(parse_feynman_model_response(
+    Ok(parse_teach_back_model_response(
         &raw_reply,
         req.rubric_key_points.len(),
         backend.label(),
@@ -3127,7 +3127,7 @@ fn validate_generated_bonus_block(
         .map_err(|err| format!("Generated exercise failed LessonBlock validation: {err}"))?;
     match &block {
         LessonBlock::Prose { .. } | LessonBlock::InteractiveWidget { .. } => Err(
-            "Generated bonus exercises must be interactive practice blocks (retrieval-gate, fault-sandbox, exercise-set, worked-example, design-drill, or feynman-challenger)."
+            "Generated bonus exercises must be interactive practice blocks (retrieval-gate, fault-sandbox, exercise-set, worked-example, design-drill, or teach-back-challenge)."
                 .to_string(),
         ),
         _ => serde_json::to_value(&block)
@@ -3200,9 +3200,9 @@ fn mentor_stance_instructions(stance: &str) -> &'static str {
         "generate-exercise" => {
             "STANCE: Generate Bonus Exercise.\n\
 - Produce a crisp explanation in `reply` AND a valid `generatedBlock` object conforming strictly to Atelier's `LessonBlockSchema`.\n\
-- Allowed `generatedBlock.kind` values: `retrieval-gate`, `fault-sandbox`, `exercise-set`, `worked-example`, `design-drill`, or `feynman-challenger`.\n\
+- Allowed `generatedBlock.kind` values: `retrieval-gate`, `fault-sandbox`, `exercise-set`, `worked-example`, `design-drill`, or `teach-back-challenge`.\n\
 - Never emit `prose` or `interactive-widget`.\n\
-- Include complete required fields (for `retrieval-gate`: `modeOrigin: \"make-it-stick\"`, `timing`, `prompt`, `options[]` with `id`/`label`/`diagnosticFeedback`, `correctOptionId`; for `exercise-set`: `title`, `exercises[]` with `id`, `difficulty`, `runtime`, `prompt`, `starterCode`, `visibleTests[]`, `hintLadder[]`)."
+- Include complete required fields (for `retrieval-gate`: `modeOrigin: \"active-recall\"`, `timing`, `prompt`, `options[]` with `id`/`label`/`diagnosticFeedback`, `correctOptionId`; for `exercise-set`: `title`, `exercises[]` with `id`, `difficulty`, `runtime`, `prompt`, `starterCode`, `visibleTests[]`, `hintLadder[]`)."
         }
         _ => {
             "STANCE: Explain / Analogize.\n\
@@ -3715,11 +3715,11 @@ mod tests {
             "priorKnowledge": "intermediate",
             "modeWeights": {
                 "explorable": 40,
-                "make-it-stick": 20,
+                "active-recall": 20,
                 "deliberate-practice": 20,
                 "teach-back": 20,
-                "bloom-2sigma": 0,
-                "ultralearning": 0
+                "skip-what-you-know": 0,
+                "real-world-practice": 0
             },
             "sources": {
                 "useWebSearch": true,
@@ -4198,8 +4198,8 @@ export function HashRingSim({
     }
 
     #[tokio::test]
-    async fn executes_live_feynman_turn_and_parses_rubric_coverage() {
-        let dir = temp_course_dir("feynman");
+    async fn executes_live_teach_back_turn_and_parses_rubric_coverage() {
+        let dir = temp_course_dir("teach-back");
         let backend = ScriptedBackend {
             turns: Arc::new(vec![
                 r#"```json
@@ -4210,8 +4210,8 @@ export function HashRingSim({
             received_prompts: Arc::new(Mutex::new(Vec::new())),
         };
 
-        let res = run_feynman_turn(
-            &FeynmanTurnRequest {
+        let res = run_teach_back_turn(
+            &TeachBackTurnRequest {
                 slug: "raft-safety".to_string(),
                 node_id: "election-safety".to_string(),
                 node_title: "Leader Election Safety".to_string(),
@@ -4232,7 +4232,7 @@ export function HashRingSim({
             &backend,
         )
         .await
-        .expect("feynman turn should succeed");
+        .expect("teach-back turn should succeed");
 
         assert!(res.reply.contains("GC pause"));
         // Out-of-bounds index 99 must be filtered out safely
@@ -4369,7 +4369,7 @@ export function HashRingSim({
         let dir = temp_course_dir("mentor-gen");
         let valid_block = serde_json::json!({
             "kind": "retrieval-gate",
-            "modeOrigin": "make-it-stick",
+            "modeOrigin": "active-recall",
             "timing": "interleaved-check",
             "prompt": "What happens if burstCapacity drops below 1?",
             "options": [

@@ -12,11 +12,11 @@
     "priorKnowledge": "intermediate",
     "modeWeights": {
       "explorable": 55,
-      "make-it-stick": 30,
-      "ultralearning": 15,
+      "active-recall": 30,
+      "real-world-practice": 15,
       "deliberate-practice": 0,
       "teach-back": 0,
-      "bloom-2sigma": 0
+      "skip-what-you-know": 0
     },
     "sources": {
       "useWebSearch": true,
@@ -120,12 +120,12 @@
       "estimatedMinutes": 16,
       "prerequisites": [],
       "prunedByTimeBudget": false,
-      "activeModes": ["make-it-stick", "explorable"],
+      "activeModes": ["active-recall", "explorable"],
       "position": { "x": 40, "y": 220 },
       "blocks": [
         {
           "kind": "retrieval-gate",
-          "modeOrigin": "make-it-stick",
+          "modeOrigin": "active-recall",
           "timing": "pre-test",
           "prompt": "Both Beta(2, 18) and Beta(20, 180) share a prior mean conversion rate of 10%. How do they behave differently when the first 50 experiment visitors arrive?",
           "options": [
@@ -185,12 +185,12 @@
       "estimatedMinutes": 18,
       "prerequisites": ["beta-prior-intuition"],
       "prunedByTimeBudget": false,
-      "activeModes": ["make-it-stick", "explorable"],
+      "activeModes": ["active-recall", "explorable"],
       "position": { "x": 400, "y": 100 },
       "blocks": [
         {
           "kind": "retrieval-gate",
-          "modeOrigin": "make-it-stick",
+          "modeOrigin": "active-recall",
           "timing": "interleaved-check",
           "prompt": "Interleaved Check (Day 1 + Day 2): You set a weakly informative prior Beta(3, 27) and observe 18 conversions in 120 trials for Treatment B. Why does conjugacy eliminate MCMC sampling here?",
           "options": [
@@ -250,12 +250,12 @@
       "estimatedMinutes": 16,
       "prerequisites": ["beta-prior-intuition"],
       "prunedByTimeBudget": false,
-      "activeModes": ["make-it-stick", "explorable"],
+      "activeModes": ["active-recall", "explorable"],
       "position": { "x": 400, "y": 340 },
       "blocks": [
         {
           "kind": "retrieval-gate",
-          "modeOrigin": "make-it-stick",
+          "modeOrigin": "active-recall",
           "timing": "pre-test",
           "prompt": "A PM reads a 95% Bayesian Credible Interval of [10.4%, 15.8%] for Treatment B. Which plain-English interpretation is strictly valid?",
           "options": [
@@ -315,12 +315,12 @@
       "estimatedMinutes": 18,
       "prerequisites": ["conjugate-updating"],
       "prunedByTimeBudget": false,
-      "activeModes": ["make-it-stick", "explorable"],
+      "activeModes": ["active-recall", "explorable"],
       "position": { "x": 760, "y": 100 },
       "blocks": [
         {
           "kind": "retrieval-gate",
-          "modeOrigin": "make-it-stick",
+          "modeOrigin": "active-recall",
           "timing": "interleaved-check",
           "prompt": "Interleaved Check: Control A has posterior Beta(45, 455) and Treatment B has Beta(55, 445). Their 95% credible intervals still overlap substantially. Does overlapping 95% CIs mean P(B > A) is near 50%?",
           "options": [
@@ -380,12 +380,12 @@
       "estimatedMinutes": 16,
       "prerequisites": ["conjugate-updating", "credible-intervals-hdi"],
       "prunedByTimeBudget": false,
-      "activeModes": ["make-it-stick", "explorable"],
+      "activeModes": ["active-recall", "explorable"],
       "position": { "x": 760, "y": 340 },
       "blocks": [
         {
           "kind": "retrieval-gate",
-          "modeOrigin": "make-it-stick",
+          "modeOrigin": "active-recall",
           "timing": "interleaved-check",
           "prompt": "Interleaved Check: Why did #exp-council override the 2023 handbook's 'ship at P(B > A) > 95%' rule with an Expected Loss threshold (epsilon <= 25 bps)?",
           "options": [
@@ -445,7 +445,7 @@
       "estimatedMinutes": 16,
       "prerequisites": ["variant-comparison-lift", "expected-loss-decisions"],
       "prunedByTimeBudget": false,
-      "activeModes": ["ultralearning", "make-it-stick"],
+      "activeModes": ["real-world-practice", "active-recall"],
       "position": { "x": 1120, "y": 220 },
       "blocks": [
         {
@@ -455,7 +455,7 @@
         },
         {
           "kind": "fault-sandbox",
-          "modeOrigin": "ultralearning",
+          "modeOrigin": "real-world-practice",
           "runtime": "json-payload",
           "scenarioTitle": "Fix the Checkout Experiment Stopping & Prior Spec",
           "brokenCode": "{\n  \"experimentId\": \"exp_checkout_oneclick_2026\",\n  \"metric\": \"order_conversion_rate\",\n  \"historicalBaselineRate\": 0.10,\n  \"prior\": { \"alpha\": 1, \"beta\": 1 },\n  \"stoppingRule\": \"p_value_daily_peek\",\n  \"lossThresholdBps\": 150,\n  \"minRunDays\": 1,\n  \"priorSensitivityCheck\": false\n}",
@@ -525,7 +525,7 @@
         },
         {
           "kind": "retrieval-gate",
-          "modeOrigin": "make-it-stick",
+          "modeOrigin": "active-recall",
           "timing": "interleaved-check",
           "prompt": "Final Synthesis Check: You observe a small +15 bps lift with 95% credible interval [-20 bps, +50 bps], but Expected Loss L(B) = 8 bps is already below your 25 bps threshold. What does Bayesian decision theory recommend?",
           "options": [

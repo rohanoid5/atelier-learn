@@ -33,7 +33,7 @@
       "prerequisites": [],
       "prunedByTimeBudget": false,
       "activeModes": [
-        "make-it-stick"
+        "active-recall"
       ],
       "position": {
         "x": 80,
@@ -47,7 +47,7 @@
         },
         {
           "kind": "retrieval-gate",
-          "modeOrigin": "make-it-stick",
+          "modeOrigin": "active-recall",
           "timing": "interleaved-check",
           "prompt": "A query has two rare terms. Which documents does the index visit?",
           "options": [

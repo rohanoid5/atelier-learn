@@ -2,6 +2,7 @@ import React from "react";
 import { BackgroundCompilePill } from "./components/BackgroundCompilePill";
 import { DesignSystemSwitcher } from "./components/DesignSystemSwitcher";
 import { DesignSystemProvider } from "./design-system";
+import { CreditsPage } from "./pages/CreditsPage";
 import { HomePage } from "./pages/HomePage";
 import { KitchenSinkPage } from "./pages/KitchenSinkPage";
 import { CoursePlayerPage } from "./pages/course/CoursePlayerPage";
@@ -45,6 +46,8 @@ export function App() {
         initialOpenProviderDrawer={pathname === "/settings/ai-provider"}
       />
     );
+  } else if (pathname === "/credits") {
+    page = <CreditsPage />;
   } else if (pathname === "/kitchen-sink") {
     page = <KitchenSinkPage />;
   } else if (courseMatch?.[1]) {

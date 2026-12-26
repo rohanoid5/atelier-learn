@@ -9,6 +9,7 @@ import {
   chapterCoversOutline,
   validateBookBlueprintSemantics,
   type BookBlueprint,
+  type CourseRequest,
 } from "@atelier/schema";
 import {
   blueprintCommandFor,
@@ -72,6 +73,8 @@ export interface CourseSummary {
   topic?: string;
   preferredStudio?: string;
   updatedAt?: string;
+  /** Present when the saved request is valid, so drafts can be edited and resumed. */
+  request?: CourseRequest;
 }
 
 function resolveCourseDir(coursesRoot: string, slug: string): string | null {
@@ -157,6 +160,7 @@ export async function listCourses(coursesRoot: string): Promise<CourseSummary[]>
         const req = (source === requestPath ? json : json.request) as Record<string, unknown> | undefined;
         if (typeof req?.topic === "string") summary.topic = req.topic;
         if (typeof req?.preferredStudio === "string") summary.preferredStudio = req.preferredStudio;
+        summary.request = validateCourseRequest(req).request;
         summary.updatedAt = stat.mtime.toISOString();
       } catch {
         // Unreadable files are still listed; `pnpm check` reports the details.

@@ -93,11 +93,11 @@ function buildTestManifest(
       priorKnowledge: "intermediate",
       modeWeights: {
         explorable: 30,
-        "make-it-stick": 20,
+        "active-recall": 20,
         "deliberate-practice": 20,
         "teach-back": 15,
-        "bloom-2sigma": 10,
-        ultralearning: 5,
+        "skip-what-you-know": 10,
+        "real-world-practice": 5,
       },
       sources: {
         useWebSearch: true,
@@ -168,12 +168,12 @@ function buildTestManifest(
         estimatedMinutes: 25,
         prerequisites: [],
         prunedByTimeBudget: false,
-        activeModes: ["explorable", "make-it-stick", "deliberate-practice", "teach-back"],
+        activeModes: ["explorable", "active-recall", "deliberate-practice", "teach-back"],
         position: { x: 40, y: 120 },
         blocks: [
           {
             kind: "retrieval-gate",
-            modeOrigin: "make-it-stick",
+            modeOrigin: "active-recall",
             timing: "pre-test",
             prompt: "When a topic has 6 partitions, how many consumers in one group can read concurrently?",
             options: [
@@ -217,7 +217,7 @@ function buildTestManifest(
             assertionsDescription: "Ensure valid JSON diverging from unsafe acks=1 baseline.",
           },
           {
-            kind: "feynman-challenger",
+            kind: "teach-back-challenge",
             modeOrigin: "teach-back",
             persona: "Skeptical Staff SRE",
             openingChallenge: "Why not just set partitions to 500 on day one?",
@@ -239,7 +239,7 @@ function buildTestManifest(
         estimatedMinutes: 30,
         prerequisites: ["partitions-log"],
         prunedByTimeBudget: false,
-        activeModes: ["make-it-stick", "deliberate-practice"],
+        activeModes: ["active-recall", "deliberate-practice"],
         position: { x: 400, y: 120 },
         blocks: [
           {
@@ -256,7 +256,7 @@ function buildTestManifest(
         estimatedMinutes: 25,
         prerequisites: ["isr-quorum"],
         prunedByTimeBudget: false,
-        activeModes: ["ultralearning"],
+        activeModes: ["real-world-practice"],
         position: { x: 760, y: 120 },
         blocks: [
           {
@@ -358,7 +358,7 @@ describe("Multi-Studio Course Runtime Player (/course/:slug)", () => {
     await screen.findByText(/Live parameter telemetry synchronized with prose/i);
   });
 
-  it("preserves 100% of live scrub/widget params, RetrievalGate answers, FaultSandbox drafts, and Feynman state across Editorial -> Instrument -> Spatial switches", async () => {
+  it("preserves 100% of live scrub/widget params, RetrievalGate answers, FaultSandbox drafts, and teach-back state across Editorial -> Instrument -> Spatial switches", async () => {
     window.history.replaceState(null, "", "/course/kafka-internals");
     render(<App />);
 
@@ -391,7 +391,7 @@ describe("Multi-Studio Course Runtime Player (/course/:slug)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Run Assertions" }));
     expect(screen.getByText(/2\/2 PASS/)).toBeInTheDocument();
 
-    // 4. Fill Feynman Challenger explanation and check first rubric point
+    // 4. Fill the teach-back explanation and check first rubric point
     fireEvent.change(screen.getByLabelText("Your plain-language explanation"), {
       target: { value: "Too many partitions slow down controller failovers." },
     });
@@ -482,7 +482,7 @@ describe("Multi-Studio Course Runtime Player (/course/:slug)", () => {
     await screen.findByTestId("mock-widget-readout");
   });
 
-  it("runs 3-question Bloom calibration to pre-master nodes, toggles prunedByTimeBudget nodes, renders Capstone rubric, and tracks 3/7/21-day Spaced Review", async () => {
+  it("runs 3-question calibration to pre-master nodes, toggles prunedByTimeBudget nodes, renders Capstone rubric, and tracks 3/7/21-day Spaced Review", async () => {
     window.history.replaceState(null, "", "/course/kafka-internals");
     render(<App />);
 
@@ -731,7 +731,7 @@ describe("Multi-Studio Course Runtime Player (/course/:slug)", () => {
         blocks: [
           {
             kind: "retrieval-gate",
-            modeOrigin: "make-it-stick",
+            modeOrigin: "active-recall",
             timing: "pre-test",
             prompt:
               '`let mut s = String::with_capacity(16); let world = &s[6..11];` What does `world` hold?',
@@ -814,7 +814,7 @@ describe("Multi-Studio Course Runtime Player (/course/:slug)", () => {
         widgetParams: {},
         retrievalGates: {},
         sandboxDrafts: {},
-        feynmanDrafts: {},
+        teachBackDrafts: {},
         capstone: { checkedRubricIndices: [], notes: "" },
         spacedReviews: {
           "partitions-log": {
@@ -1033,7 +1033,7 @@ describe("Multi-Studio Course Runtime Player (/course/:slug)", () => {
     ).toHaveAttribute("data-active", "true");
   });
 
-  it("applies schema paramSpecs to inline scrubs, filters daily sessions, runs citation-grounded Node Tutor, and grades static Feynman concepts", async () => {
+  it("applies schema paramSpecs to inline scrubs, filters daily sessions, runs citation-grounded Node Tutor, and grades static teach-back concepts", async () => {
     const manifest = buildTestManifest();
     const widgetBlock = manifest.nodes[0]!.blocks.find(
       (b) => b.kind === "interactive-widget",
@@ -1110,11 +1110,11 @@ describe("Multi-Studio Course Runtime Player (/course/:slug)", () => {
       );
       expect(tutorDrawer).toHaveTextContent(/\[OVR\] SLACK/i);
 
-      // 4. Smarter static Feynman self-check detects covered concepts & offers targeted follow-up hint
-      const feynmanTextarea = screen.getByLabelText(
+      // 4. Smarter static teach-back self-check detects covered concepts & offers targeted follow-up hint
+      const teachBackTextarea = screen.getByLabelText(
         "Your plain-language explanation",
       );
-      fireEvent.change(feynmanTextarea, {
+      fireEvent.change(teachBackTextarea, {
         target: {
           value:
             "Too many partitions inflate controller metadata and slow down leader election overhead.",
@@ -1123,7 +1123,7 @@ describe("Multi-Studio Course Runtime Player (/course/:slug)", () => {
       fireEvent.click(
         screen.getByRole("button", { name: "Run Socratic Self-Check" }),
       );
-      expect(screen.getByTestId("feynman-selfcheck-summary")).toHaveTextContent(
+      expect(screen.getByTestId("teach-back-selfcheck-summary")).toHaveTextContent(
         /01\/02 rubric checkpoints detected · 1 partial/i,
       );
       expect(
@@ -1197,13 +1197,28 @@ describe("Multi-Studio Course Runtime Player (/course/:slug)", () => {
     // 2. Toggle Mentor sidebar with global `M` hotkey
     expect(screen.queryByTestId("mentor-sidebar")).not.toBeInTheDocument();
     fireEvent.keyDown(window, { key: "m" });
-    const mentor = screen.getByTestId("mentor-sidebar");
+    let mentor = screen.getByTestId("mentor-sidebar");
     expect(mentor).toBeInTheDocument();
 
     // Typing `m` inside an input inside Mentor must NOT close the sidebar
     const input = within(mentor).getByLabelText("Ask the Book Mentor");
     fireEvent.keyDown(input, { key: "m" });
     expect(screen.getByTestId("mentor-sidebar")).toBeInTheDocument();
+
+    // Esc outside the docked sidebar leaves it open; Esc inside closes it
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.getByTestId("mentor-sidebar")).toBeInTheDocument();
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.queryByTestId("mentor-sidebar")).not.toBeInTheDocument();
+
+    // On narrow screens the Mentor covers the lesson, so Esc closes it from anywhere
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    fireEvent.keyDown(window, { key: "m" });
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByTestId("mentor-sidebar")).not.toBeInTheDocument();
+    vi.unstubAllGlobals();
+    fireEvent.keyDown(window, { key: "m" });
+    mentor = screen.getByTestId("mentor-sidebar");
 
     // 3. Edit Mentor Memory (learnerProfile: explanation depth, mastered concept, misconception)
     fireEvent.click(within(mentor).getByTestId("mentor-memory-toggle"));

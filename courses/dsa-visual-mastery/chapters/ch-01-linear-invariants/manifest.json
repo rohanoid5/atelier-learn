@@ -60,7 +60,7 @@
       "prerequisites": [],
       "prunedByTimeBudget": false,
       "activeModes": [
-        "make-it-stick",
+        "active-recall",
         "explorable",
         "deliberate-practice"
       ],
@@ -71,7 +71,7 @@
       "blocks": [
         {
           "kind": "retrieval-gate",
-          "modeOrigin": "make-it-stick",
+          "modeOrigin": "active-recall",
           "timing": "pre-test",
           "prompt": "You are searching a sorted array of `n` integers for a pair summing to `target`. Moving `left` or `right` inward takes `O(n)` instead of `O(n^2)`. What property actually permits discarding an entire row or column of pairs at each step?",
           "options": [
@@ -319,7 +319,7 @@
       "activeModes": [
         "explorable",
         "deliberate-practice",
-        "ultralearning"
+        "real-world-practice"
       ],
       "position": {
         "x": 420,
@@ -396,7 +396,7 @@
         },
         {
           "kind": "exercise-set",
-          "modeOrigin": "ultralearning",
+          "modeOrigin": "real-world-practice",
           "title": "Sliding Window Polyglot Practice (TypeScript + Python)",
           "exercises": [
             {
@@ -487,7 +487,7 @@
       ],
       "prunedByTimeBudget": false,
       "activeModes": [
-        "make-it-stick",
+        "active-recall",
         "explorable",
         "deliberate-practice",
         "teach-back"
@@ -499,7 +499,7 @@
       "blocks": [
         {
           "kind": "retrieval-gate",
-          "modeOrigin": "make-it-stick",
+          "modeOrigin": "active-recall",
           "timing": "interleaved-check",
           "prompt": "Both variable sliding windows and monotonic stacks contain a `while` loop nested inside a `for` loop. What single accounting argument proves both still run in `O(n)` total time?",
           "options": [
@@ -647,7 +647,7 @@
           ]
         },
         {
-          "kind": "feynman-challenger",
+          "kind": "teach-back-challenge",
           "modeOrigin": "teach-back",
           "persona": "Skeptical Staff Algorithms Interviewer",
           "openingChallenge": "I see a `while` loop inside a `for` loop in your `dailyTemperatures` and `largest_rectangle_area` solutions. Convince me this isn't `O(n^2)` on a worst-case input—and explain what breaks if you store values instead of indices on the stack.",

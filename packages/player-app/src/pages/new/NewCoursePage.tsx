@@ -42,9 +42,11 @@ import {
   dismissCompileJob,
   formatCompileElapsed,
   getCompileJob,
+  isHandoffCompile,
   startBackgroundCompile,
   useCompileManager,
 } from "../../runtime/compileManager";
+import { getCompiledCourse, useRegistryVersion } from "../../runtime/courseRegistry";
 import { CompileJobPanel } from "./CompileJobPanel";
 import {
   initialPreviewState,
@@ -214,6 +216,21 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
   );
   const activeJob = request.slug ? jobsBySlug[request.slug] : undefined;
   const compiling = activeJob?.status === "running";
+  useRegistryVersion();
+  const awaitingAgent =
+    activeJob?.target.kind === "course" &&
+    activeJob.status === "completed" &&
+    isHandoffCompile() &&
+    !getCompiledCourse(request.slug).manifest;
+  const shownSave: SaveState =
+    save.status === "idle" && awaitingAgent
+      ? {
+          status: "saved",
+          path: `courses/${request.slug}/request.json`,
+          command: compileCommandFor(request.slug),
+          copied: false,
+        }
+      : save;
   const otherRunningJobs = useMemo(
     () => jobs.filter((j) => j.status === "running" && j.slug !== request.slug),
     [jobs, request.slug],
@@ -736,7 +753,7 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
                 <span className="al-intake-mixer__swatch" data-mode-id={m} aria-hidden="true" />
                 <div className="al-intake-mixer__text">
                   <span className="al-intake-mixer__name">
-                    {MODE_META[m].label} <span className="al-intake-mixer__source">{MODE_META[m].source}</span>
+                    {MODE_META[m].label}
                   </span>
                   <span className="al-intake-hint">{MODE_META[m].mechanic}</span>
                 </div>
@@ -770,6 +787,19 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
               { label: "Lead mode", value: MODE_META[rankModes(draft.weights)[0]!].emits },
             ]}
           />
+          <p className="al-intake-hint">
+            These modes build on published research.{" "}
+            <a
+              className="al-text-link"
+              href={formatRouteHref("/credits")}
+              onClick={(e) => {
+                e.preventDefault();
+                navigate("/credits");
+              }}
+            >
+              See who we learned from
+            </a>
+          </p>
         </section>
 
         {/* 3 — Studio */}
@@ -1004,17 +1034,19 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
               job={activeJob}
               nowMs={nowMs}
               doneAction={
-                <a
-                  href={formatRouteHref(`/course/${request.slug}`)}
-                  className="al-intake-btn"
-                  data-variant="primary"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigate(`/course/${request.slug}`);
-                  }}
-                >
-                  Open compiled studio →
-                </a>
+                awaitingAgent ? undefined : (
+                  <a
+                    href={formatRouteHref(`/course/${request.slug}`)}
+                    className="al-intake-btn"
+                    data-variant="primary"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigate(`/course/${request.slug}`);
+                    }}
+                  >
+                    Open compiled studio →
+                  </a>
+                )
               }
             />
           ) : null}
@@ -1038,16 +1070,16 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
                 <p>{save.message}</p>
               </div>
             ) : null}
-            {save.status === "saved" ? (
+            {shownSave.status === "saved" ? (
               <div className="al-intake-status" data-tone="pass">
                 <p>
-                  Wrote <code>{save.path}</code>.{" "}
-                  {save.copied ? "Compile command copied to clipboard:" : "Copy this into your coding agent:"}
+                  Wrote <code>{shownSave.path}</code>.{" "}
+                  {shownSave.copied ? "Compile command copied to clipboard:" : "Copy this into your coding agent:"}
                 </p>
                 <input
                   className="al-intake-input al-intake-input--mono"
                   readOnly
-                  value={save.command}
+                  value={shownSave.command}
                   aria-label="Compile command"
                   onFocus={(e) => e.currentTarget.select()}
                 />
@@ -1057,12 +1089,12 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
                   data-variant="secondary"
                   onClick={() => {
                     navigator.clipboard
-                      ?.writeText(save.command)
-                      .then(() => setSave({ ...save, copied: true }))
+                      ?.writeText(shownSave.command)
+                      .then(() => setSave({ ...shownSave, copied: true }))
                       .catch(() => undefined);
                   }}
                 >
-                  Copy again
+                  {shownSave.copied ? "Copy again" : "Copy command"}
                 </button>
               </div>
             ) : null}

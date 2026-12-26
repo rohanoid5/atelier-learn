@@ -3,11 +3,11 @@ import type { CourseManifest } from "@atelier/schema";
 import { InlineFormattedText } from "@atelier/ui-primitives";
 import { getAiProviderAdapter, isDesktopRuntime } from "../../platform";
 import { useCourseRuntime } from "../../runtime/CourseRuntimeContext";
-import type { FeynmanTurnEntry } from "../../runtime/persistence";
+import type { TeachBackTurnEntry } from "../../runtime/persistence";
 
-type FeynmanBlockData = Extract<
+type TeachBackBlockData = Extract<
   CourseManifest["nodes"][number]["blocks"][number],
-  { kind: "feynman-challenger" }
+  { kind: "teach-back-challenge" }
 >;
 
 const STOP_WORDS = new Set([
@@ -136,24 +136,24 @@ export function evaluateStaticSelfCheck(
   });
 }
 
-export function FeynmanChallengerBlock({
+export function TeachBackChallengeBlock({
   nodeId,
   blockKey,
   block,
 }: {
   nodeId: string;
   blockKey: string;
-  block: FeynmanBlockData;
+  block: TeachBackBlockData;
 }) {
-  const { manifest, getFeynmanState, setFeynmanState } = useCourseRuntime();
-  const state = getFeynmanState(blockKey);
+  const { manifest, getTeachBackState, setTeachBackState } = useCourseRuntime();
+  const state = getTeachBackState(blockKey);
   const desktopRuntime = isDesktopRuntime();
   const [selfCheckRun, setSelfCheckRun] = useState(false);
   const [turnInput, setTurnInput] = useState("");
   const [sendingTurn, setSendingTurn] = useState(false);
   const [turnError, setTurnError] = useState<string | null>(null);
 
-  const transcript: FeynmanTurnEntry[] = state.transcript ?? [];
+  const transcript: TeachBackTurnEntry[] = state.transcript ?? [];
   const nodeTitle =
     manifest.nodes.find((n) => n.id === nodeId)?.title ?? nodeId;
 
@@ -185,7 +185,7 @@ export function FeynmanChallengerBlock({
     for (const item of selfCheckResults) {
       if (item.covered) merged.add(item.index);
     }
-    setFeynmanState(nodeId, blockKey, {
+    setTeachBackState(nodeId, blockKey, {
       ...state,
       checkedRubricIndices: [...merged].sort((a, b) => a - b),
     });
@@ -198,14 +198,14 @@ export function FeynmanChallengerBlock({
     } else {
       next.add(idx);
     }
-    setFeynmanState(nodeId, blockKey, {
+    setTeachBackState(nodeId, blockKey, {
       ...state,
       checkedRubricIndices: [...next].sort((a, b) => a - b),
     });
   };
 
   const revealNextProbe = () => {
-    setFeynmanState(nodeId, blockKey, {
+    setTeachBackState(nodeId, blockKey, {
       ...state,
       revealedProbes: Math.min(block.edgeCaseProbes.length, state.revealedProbes + 1),
     });
@@ -228,7 +228,7 @@ export function FeynmanChallengerBlock({
     }));
 
     try {
-      const res = await getAiProviderAdapter().sendFeynmanTurn({
+      const res = await getAiProviderAdapter().sendTeachBackTurn({
         slug: manifest.request.slug,
         nodeId,
         nodeTitle,
@@ -247,7 +247,7 @@ export function FeynmanChallengerBlock({
         }
       }
 
-      const nextTranscript: FeynmanTurnEntry[] = [
+      const nextTranscript: TeachBackTurnEntry[] = [
         ...transcript,
         {
           role: "user",
@@ -262,7 +262,7 @@ export function FeynmanChallengerBlock({
         },
       ];
 
-      setFeynmanState(nodeId, blockKey, {
+      setTeachBackState(nodeId, blockKey, {
         ...state,
         explanation:
           state.explanation.trim().length > 0 ? state.explanation : draftMessage,
@@ -284,21 +284,21 @@ export function FeynmanChallengerBlock({
 
   return (
     <section
-      className="al-feynman"
+      className="al-teachback"
       data-runtime={desktopRuntime ? "desktop" : "static-self-check"}
-      aria-label={`Feynman Teach-Back Challenger: ${block.persona}`}
+      aria-label={`Teach-back challenge: ${block.persona}`}
     >
-      <div className="al-feynman__head">
+      <div className="al-teachback__head">
         <div>
-          <span className="al-feynman__eyebrow">
+          <span className="al-teachback__eyebrow">
             {desktopRuntime
-              ? "TEACH-BACK · FEYNMAN CHALLENGER · DESKTOP STUDIO"
+              ? "TEACH-BACK CHALLENGE · DESKTOP STUDIO"
               : "TEACH-BACK · STATIC SOCRATIC SELF-CHECK"}
           </span>
-          <h3 className="al-feynman__persona">{block.persona}</h3>
+          <h3 className="al-teachback__persona">{block.persona}</h3>
         </div>
         <span
-          className="al-feynman__status"
+          className="al-teachback__status"
           data-complete={isComplete ? "true" : "false"}
         >
           RUBRIC {String(rubricChecked).padStart(2, "0")}/
@@ -309,8 +309,8 @@ export function FeynmanChallengerBlock({
 
       {!desktopRuntime ? (
         <p
-          className="al-feynman__fallback-notice"
-          data-testid="feynman-static-fallback"
+          className="al-teachback__fallback-notice"
+          data-testid="teach-back-static-fallback"
         >
           <strong>Static Socratic Self-Check</strong> — No live Desktop Studio
           runtime detected. Draft your explanation, work through each edge-case
@@ -318,22 +318,22 @@ export function FeynmanChallengerBlock({
         </p>
       ) : null}
 
-      <blockquote className="al-feynman__challenge">
+      <blockquote className="al-teachback__challenge">
         “<InlineFormattedText text={block.openingChallenge} />”
       </blockquote>
 
-      <div className="al-feynman__field">
-        <label htmlFor={`feynman-${blockKey}`} className="al-feynman__label">
+      <div className="al-teachback__field">
+        <label htmlFor={`teach-back-${blockKey}`} className="al-teachback__label">
           Your plain-language explanation
         </label>
         <textarea
-          id={`feynman-${blockKey}`}
-          className="al-feynman__textarea"
+          id={`teach-back-${blockKey}`}
+          className="al-teachback__textarea"
           rows={4}
           placeholder="Explain the mechanism in your own words without hiding behind jargon…"
           value={state.explanation}
           onChange={(e) =>
-            setFeynmanState(nodeId, blockKey, {
+            setTeachBackState(nodeId, blockKey, {
               ...state,
               explanation: e.target.value,
             })
@@ -343,11 +343,11 @@ export function FeynmanChallengerBlock({
 
       {desktopRuntime ? (
         <div
-          className="al-feynman__live"
-          data-testid="feynman-live-thread"
+          className="al-teachback__live"
+          data-testid="teach-back-live-thread"
           aria-label="Live Socratic dialogue"
         >
-          <div className="al-feynman__subhead">
+          <div className="al-teachback__subhead">
             <span>
               LIVE SOCRATIC DIALOGUE ({String(Math.floor(transcript.length / 2)).padStart(2, "0")}{" "}
               TURN{Math.floor(transcript.length / 2) === 1 ? "" : "S"})
@@ -358,7 +358,7 @@ export function FeynmanChallengerBlock({
                 className="al-course-btn"
                 disabled={sendingTurn}
                 onClick={() =>
-                  setFeynmanState(nodeId, blockKey, {
+                  setTeachBackState(nodeId, blockKey, {
                     ...state,
                     transcript: [],
                   })
@@ -370,24 +370,24 @@ export function FeynmanChallengerBlock({
           </div>
 
           {transcript.length > 0 ? (
-            <ol className="al-feynman__turns">
+            <ol className="al-teachback__turns">
               {transcript.map((entry, idx) => (
                 <li
                   key={`${entry.timestamp}-${idx}`}
-                  className="al-feynman__turn"
+                  className="al-teachback__turn"
                   data-role={entry.role}
                 >
-                  <div className="al-feynman__turn-meta">
+                  <div className="al-teachback__turn-meta">
                     <span>
                       {entry.role === "assistant" ? block.persona : "You"}
                     </span>
                     {entry.providerLabel ? (
-                      <span className="al-feynman__turn-provider">
+                      <span className="al-teachback__turn-provider">
                         {entry.providerLabel}
                       </span>
                     ) : null}
                   </div>
-                  <div className="al-feynman__turn-body">
+                  <div className="al-teachback__turn-body">
                     <InlineFormattedText text={entry.content} blockifyCode />
                   </div>
                 </li>
@@ -395,10 +395,10 @@ export function FeynmanChallengerBlock({
             </ol>
           ) : null}
 
-          <div className="al-feynman__composer">
+          <div className="al-teachback__composer">
             <textarea
               aria-label="Live Socratic reply"
-              className="al-feynman__probe-input"
+              className="al-teachback__probe-input"
               rows={2}
               placeholder={
                 transcript.length === 0
@@ -408,7 +408,7 @@ export function FeynmanChallengerBlock({
               value={turnInput}
               onChange={(e) => setTurnInput(e.target.value)}
             />
-            <div className="al-feynman__composer-actions">
+            <div className="al-teachback__composer-actions">
               <button
                 type="button"
                 className="al-course-btn"
@@ -425,15 +425,15 @@ export function FeynmanChallengerBlock({
           </div>
 
           {turnError ? (
-            <div className="al-feynman__error" role="alert">
+            <div className="al-teachback__error" role="alert">
               {turnError}
             </div>
           ) : null}
         </div>
       ) : null}
 
-      <div className="al-feynman__probes">
-        <div className="al-feynman__subhead">
+      <div className="al-teachback__probes">
+        <div className="al-teachback__subhead">
           <span>
             EDGE-CASE PROBES ({visibleProbes.length}/{block.edgeCaseProbes.length})
           </span>
@@ -448,11 +448,11 @@ export function FeynmanChallengerBlock({
           ) : null}
         </div>
 
-        <ol className="al-feynman__probe-list">
+        <ol className="al-teachback__probe-list">
           {visibleProbes.map((probe, idx) => (
-            <li key={probe} className="al-feynman__probe-item">
-              <div className="al-feynman__probe-q">
-                <span className="al-feynman__probe-num">
+            <li key={probe} className="al-teachback__probe-item">
+              <div className="al-teachback__probe-q">
+                <span className="al-teachback__probe-num">
                   P{String(idx + 1).padStart(2, "0")}
                 </span>
                 <span>
@@ -461,12 +461,12 @@ export function FeynmanChallengerBlock({
               </div>
               <textarea
                 aria-label={`Response to probe ${idx + 1}`}
-                className="al-feynman__probe-input"
+                className="al-teachback__probe-input"
                 rows={2}
                 placeholder="Address this edge case…"
                 value={state.probeResponses[idx] ?? ""}
                 onChange={(e) =>
-                  setFeynmanState(nodeId, blockKey, {
+                  setTeachBackState(nodeId, blockKey, {
                     ...state,
                     probeResponses: {
                       ...state.probeResponses,
@@ -480,8 +480,8 @@ export function FeynmanChallengerBlock({
         </ol>
       </div>
 
-      <div className="al-feynman__rubric">
-        <div className="al-feynman__subhead">
+      <div className="al-teachback__rubric">
+        <div className="al-teachback__subhead">
           <span>SELF-AUDIT RUBRIC</span>
           {!desktopRuntime ? (
             <button
@@ -499,10 +499,10 @@ export function FeynmanChallengerBlock({
 
         {!desktopRuntime && selfCheckRun ? (
           <div
-            className="al-feynman__selfcheck"
+            className="al-teachback__selfcheck"
             role="status"
             aria-live="polite"
-            data-testid="feynman-selfcheck-summary"
+            data-testid="teach-back-selfcheck-summary"
           >
             <span>
               Coverage scan:{" "}
@@ -535,13 +535,13 @@ export function FeynmanChallengerBlock({
           </div>
         ) : null}
 
-        <ul className="al-feynman__rubric-list">
+        <ul className="al-teachback__rubric-list">
           {block.rubricKeyPoints.map((point, idx) => {
             const checked = checkedSet.has(idx);
             const scan = selfCheckResults[idx];
             return (
-              <li key={point} className="al-feynman__rubric-item">
-                <label className="al-feynman__rubric-label">
+              <li key={point} className="al-teachback__rubric-item">
+                <label className="al-teachback__rubric-label">
                   <input
                     type="checkbox"
                     checked={checked}
@@ -552,7 +552,7 @@ export function FeynmanChallengerBlock({
                   </span>
                   {!desktopRuntime && selfCheckRun && scan ? (
                     <span
-                      className="al-feynman__scan-tag"
+                      className="al-teachback__scan-tag"
                       data-covered={scan.covered ? "true" : "false"}
                       data-status={scan.status}
                     >
@@ -569,7 +569,7 @@ export function FeynmanChallengerBlock({
                 scan &&
                 !scan.covered &&
                 scan.followUpHint ? (
-                  <p className="al-feynman__scan-hint">{scan.followUpHint}</p>
+                  <p className="al-teachback__scan-hint">{scan.followUpHint}</p>
                 ) : null}
               </li>
             );

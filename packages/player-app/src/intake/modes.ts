@@ -7,52 +7,45 @@ export const MODE_IDS: readonly LearningMode[] = LearningModeId.options;
 export interface ModeMeta {
   id: LearningMode;
   label: string;
-  source: string;
   mechanic: string;
   emits: string;
 }
 
-// Mirrors .github/skills/learning-modes/SKILL.md so the mixer explains what each weight buys.
+// Mirrors .agents/skills/learning-modes/SKILL.md so the mixer explains what each weight buys.
 export const MODE_META: Record<LearningMode, ModeMeta> = {
-  ultralearning: {
-    id: "ultralearning",
-    label: "Ultralearning",
-    source: "Scott Young",
-    mechanic: "Directness: real table names, payloads and CLI flags instead of foo/bar.",
+  "real-world-practice": {
+    id: "real-world-practice",
+    label: "Real-World Practice",
+    mechanic: "Real table names, payloads and CLI flags instead of foo/bar.",
     emits: "Direct-transfer widgets",
   },
-  "make-it-stick": {
-    id: "make-it-stick",
-    label: "Make It Stick",
-    source: "Brown, Roediger & McDaniel",
+  "active-recall": {
+    id: "active-recall",
+    label: "Active Recall",
     mechanic: "Pre-test gates before each explanation; interleaved checks from Day 2.",
     emits: "Retrieval gates",
   },
   "deliberate-practice": {
     id: "deliberate-practice",
     label: "Deliberate Practice",
-    source: "Anders Ericsson, Peak",
     mechanic: "Fault sandboxes seeded with subtle bugs and a symptom → invariant → fix hint ladder.",
     emits: "Fault sandboxes",
   },
   explorable: {
     id: "explorable",
     label: "Explorable",
-    source: "Sweller dual-coding & Bret Victor",
     mechanic: "Short prose coupled to scrubbable numbers that drive a live simulation.",
     emits: "Scrubbable simulations",
   },
   "teach-back": {
     id: "teach-back",
     label: "Teach-Back",
-    source: "Feynman & Barbara Oakley",
     mechanic: "A skeptical teammate probes undocumented edge cases at synthesis milestones.",
-    emits: "Feynman challengers",
+    emits: "Teach-back challenges",
   },
-  "bloom-2sigma": {
-    id: "bloom-2sigma",
-    label: "Bloom 2-Sigma",
-    source: "Benjamin Bloom",
+  "skip-what-you-know": {
+    id: "skip-what-you-know",
+    label: "Skip What You Know",
     mechanic: "Calibration questions let experienced learners skip foundational nodes.",
     emits: "Mastery calibration",
   },
@@ -72,11 +65,11 @@ export const MODE_PRESETS: readonly ModePreset[] = [
     blurb: "Break things on purpose, then recall the fix under pressure.",
     weights: {
       "deliberate-practice": 35,
-      "make-it-stick": 20,
-      ultralearning: 20,
+      "active-recall": 20,
+      "real-world-practice": 20,
       "teach-back": 15,
       explorable: 5,
-      "bloom-2sigma": 5,
+      "skip-what-you-know": 5,
     },
   },
   {
@@ -86,9 +79,9 @@ export const MODE_PRESETS: readonly ModePreset[] = [
     weights: {
       explorable: 40,
       "teach-back": 20,
-      "make-it-stick": 15,
-      "bloom-2sigma": 10,
-      ultralearning: 10,
+      "active-recall": 15,
+      "skip-what-you-know": 10,
+      "real-world-practice": 10,
       "deliberate-practice": 5,
     },
   },
@@ -97,9 +90,9 @@ export const MODE_PRESETS: readonly ModePreset[] = [
     label: "Fast Senior Onboarding",
     blurb: "Skip what you know, drill the house-specific details.",
     weights: {
-      "bloom-2sigma": 30,
-      ultralearning: 30,
-      "make-it-stick": 15,
+      "skip-what-you-know": 30,
+      "real-world-practice": 30,
+      "active-recall": 15,
       "deliberate-practice": 15,
       explorable: 5,
       "teach-back": 5,
@@ -111,11 +104,11 @@ export const MODE_PRESETS: readonly ModePreset[] = [
     blurb: "Build intuition by moving parameters and predicting outcomes.",
     weights: {
       explorable: 35,
-      "make-it-stick": 25,
+      "active-recall": 25,
       "deliberate-practice": 15,
-      "bloom-2sigma": 10,
+      "skip-what-you-know": 10,
       "teach-back": 10,
-      ultralearning: 5,
+      "real-world-practice": 5,
     },
   },
 ];

@@ -1,6 +1,10 @@
 import React, { useEffect, useRef } from "react";
-import { getCompilerAdapter, type CompilePhase } from "../../platform";
-import { formatCompileElapsed, type CompileJob } from "../../runtime/compileManager";
+import type { CompilePhase } from "../../platform";
+import {
+  formatCompileElapsed,
+  isHandoffCompile,
+  type CompileJob,
+} from "../../runtime/compileManager";
 
 const COMPILE_PHASES: ReadonlyArray<{ id: CompilePhase; short: string }> = [
   { id: "DiscoveringSources", short: "Discover" },
@@ -44,9 +48,7 @@ export function CompileJobPanel({
         ? "done"
         : "running";
 
-  // The dev server only stages book inputs for a coding harness, so nothing is verified yet.
-  const isHandoff =
-    job.target.kind !== "course" && getCompilerAdapter().mode === "vite-dev-sse";
+  const isHandoff = isHandoffCompile();
 
   return (
     <section

@@ -85,4 +85,26 @@ describe("book runtime", () => {
     });
     expect(upgraded.chapterCalibration).toEqual({});
   });
+
+  it("keeps teach-back answers and saved practice stored under their old names", () => {
+    const draft = { explanation: "Because…", probeResponses: {}, checkedRubricIndices: [0], revealedProbes: 1 };
+    const state = normalizeCourseState("old", {
+      feynmanDrafts: { "n1:0": draft },
+      savedBonusBlocks: {
+        n1: [
+          {
+            kind: "retrieval-gate",
+            modeOrigin: "make-it-stick",
+            timing: "pre-test",
+            prompt: "?",
+            options: [],
+            correctOptionId: "a",
+          },
+        ],
+      },
+    });
+    expect(state.teachBackDrafts).toEqual({ "n1:0": draft });
+    expect(state).not.toHaveProperty("feynmanDrafts");
+    expect(state.savedBonusBlocks.n1?.[0]).toMatchObject({ modeOrigin: "active-recall" });
+  });
 });

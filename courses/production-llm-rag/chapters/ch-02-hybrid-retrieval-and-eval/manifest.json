@@ -60,7 +60,7 @@
       "prerequisites": [],
       "prunedByTimeBudget": false,
       "activeModes": [
-        "make-it-stick",
+        "active-recall",
         "explorable",
         "deliberate-practice"
       ],
@@ -71,7 +71,7 @@
       "blocks": [
         {
           "kind": "retrieval-gate",
-          "modeOrigin": "make-it-stick",
+          "modeOrigin": "active-recall",
           "timing": "pre-test",
           "prompt": "A teammate proposes `finalScore = 0.5 * bm25Score + 0.5 * cosineSim`. What breaks immediately in production?",
           "options": [
@@ -427,7 +427,7 @@
       ],
       "prunedByTimeBudget": false,
       "activeModes": [
-        "make-it-stick",
+        "active-recall",
         "explorable",
         "deliberate-practice",
         "teach-back"
@@ -439,7 +439,7 @@
       "blocks": [
         {
           "kind": "retrieval-gate",
-          "modeOrigin": "make-it-stick",
+          "modeOrigin": "active-recall",
           "timing": "interleaved-check",
           "prompt": "After upgrading your embedding model, Recall@5 jumps from `0.78` to `0.91`, yet MRR stays flat at `0.42`. What does that metric divergence tell you?",
           "options": [
@@ -603,7 +603,7 @@
           ]
         },
         {
-          "kind": "feynman-challenger",
+          "kind": "teach-back-challenge",
           "modeOrigin": "teach-back",
           "persona": "Skeptical VP of Engineering",
           "openingChallenge": "Every time we tweak our RAG prompt or chunker, the team argues in Slack over 3 cherry-picked screenshots. Design a minimal CI evaluation gate we can actually ship this week, and explain how it tells retrieval regressions apart from generator regressions.",

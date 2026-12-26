@@ -13,10 +13,10 @@
     "modeWeights": {
       "explorable": 40,
       "deliberate-practice": 35,
-      "make-it-stick": 25,
-      "ultralearning": 0,
+      "active-recall": 25,
+      "real-world-practice": 0,
       "teach-back": 0,
-      "bloom-2sigma": 0
+      "skip-what-you-know": 0
     },
     "sources": {
       "useWebSearch": true,
@@ -120,12 +120,12 @@
       "estimatedMinutes": 22,
       "prerequisites": [],
       "prunedByTimeBudget": false,
-      "activeModes": ["make-it-stick", "explorable"],
+      "activeModes": ["active-recall", "explorable"],
       "position": { "x": 40, "y": 200 },
       "blocks": [
         {
           "kind": "retrieval-gate",
-          "modeOrigin": "make-it-stick",
+          "modeOrigin": "active-recall",
           "timing": "pre-test",
           "prompt": "During a checkout flash sale, a client fires 60 requests at t=59.8s and 60 more at t=60.2s against a 60 req/min limiter. Which algorithm guarantees no 2x boundary spike while preserving an exact per-request audit trail?",
           "options": [
@@ -184,12 +184,12 @@
       "estimatedMinutes": 25,
       "prerequisites": ["window-algorithms"],
       "prunedByTimeBudget": false,
-      "activeModes": ["make-it-stick", "deliberate-practice"],
+      "activeModes": ["active-recall", "deliberate-practice"],
       "position": { "x": 400, "y": 100 },
       "blocks": [
         {
           "kind": "retrieval-gate",
-          "modeOrigin": "make-it-stick",
+          "modeOrigin": "active-recall",
           "timing": "pre-test",
           "prompt": "Twelve gateway pods share one Redis primary for a 10 req/s tenant limit. Each pod runs `ZREMRANGEBYSCORE`, awaits `ZCARD`, and if `< 10` calls `ZADD`. Under a simultaneous 25-request burst, how many requests can be admitted?",
           "options": [
@@ -264,12 +264,12 @@
       "estimatedMinutes": 25,
       "prerequisites": ["window-algorithms"],
       "prunedByTimeBudget": false,
-      "activeModes": ["make-it-stick", "explorable"],
+      "activeModes": ["active-recall", "explorable"],
       "position": { "x": 400, "y": 320 },
       "blocks": [
         {
           "kind": "retrieval-gate",
-          "modeOrigin": "make-it-stick",
+          "modeOrigin": "active-recall",
           "timing": "interleaved-check",
           "prompt": "Interleaved Check (Day 1 + Day 2): You protect 500,000 active API tenants at 100 req/min each. Why can a ZSET Sliding Window Log exhaust Redis memory even if your Lua script is 100% atomic?",
           "options": [
@@ -323,12 +323,12 @@
       "estimatedMinutes": 20,
       "prerequisites": ["redis-lua-atomicity"],
       "prunedByTimeBudget": false,
-      "activeModes": ["make-it-stick", "deliberate-practice"],
+      "activeModes": ["active-recall", "deliberate-practice"],
       "position": { "x": 760, "y": 100 },
       "blocks": [
         {
           "kind": "retrieval-gate",
-          "modeOrigin": "make-it-stick",
+          "modeOrigin": "active-recall",
           "timing": "interleaved-check",
           "prompt": "Interleaved Check: Your Lua Token Bucket script updates both `rl:bucket:{tenant}` and `rl:audit:{tenant}` atomically. During a Redis shard failover (2.5s election), how should the checkout gateway behave if Redis times out after 15ms?",
           "options": [
@@ -452,7 +452,7 @@
           "citationIds": ["cit-slack-inc-402", "cit-pr-edge-741"]
         },
         {
-          "kind": "feynman-challenger",
+          "kind": "teach-back-challenge",
           "modeOrigin": "teach-back",
           "persona": "Skeptical Staff SRE (#inc-402 Incident Commander)",
           "openingChallenge": "Why should I approve migrating our API gateway from the simple 2024 fixed-window INCR+EXPIRE spec to an atomic Lua Token Bucket? Walk me through what breaks in production under load and how your new limiter survives a Redis failover.",
@@ -478,7 +478,7 @@
       "prerequisites": ["cluster-failover-sharding"],
       "prunedByTimeBudget": true,
       "pruneReason": "Pruned to keep the core 3-day x 45m on-call readiness track inside 135m; expand when designing active-active multi-region quota federation.",
-      "activeModes": ["explorable", "make-it-stick"],
+      "activeModes": ["explorable", "active-recall"],
       "position": { "x": 1120, "y": 200 },
       "blocks": [
         {
@@ -488,7 +488,7 @@
         },
         {
           "kind": "retrieval-gate",
-          "modeOrigin": "make-it-stick",
+          "modeOrigin": "active-recall",
           "timing": "interleaved-check",
           "prompt": "Why do global edge networks prefer local Redis clusters with asynchronous delta gossip over a single globally replicated Redis primary for API rate limiting?",
           "options": [

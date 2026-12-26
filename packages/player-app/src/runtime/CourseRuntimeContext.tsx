@@ -33,7 +33,7 @@ import { validateBonusExerciseBlock } from "../pages/course/nodeTutor";
 import {
   createEmptyProjectWorkspaceState,
   type CalibrationProgress,
-  type FeynmanBlockState,
+  type TeachBackBlockState,
   type LearnerProfile,
   type NodeMasteryStatus,
   type PersistedCourseState,
@@ -96,7 +96,7 @@ function reindexBonusRecord<T>(
   return changed ? next : record;
 }
 
-export function defaultFeynmanState(): FeynmanBlockState {
+export function defaultTeachBackState(): TeachBackBlockState {
   return {
     explanation: "",
     probeResponses: {},
@@ -188,14 +188,14 @@ function computeAutoMastery(
       ) {
         passedGates += 1;
       }
-    } else if (block.kind === "feynman-challenger") {
+    } else if (block.kind === "teach-back-challenge") {
       requiredGates += 1;
-      const feynman = state.feynmanDrafts[key];
-      if (feynman && feynman.explanation.trim().length > 0) touched = true;
+      const teachBack = state.teachBackDrafts[key];
+      if (teachBack && teachBack.explanation.trim().length > 0) touched = true;
       if (
-        feynman &&
-        feynman.explanation.trim().length > 0 &&
-        feynman.checkedRubricIndices.length >= block.rubricKeyPoints.length
+        teachBack &&
+        teachBack.explanation.trim().length > 0 &&
+        teachBack.checkedRubricIndices.length >= block.rubricKeyPoints.length
       ) {
         passedGates += 1;
       }
@@ -322,11 +322,11 @@ interface CourseRuntimeContextValue {
     blockKey: string,
     next: FaultSandboxState,
   ) => void;
-  getFeynmanState: (blockKey: string) => FeynmanBlockState;
-  setFeynmanState: (
+  getTeachBackState: (blockKey: string) => TeachBackBlockState;
+  setTeachBackState: (
     nodeId: string,
     blockKey: string,
-    next: FeynmanBlockState,
+    next: TeachBackBlockState,
   ) => void;
   getWorkedExampleStep: (blockKey: string) => number;
   setWorkedExampleStep: (
@@ -836,20 +836,20 @@ export function CourseRuntimeProvider({
     [mutateState, withMasterySync],
   );
 
-  const getFeynmanState = useCallback(
-    (blockKey: string): FeynmanBlockState => {
-      return state.feynmanDrafts[blockKey] ?? defaultFeynmanState();
+  const getTeachBackState = useCallback(
+    (blockKey: string): TeachBackBlockState => {
+      return state.teachBackDrafts[blockKey] ?? defaultTeachBackState();
     },
-    [state.feynmanDrafts],
+    [state.teachBackDrafts],
   );
 
-  const setFeynmanState = useCallback(
-    (nodeId: string, blockKey: string, next: FeynmanBlockState) => {
+  const setTeachBackState = useCallback(
+    (nodeId: string, blockKey: string, next: TeachBackBlockState) => {
       mutateState((prev) =>
         withMasterySync(nodeId, {
           ...prev,
-          feynmanDrafts: {
-            ...prev.feynmanDrafts,
+          teachBackDrafts: {
+            ...prev.teachBackDrafts,
             [blockKey]: next,
           },
         }),
@@ -1025,8 +1025,8 @@ export function CourseRuntimeProvider({
             bonusIndex,
             existing.length,
           ),
-          feynmanDrafts: reindexBonusRecord(
-            prev.feynmanDrafts,
+          teachBackDrafts: reindexBonusRecord(
+            prev.teachBackDrafts,
             nodeId,
             bonusIndex,
             existing.length,
@@ -1295,8 +1295,8 @@ export function CourseRuntimeProvider({
       setRetrievalState,
       getSandboxState,
       setSandboxState,
-      getFeynmanState,
-      setFeynmanState,
+      getTeachBackState,
+      setTeachBackState,
       getWorkedExampleStep,
       setWorkedExampleStep,
       getExerciseSetState,
@@ -1346,7 +1346,7 @@ export function CourseRuntimeProvider({
       dueReviewCount,
       getDesignDrillState,
       getExerciseSetState,
-      getFeynmanState,
+      getTeachBackState,
       getNodeInitialParams,
       getNodeMastery,
       getNodeParamSpecs,
@@ -1371,7 +1371,7 @@ export function CourseRuntimeProvider({
       setCapstoneNotes,
       setDesignDrillState,
       setExerciseSetState,
-      setFeynmanState,
+      setTeachBackState,
       setNodeParam,
       setRetrievalState,
       setSandboxState,

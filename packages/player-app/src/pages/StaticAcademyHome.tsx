@@ -616,6 +616,20 @@ export function StaticAcademyHome({
           })}
         </ul>
       ) : null}
+
+      <footer className="al-studio-home__footer">
+        <a
+          href={formatRouteHref("/credits")}
+          className="al-intake-btn"
+          data-variant="ghost"
+          onClick={(e) => {
+            e.preventDefault();
+            navigate("/credits");
+          }}
+        >
+          Credits &amp; licence
+        </a>
+      </footer>
     </main>
   );
 }

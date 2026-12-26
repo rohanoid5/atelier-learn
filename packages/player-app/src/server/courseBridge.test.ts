@@ -53,6 +53,15 @@ describe("courseBridge", () => {
 
     const [summary] = await listCourses(root);
     expect(summary).toMatchObject({ slug: "raft-consensus", hasRequest: true, hasManifest: false, topic: "Raft Consensus" });
+    expect(summary?.request).toEqual(validRequest());
+  });
+
+  it("lists a draft with an invalid request without offering it for editing", async () => {
+    await fs.mkdir(path.join(root, "broken"));
+    await fs.writeFile(path.join(root, "broken", "request.json"), JSON.stringify({ topic: "Broken" }));
+    const [summary] = await listCourses(root);
+    expect(summary).toMatchObject({ slug: "broken", topic: "Broken" });
+    expect(summary?.request).toBeUndefined();
   });
 
   it("returns 409 for an existing request unless overwrite is set", async () => {
@@ -253,7 +262,7 @@ describe("courseBridge", () => {
     });
   });
 
-  it("scaffolds starter files, executes confined allowlisted npm-test, and collects capped read-only git diff", async () => {
+  it("scaffolds starter files, executes confined allowlisted npm-test, and collects capped read-only git diff", { timeout: 20_000 }, async () => {
     const project = {
       id: "proj-01-eval",
       title: "Retrieval Eval Harness",

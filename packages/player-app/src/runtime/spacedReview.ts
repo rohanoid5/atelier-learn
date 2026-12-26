@@ -81,15 +81,15 @@ function extractChallengeFromBlocks(
     };
   }
 
-  const feynman = blocks.find((b) => b.kind === "feynman-challenger");
-  if (feynman && feynman.kind === "feynman-challenger") {
+  const teachBack = blocks.find((b) => b.kind === "teach-back-challenge");
+  if (teachBack && teachBack.kind === "teach-back-challenge") {
     return {
       kind: "rubric",
       sourceLabel: labelPrefix
         ? `${labelPrefix} · Teach-Back Recall`
-        : `Teach-Back Recall · ${feynman.persona}`,
-      prompt: feynman.openingChallenge,
-      checkpoints: feynman.rubricKeyPoints,
+        : `Teach-Back Recall · ${teachBack.persona}`,
+      prompt: teachBack.openingChallenge,
+      checkpoints: teachBack.rubricKeyPoints,
     };
   }
 

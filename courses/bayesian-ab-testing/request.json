@@ -9,11 +9,11 @@
   "priorKnowledge": "intermediate",
   "modeWeights": {
     "explorable": 55,
-    "make-it-stick": 30,
-    "ultralearning": 15,
+    "active-recall": 30,
+    "real-world-practice": 15,
     "deliberate-practice": 0,
     "teach-back": 0,
-    "bloom-2sigma": 0
+    "skip-what-you-know": 0
   },
   "sources": {
     "useWebSearch": true,

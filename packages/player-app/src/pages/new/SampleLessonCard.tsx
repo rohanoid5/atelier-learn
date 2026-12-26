@@ -35,12 +35,12 @@ const SAMPLE_SUPERSEDED: ProvenanceCitation = {
 };
 
 const BLOCK_LABEL: Record<LearningMode, string> = {
-  "make-it-stick": "Pre-test gate",
+  "active-recall": "Pre-test gate",
   explorable: "Scrubbable simulation",
-  ultralearning: "Direct-transfer drill",
+  "real-world-practice": "Direct-transfer drill",
   "deliberate-practice": "Fault sandbox",
-  "teach-back": "Feynman challenger",
-  "bloom-2sigma": "Calibration skip",
+  "teach-back": "Teach-back challenge",
+  "skip-what-you-know": "Calibration skip",
 };
 
 const PLOT = { w: 320, h: 132, padL: 40, padR: 8, padT: 10, padB: 22 };
@@ -107,7 +107,7 @@ export interface SampleLessonCardProps {
 export function SampleLessonCard({ studio, state, onChange, locked, onLock }: SampleLessonCardProps) {
   const ranked = useMemo(() => rankModes(state.weights), [state.weights]);
   const sequence = ranked.filter((m) => state.weights[m] > 0).slice(0, 4);
-  const showPretest = state.weights["make-it-stick"] >= 15;
+  const showPretest = state.weights["active-recall"] >= 15;
   const totalWaitMs = Array.from({ length: state.maxRetries }, (_, i) => state.baseDelayMs * 2 ** i).reduce(
     (a, b) => a + b,
     0,

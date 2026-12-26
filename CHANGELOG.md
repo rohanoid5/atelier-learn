@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- **Credits page (`/credits`) and `CREDITS.md`** listing the books and research behind the learning modes, linked from the Library, New Course, and exported sites.
+- **AGPL-3.0 licence** (`LICENSE`).
 - **Interactive Books (Phase A):**
   - Added `format: "sprint" | "book"` to `CourseRequest` (books allow up to 84 days) and new `BookBlueprint`, `ChapterManifest`, and `MilestoneProject` contracts in `packages/schema` and Rust. Existing sprint courses are unchanged.
   - Added an **Interactive Book** format to `/new` with an editable syllabus: reorder, rename, add, or remove chapters, lessons, projects, and milestones, and attach local sources per chapter.
@@ -46,7 +48,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Added optional `paramSpecs` (`min`, `max`, `step`, `unit`, `label`, `precision`) to `interactive-widget` blocks and synchronized inline `{{scrub:param}}` prose tokens to exact widget bounds.
   - Added Daily Session Focus Mode (`All | D1 | D2 | ...`), an unobtrusive tabular study timer (`00:00 / 45m`), `?day=&node=` deep-linking, and a Home **"Up Next"** study continuation card.
   - Added an inline **Ask Tutor** drawer grounded in node prose, live simulation parameters, and authoritative/`tribal-override` citations (live AI via `ask_node_tutor` in Desktop Studio + deterministic grounded local index offline).
-  - Upgraded static Feynman self-check with stemmed concept grading (`DETECTED` / `PARTIAL` / `MISSING`), targeted probe-linked follow-up hints, and one-click **Check detected**.
+  - Upgraded static teach-back self-check with stemmed concept grading (`DETECTED` / `PARTIAL` / `MISSING`), targeted probe-linked follow-up hints, and one-click **Check detected**.
 - **Source Freshness, Local Drop-In, Course Management & Team Export Presets:**
   - Added **Source Freshness & Drift Detection** (`Freshness` drawer) auditing citation ages, `[OVR]`/`[STALE]` statuses, and local file modifications since `compiledAt`, with targeted incremental node recompile commands.
   - Added local file drag-and-drop into `./local-sources/` and automatic GitHub URL → `owner/repo` normalization in `/new`.
@@ -54,12 +56,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Added **GitHub Pages**, **Netlify** (`_redirects`, `_headers`), and **Internal Wiki / S3 / Nginx** deployment presets (`DEPLOY.md`) in the Rust Static Site Exporter and Export modal.
   - Added portable **Progress Backup / Restore JSON** across both Authoring Studio and exported Static Team Academies.
 
+### Changed
+- **Learning modes have plain names:** Ultralearning is now **Real-World Practice**, Make It Stick is **Active Recall**, and Bloom 2-Sigma is **Skip What You Know**. The Feynman challenger is now the **Teach-Back Challenge**.
+- The saved ids changed to match: `real-world-practice`, `active-recall`, `skip-what-you-know`, and the `teach-back-challenge` block. Courses, drafts, `.atelier` archives, and progress backups that use the old ids still load.
+
 ### Fixed
+- **Browser compile no longer claims success:** on the Vite dev server, a sprint compile now shows **Inputs staged** with the command to run, and its Library card stays a draft until `manifest.json` exists.
+- **Browser drafts can be edited and resumed:** `/api/courses` returns the saved request, so draft cards get **Resume compile** and **Edit request**.
+- **Settings in the browser** shows **Desktop app only** instead of reporting AI tools as not installed, and no longer pretends to save a provider.
+- **Static export from `tauri dev` uses the current player:** the player template is rebuilt on every start, and debug builds read it directly instead of a stale copy.
+- **Export Static Website** is available when the library only has books.
+- **Milestone projects** list the created starter files the first time, and keep results when only the test runner changes.
+- **Removing an MCP server** asks for confirmation.
+- **`Esc` closes the Mentor** when it covers the lesson or has focus.
 - Fixed the dev server not noticing newly compiled courses until it was restarted.
 - Fixed the compiler write guardrail accepting paths that leave the course directory through `..`.
 - Fixed narrow-viewport (`<= 1024px`) Instrument command rail overflow and wrapping badges in top bar.
 - Fixed async IndexedDB/SQLite course hydration clobbering explicit `?node=<nodeId>` deep-links on initial load.
-- Fixed static Feynman summary displaying `"strong synthesis!"` when rubric items were only partially covered.
+- Fixed static teach-back summary displaying `"strong synthesis!"` when rubric items were only partially covered.
 
 ## [0.1.0] - 2026-12-18
 

@@ -62,13 +62,13 @@ export function CalibrationPanel() {
   return (
     <section
       className="al-calibration"
-      aria-label="Bloom 2-Sigma Mastery Calibration"
+      aria-label="Skip what you know: mastery calibration"
       data-testid="calibration-panel"
     >
       <div className="al-calibration__head">
         <div>
           <span className="al-calibration__eyebrow">
-            BLOOM 2-SIGMA · MASTERY CALIBRATION
+            SKIP WHAT YOU KNOW · MASTERY CALIBRATION
           </span>
           <h2 className="al-calibration__title">
             Pre-test {questions.length} foundational concept

@@ -60,7 +60,7 @@ export const ALLOWED_BONUS_BLOCK_KINDS = new Set<LessonBlock["kind"]>([
   "exercise-set",
   "worked-example",
   "design-drill",
-  "feynman-challenger",
+  "teach-back-challenge",
 ]);
 
 export function validateBonusExerciseBlock(
@@ -469,7 +469,7 @@ function buildGroundedBonusBlock(
     const baseMetric = firstParam ? Math.max(1, Math.round(firstParam[1])) : 10;
     const block: LessonBlock = {
       kind: "design-drill",
-      modeOrigin: "ultralearning",
+      modeOrigin: "real-world-practice",
       title: `Bonus Design Drill · ${context.nodeTitle}`,
       scenario: `Stress-test "${context.nodeTitle}" under a 3x traffic spike (${question.trim().slice(0, 140)}). Balance headroom against tail latency and failure blast radius.`,
       estimator: {
@@ -739,7 +739,7 @@ function buildGroundedBonusBlock(
 
   const block: LessonBlock = {
     kind: "retrieval-gate",
-    modeOrigin: "make-it-stick",
+    modeOrigin: "active-recall",
     timing: "interleaved-check",
     prompt,
     options: [
