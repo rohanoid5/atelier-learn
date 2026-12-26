@@ -490,22 +490,35 @@ pub fn path_with_common_bin_dirs(first: Option<&Path>) -> std::ffi::OsString {
     std::env::join_paths(dirs).unwrap_or(inherited)
 }
 
+/// npm installs its tools on Windows as `tool.cmd` next to a Unix script named `tool`,
+/// which Windows cannot run, so the bare name comes last there.
+fn executable_names(binary: &str, windows: bool) -> Vec<String> {
+    if windows {
+        vec![
+            format!("{binary}.exe"),
+            format!("{binary}.cmd"),
+            binary.to_string(),
+        ]
+    } else {
+        vec![binary.to_string()]
+    }
+}
+
+/// Removes the `\\?\` prefix that `fs::canonicalize` adds to Windows drive paths.
+/// `cmd.exe` rejects it as a working directory and falls back to the Windows folder.
+pub fn without_verbatim_prefix(path: &Path) -> PathBuf {
+    match path.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => path.to_path_buf(),
+    }
+}
+
 /// Locates an executable binary on `PATH` (with fallback to common user/Homebrew
 /// binary directories for macOS GUI bundles where `PATH` is minimal).
 pub fn find_binary_on_path(binary: &str) -> Option<PathBuf> {
+    let names = executable_names(binary, cfg!(windows));
     let check_dir = |dir: &Path| -> Option<PathBuf> {
-        let candidate = dir.join(binary);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-        #[cfg(windows)]
-        {
-            let exe = dir.join(format!("{binary}.exe"));
-            if exe.is_file() {
-                return Some(exe);
-            }
-        }
-        None
+        names.iter().map(|name| dir.join(name)).find(|p| p.is_file())
     };
 
     if let Some(path_var) = std::env::var_os("PATH") {
@@ -902,6 +915,16 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("create temp dir");
         dir
+    }
+
+    #[test]
+    fn launches_npm_tools_and_folders_the_way_windows_expects() {
+        assert_eq!(executable_names("npm", true), ["npm.exe", "npm.cmd", "npm"]);
+        assert_eq!(executable_names("npm", false), ["npm"]);
+        let strip = |raw: &str| without_verbatim_prefix(Path::new(raw));
+        assert_eq!(strip(r"\\?\D:\work\app"), Path::new(r"D:\work\app"));
+        assert_eq!(strip(r"\\?\UNC\host\share"), Path::new(r"\\?\UNC\host\share"));
+        assert_eq!(strip("/Users/ada/app"), Path::new("/Users/ada/app"));
     }
 
     #[test]

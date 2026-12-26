@@ -66,6 +66,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 - **Sample simulations in packaged apps:** the four sample courses are now included in the bundle, so their simulations load outside a source checkout.
 - **Desktop release builds:** added the full app icon set, which Windows builds require, and macOS builds no longer fail when no Apple certificate is configured.
+- **Tools installed with npm on Windows:** project tests, `npx` MCP servers, and npm-installed AI tools now start. The app looked for `npm` instead of `npm.cmd`.
 - **Browser compile no longer claims success:** on the Vite dev server, a sprint compile now shows **Inputs staged** with the command to run, and its Library card stays a draft until `manifest.json` exists.
 - **Browser drafts can be edited and resumed:** `/api/courses` returns the saved request, so draft cards get **Resume compile** and **Edit request**.
 - **Settings in the browser** shows **Desktop app only** instead of reporting AI tools as not installed, and no longer pretends to save a provider.

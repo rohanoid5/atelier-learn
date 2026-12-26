@@ -1,5 +1,6 @@
 use crate::compiler::now_timestamp;
 use crate::manifest_schema::MilestoneProject;
+use crate::vault::{find_binary_on_path, without_verbatim_prefix};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
@@ -797,9 +798,11 @@ where
     });
 
     let started = Instant::now();
-    let mut cmd = Command::new(&spec.program);
+    let program =
+        find_binary_on_path(&spec.program).unwrap_or_else(|| PathBuf::from(&spec.program));
+    let mut cmd = Command::new(without_verbatim_prefix(&program));
     cmd.args(&spec.args)
-        .current_dir(&canonical_root)
+        .current_dir(without_verbatim_prefix(&canonical_root))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
