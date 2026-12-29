@@ -400,6 +400,9 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
 
     const adapter = new TauriSqliteStorageAdapter(async () => mockDb);
     const state = createEmptyCourseState("raft-safety");
+    state.lessonNotes["ch-02::quorum"] = {
+      step: "ch-02::quorum::reflect", reflection: "Two majorities must intersect.", comparisons: [],
+    };
     state.exerciseSets["ch-02::quorum::1"] = {
       activeExerciseId: "second",
       items: { second: UiPrimitives.createDefaultExerciseItemState("return 2;") },
@@ -450,6 +453,7 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
     expect(hydrated?.mastery["election-safety"]).toBe("pre-mastered");
     expect(hydrated?.mastery.manual).toBe("completed");
     expect(hydrated?.exerciseSets).toEqual(state.exerciseSets);
+    expect(hydrated?.lessonNotes).toEqual(state.lessonNotes);
     expect(hydrated?.designDrills).toEqual(state.designDrills);
     expect(hydrated?.sandboxDrafts["election-safety::0"]?.code).toBe(
       '{"quorum": 3}',

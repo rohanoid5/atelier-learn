@@ -2,6 +2,7 @@ import React, { Component, Suspense, useEffect, useState } from "react";
 import type { CourseManifest, WidgetParamSpec } from "@atelier/schema";
 import {
   ParameterBar,
+  ParameterBarExtension,
   SimulationFrame,
   type ParameterItem,
 } from "@atelier/ui-primitives";
@@ -10,6 +11,8 @@ import {
   type CourseWidgetComponent,
 } from "../../runtime/courseRegistry";
 import { useCourseRuntime } from "../../runtime/CourseRuntimeContext";
+import { useFlag } from "../../flags";
+import { ExperimentLab } from "./ExperimentLab";
 
 type InteractiveWidgetBlockData = Extract<
   CourseManifest["nodes"][number]["blocks"][number],
@@ -148,14 +151,17 @@ function FallbackSimulation({
 
 export function InteractiveWidgetBlock({
   nodeId,
+  blockKey,
   block,
 }: {
   nodeId: string;
+  blockKey: string;
   block: InteractiveWidgetBlockData;
 }) {
   const { manifest, chapterId, getNodeParams, setNodeParam, resetNodeParams } =
     useCourseRuntime();
   const slug = manifest.request.slug;
+  const experiments = useFlag("guided-workshops") === "on";
   const params = getNodeParams(nodeId);
 
   const [loadState, setLoadState] = useState<
@@ -243,15 +249,19 @@ export function InteractiveWidgetBlock({
           </SimulationFrame>
         }
       >
-        <LoadedWidget
-          params={params}
-          setParam={setParam}
-          resetParams={resetParams}
-          initialParams={block.initialParams}
-          caption={block.caption}
-          nodeId={nodeId}
-          slug={slug}
-        />
+        <ParameterBarExtension.Provider value={experiments
+          ? (props) => <ExperimentLab {...props} nodeId={nodeId} blockKey={blockKey} />
+          : null}>
+          <LoadedWidget
+            params={params}
+            setParam={setParam}
+            resetParams={resetParams}
+            initialParams={block.initialParams}
+            caption={block.caption}
+            nodeId={nodeId}
+            slug={slug}
+          />
+        </ParameterBarExtension.Provider>
       </Suspense>
     </WidgetErrorBoundary>
   );

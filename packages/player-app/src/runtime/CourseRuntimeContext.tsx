@@ -37,6 +37,7 @@ import {
   type CalibrationProgress,
   type TeachBackBlockState,
   type LearnerProfile,
+  type LessonNotes,
   type NodeMasteryStatus,
   type PersistedCourseState,
   type ProjectWorkspaceState,
@@ -334,6 +335,8 @@ interface CourseRuntimeContextValue {
   getNodeParamSpecs: (nodeId: string) => Record<string, WidgetParamSpec>;
   setNodeParam: (nodeId: string, name: string, value: number) => void;
   resetNodeParams: (nodeId: string) => void;
+  restoreNodeParams: (nodeId: string, params: Record<string, number>) => void;
+  updateLessonNotes: (key: string, patch: Partial<LessonNotes>) => void;
   getRetrievalState: (blockKey: string) => RetrievalGateState;
   setRetrievalState: (
     nodeId: string,
@@ -462,6 +465,7 @@ export function CourseRuntimeProvider({
 }) {
   const slug = manifest.request.slug;
   const evidenceMode = useFlag("evidence-mastery") === "on";
+  const guidedWorkshops = useFlag("guided-workshops") === "on";
   const { design, setDesign, setCourseStudio, initializeCourseDesign } =
     useDesignSystem();
 
@@ -478,7 +482,7 @@ export function CourseRuntimeProvider({
   });
   const [calibrationOpen, setCalibrationOpen] = useState<boolean>(() => {
     const initial = storage.loadCourseStateSync(slug);
-    return needsCalibration(manifest, calibrationFor(initial, chapterId));
+    return !guidedWorkshops && needsCalibration(manifest, calibrationFor(initial, chapterId));
   });
   const [suggestion, setSuggestion] = useState<StudioAdaptationSuggestion | null>(
     null,
@@ -542,10 +546,10 @@ export function CourseRuntimeProvider({
       setSuggestion(null);
       dismissedActivitiesRef.current.clear();
       setCalibrationOpen(
-        needsCalibration(manifest, calibrationFor(loaded, chapterId)),
+        !guidedWorkshops && needsCalibration(manifest, calibrationFor(loaded, chapterId)),
       );
     }
-  }, [chapterId, manifest, slug]);
+  }, [chapterId, guidedWorkshops, manifest, slug]);
 
   const nodeMapRef = useRef(nodeMap);
   nodeMapRef.current = nodeMap;
@@ -793,21 +797,45 @@ export function CourseRuntimeProvider({
     [initialParamsByNode, mutateState, paramSpecsByNode],
   );
 
-  const resetNodeParams = useCallback(
-    (nodeId: string) => {
+  const restoreNodeParams = useCallback(
+    (nodeId: string, params: Record<string, number>) => {
+      const defaults = getNodeInitialParams(nodeId);
+      const specs = getNodeParamSpecs(nodeId);
+      const values = { ...defaults };
+      for (const key of Object.keys(defaults)) {
+        const value = params[key];
+        const spec = specs[key];
+        if (value !== undefined && Number.isFinite(value)) {
+          values[key] = spec ? Math.min(spec.max, Math.max(spec.min, value)) : value;
+        }
+      }
       mutateState((prev) => {
-        const defaults = initialParamsByNode.get(nodeId) ?? {};
         return {
           ...prev,
           widgetParams: {
             ...prev.widgetParams,
-            [nodeId]: { ...defaults },
+            [nodeId]: values,
           },
         };
       });
     },
-    [initialParamsByNode, mutateState],
+    [getNodeInitialParams, getNodeParamSpecs, mutateState],
   );
+
+  const resetNodeParams = useCallback(
+    (nodeId: string) => restoreNodeParams(nodeId, {}),
+    [restoreNodeParams],
+  );
+
+  const updateLessonNotes = useCallback((key: string, patch: Partial<LessonNotes>) => {
+    mutateState((prev) => ({
+      ...prev,
+      lessonNotes: {
+        ...prev.lessonNotes,
+        [key]: { ...prev.lessonNotes[key], ...patch },
+      },
+    }));
+  }, [mutateState]);
 
   const withMasterySync = useCallback(
     (nodeId: string, candidate: PersistedCourseState): PersistedCourseState => {
@@ -1344,6 +1372,8 @@ export function CourseRuntimeProvider({
       getNodeParamSpecs,
       setNodeParam,
       resetNodeParams,
+      restoreNodeParams,
+      updateLessonNotes,
       getRetrievalState,
       setRetrievalState,
       getSandboxState,
@@ -1421,6 +1451,8 @@ export function CourseRuntimeProvider({
       removeBonusBlock,
       requestTutorPrompt,
       resetNodeParams,
+      restoreNodeParams,
+      updateLessonNotes,
       reviewQueue,
       saveBonusBlock,
       setActiveNodeId,

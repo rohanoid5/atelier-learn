@@ -1,4 +1,13 @@
 {
+  "guided-workshops": {
+    "description": "Offer optional lesson guidance, simulation experiments, personal notes and simplified workshop navigation.",
+    "kind": "release",
+    "variants": ["off", "on"],
+    "defaults": { "dev": "on", "beta": "off", "stable": "off" },
+    "labs": false,
+    "addedIn": "0.3.0",
+    "removeBy": "0.6.0"
+  },
   "first-five-minutes": {
     "description": "Put learning first in the Library, simplify course setup and offer an interactive first lesson.",
     "kind": "release",

@@ -110,6 +110,9 @@ export function CourseToolbar({
   const [reviewRubricDraft, setReviewRubricDraft] = useState("");
   const [reviewRubricRevealed, setReviewRubricRevealed] = useState(false);
   const dailySessions = useFlag("daily-sessions") === "on";
+  const guided = useFlag("guided-workshops") === "on";
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const showTools = !guided || toolsOpen;
   const evidenceMode = useFlag("evidence-mastery") === "on";
   const reading = activeView === "nodes" && (!book || (book.lessonOpen && book.chapterReady));
   const { clock, running: sessionRunning, setRunning: setSessionRunning, reset, saveError } =
@@ -273,7 +276,7 @@ export function CourseToolbar({
             {String(book?.bookProgress?.total ?? visibleNodes.length).padStart(2, "0")}
           </span>
 
-          {availableDays.length > 1 && lessonOpen ? (
+          {availableDays.length > 1 && lessonOpen && showTools ? (
             <div
               className="al-day-switcher"
               role="group"
@@ -347,18 +350,20 @@ export function CourseToolbar({
         </div>
 
         <div className="al-course-bar__group">
-          {manifest.calibrationQuestions.length > 0 && lessonOpen ? (
+          {manifest.calibrationQuestions.length > 0 && hasLessonContent ? (
             <button
               type="button"
               className="al-course-btn"
               data-active={calibrationOpen ? "true" : "false"}
+              aria-expanded={calibrationOpen}
               onClick={() => setCalibrationOpen(!calibrationOpen)}
             >
-              {calibration.completed ? "Calibration ✓" : "Calibration"}
+              {guided ? (calibration.completed ? "Pre-check ✓" : "Skip what I know")
+                : calibration.completed ? "Calibration ✓" : "Calibration"}
             </button>
           ) : null}
 
-          {prunedCount > 0 && lessonOpen ? (
+          {showTools && prunedCount > 0 && lessonOpen ? (
             <label className="al-course-toggle">
               <input
                 type="checkbox"
@@ -366,12 +371,12 @@ export function CourseToolbar({
                 onChange={(e) => setShowPrunedNodes(e.target.checked)}
               />
               <span>
-                Optional pruned ({prunedCount})
+                {guided ? "Extra lessons" : "Optional pruned"} ({prunedCount})
               </span>
             </label>
           ) : null}
 
-          {design !== "spatial" ? (
+          {showTools && design !== "spatial" ? (
             <button
               type="button"
               className="al-course-btn"
@@ -383,16 +388,18 @@ export function CourseToolbar({
             </button>
           ) : null}
 
-          <button
-            type="button"
-            className="al-course-btn"
-            data-active={openDrawer === "review" ? "true" : "false"}
-            aria-expanded={openDrawer === "review"}
-            onClick={toggleReviewDrawer}
-          >
-            Spaced Review ({reviewQueue.length}
-            {dueReviewCount > 0 ? ` · ${dueReviewCount} due` : ""})
-          </button>
+          {(showTools || dueReviewCount > 0 || openDrawer === "review") && (
+            <button
+              type="button"
+              className="al-course-btn"
+              data-active={openDrawer === "review" ? "true" : "false"}
+              aria-expanded={openDrawer === "review"}
+              onClick={toggleReviewDrawer}
+            >
+              Spaced Review ({reviewQueue.length}
+              {dueReviewCount > 0 ? ` · ${dueReviewCount} due` : ""})
+            </button>
+          )}
 
           <button
             type="button"
@@ -407,7 +414,17 @@ export function CourseToolbar({
             Mentor <kbd className="al-course-btn__kbd">M</kbd>
           </button>
 
-          {authoringEnabled && hasLessonContent ? (
+          {guided && (
+            <button type="button" className="al-course-btn" aria-expanded={toolsOpen}
+              onClick={() => {
+                if (toolsOpen) setOpenDrawer("none");
+                setToolsOpen(!toolsOpen);
+              }}>
+              {toolsOpen ? "Hide tools" : "Lesson tools"}
+            </button>
+          )}
+
+          {showTools && authoringEnabled && hasLessonContent ? (
             <button
               type="button"
               className="al-course-btn"
@@ -422,7 +439,7 @@ export function CourseToolbar({
             </button>
           ) : null}
 
-          {!book ? (
+          {!book && (showTools || activeView === "capstone") && (
             <button
               type="button"
               className="al-course-btn"
@@ -433,7 +450,8 @@ export function CourseToolbar({
             >
               Capstone Rubric
             </button>
-          ) : book.projects ? (
+          )}
+          {book?.projects && (showTools || book.projects.hubOpen) && (
             <button
               type="button"
               className="al-course-btn"
@@ -443,9 +461,9 @@ export function CourseToolbar({
             >
               Projects ({book.projects.completed}/{book.projects.total})
             </button>
-          ) : null}
+          )}
 
-          {desktopRuntime && !book ? (
+          {showTools && desktopRuntime && !book ? (
             <button
               type="button"
               className="al-course-btn"
@@ -497,9 +515,9 @@ export function CourseToolbar({
         >
           <div className="al-course-drawer__head">
             <div>
-              <span className="al-course-drawer__kicker">CONCEPT DAG · PREREQUISITES</span>
+              <span className="al-course-drawer__kicker">{guided ? "What to study first" : "CONCEPT DAG · PREREQUISITES"}</span>
               <p className="al-course-drawer__sub">
-                {visibleNodes.length} active nodes ·{" "}
+                {visibleNodes.length} {guided ? "lessons" : "active nodes"} ·{" "}
                 {manifest.request.timeBudget.days}d ×{" "}
                 {manifest.request.timeBudget.minutesPerDay}m budget
               </p>
@@ -557,7 +575,7 @@ export function CourseToolbar({
                         ? `Requires: ${node.prerequisites
                             .map((p) => nodeTitleById.get(p) ?? p)
                             .join(", ")}`
-                        : "Root node"}
+                        : guided ? "No prerequisites" : "Root node"}
                     </span>
                     {node.prunedByTimeBudget ? (
                       <span className="al-dag-item__prune">

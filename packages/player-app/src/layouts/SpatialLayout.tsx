@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { bookNeighbors } from "./BookTree";
+import { useFlag } from "../flags";
 import { scopedKey } from "../platform/profileScope";
 import type { ShellLayoutProps } from "./types";
 
@@ -94,6 +95,10 @@ export function SpatialLayout({
   book,
 }: ShellLayoutProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
+  const guided = useFlag("guided-workshops") === "on";
+  const sourceLabel = (override: boolean) => guided
+    ? (override ? "Override" : "Sources") : (override ? "OVR" : "SRC");
+  const [showCanvas, setShowCanvas] = useState(false);
   const [expandedNodeId, setExpandedNodeId] = useState<string | null>(activeNodeId);
   const prevActiveNodeRef = useRef(activeNodeId);
   const [transform, setTransform] = useState({ x: 48, y: 170, scale: 0.88 });
@@ -448,6 +453,7 @@ export function SpatialLayout({
 
   const handleWheel = (event: React.WheelEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
+    if (target.closest(".al-spatial__mobile-list, .al-spatial__top-slot")) return;
     const insideSheet = target.closest(".al-spatial__sheet-scroll");
     if (insideSheet && !event.ctrlKey && !event.metaKey) {
       return;
@@ -502,6 +508,8 @@ export function SpatialLayout({
       data-layout="spatial"
       data-panning={isPanning ? "true" : "false"}
       data-sheet-open={expandedNode ? "true" : "false"}
+      data-list={guided && !showCanvas}
+      data-guided={guided}
       onPointerDown={handleCanvasPointerDown}
       onPointerMove={handleCanvasPointerMove}
       onPointerUp={finishPan}
@@ -550,17 +558,17 @@ export function SpatialLayout({
             className="al-spatial__filters"
             role="search"
             data-tour="lesson-nav"
-            aria-label="Filter concept DAG"
+            aria-label={guided ? "Filter learning map" : "Filter concept DAG"}
           >
             <input
               type="search"
               className="al-spatial__search"
-              placeholder="Filter nodes…"
-              aria-label="Filter DAG nodes"
+              placeholder={guided ? "Search the map…" : "Filter nodes…"}
+              aria-label={guided ? "Search the map" : "Filter DAG nodes"}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
-            <div className="al-spatial__filter-chips" role="group" aria-label="DAG filters">
+            <div className="al-spatial__filter-chips" role="group" aria-label={guided ? "Map filters" : "DAG filters"}>
               <button
                 type="button"
                 className="al-spatial__chip"
@@ -569,7 +577,7 @@ export function SpatialLayout({
               >
                 All
               </button>
-              {availableDays.map((day) => {
+              {!guided && availableDays.map((day) => {
                 const key: SpatialFilter = `day-${day}`;
                 return (
                   <button
@@ -606,15 +614,33 @@ export function SpatialLayout({
                   data-active={activeFilter === "overrides" ? "true" : "false"}
                   onClick={() => setActiveFilter("overrides")}
                 >
-                  OVR
+                  {guided ? "Overrides" : "OVR"}
                 </button>
               ) : null}
+              {guided && (
+                <button type="button" className="al-spatial__chip al-spatial__mobile-toggle"
+                  onClick={() => setShowCanvas(!showCanvas)}>
+                  {showCanvas ? "Show list" : "Show map"}
+                </button>
+              )}
             </div>
           </div>
         </header>
 
         {topSlot ? <div className="al-spatial__top-slot">{topSlot}</div> : null}
       </div>
+
+      {guided && !showCanvas && !expandedNode && (
+        <nav className="al-spatial__mobile-list" data-spatial-interactive="true" aria-label="Learning map list">
+          {nodes.filter((node) => matchingNodeIds.has(node.id)).map((node) => (
+            <button key={node.id} type="button" onClick={() => focusNode(node.id)}>
+              <span>{node.code} · {node.estimatedMinutes} min · {formatMasteryLabel(node.masteryStatus)}</span>
+              {node.title}
+            </button>
+          ))}
+          {!matchingNodeIds.size && <p>No matching lessons. Try a different filter.</p>}
+        </nav>
+      )}
 
       {/* Transformable Drafting Surface */}
       <div
@@ -725,7 +751,7 @@ export function SpatialLayout({
                             : `${node.provenance.count} authoritative source citation(s)`
                         }
                       >
-                        {node.provenance.hasOverride ? "OVR" : "SRC"} ·{" "}
+                        {sourceLabel(node.provenance.hasOverride)} ·{" "}
                         {node.provenance.count}
                       </span>
                     ) : null}
@@ -802,7 +828,7 @@ export function SpatialLayout({
                     expandedNode.provenance.hasOverride ? "true" : "false"
                   }
                 >
-                  {expandedNode.provenance.hasOverride ? "OVR" : "SRC"} ·{" "}
+                  {sourceLabel(expandedNode.provenance.hasOverride)} ·{" "}
                   {expandedNode.provenance.count}
                 </span>
               ) : null}
@@ -836,7 +862,7 @@ export function SpatialLayout({
                 className="al-spatial__hud-btn"
                 onClick={() => setExpandedNodeId(null)}
               >
-                Collapse
+                {guided ? "Back to map" : "Collapse"}
               </button>
             </div>
           </div>
@@ -844,12 +870,20 @@ export function SpatialLayout({
           <div className="al-spatial__sheet-scroll">
             <h2 className="al-spatial__sheet-title">{expandedNode.title}</h2>
             <p className="al-spatial__sheet-sub">{expandedNode.subtitle}</p>
-            <div className="al-spatial__sheet-narrative">
-              {expandedNode.narrative}
-            </div>
-            {expandedNode.stage ? (
-              <div className="al-spatial__sheet-stage">{expandedNode.stage}</div>
-            ) : null}
+            {guided && expandedNode.editorialFlow?.length ? (
+              expandedNode.editorialFlow.map((segment) => (
+                <div key={segment.key} className={`al-spatial__sheet-${segment.kind}`}>
+                  {segment.content}
+                </div>
+              ))
+            ) : (
+              <>
+                <div className="al-spatial__sheet-narrative">{expandedNode.narrative}</div>
+                {expandedNode.stage && (
+                  <div className="al-spatial__sheet-stage">{expandedNode.stage}</div>
+                )}
+              </>
+            )}
             {footerSlot && (book || expandedIndex === nodes.length - 1) ? (
               <div className="al-spatial__footer-slot">{footerSlot}</div>
             ) : null}
@@ -888,7 +922,7 @@ export function SpatialLayout({
           className="al-spatial__hud-btn"
           onClick={() => fitCanvas(expandedNodeId !== null)}
         >
-          Fit DAG
+          {guided ? "Fit map" : "Fit DAG"}
         </button>
         {hasCustomPositions ? (
           <button

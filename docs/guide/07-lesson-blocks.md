@@ -73,6 +73,10 @@ Your attempts are counted. Getting it right on the second try still counts for m
 
 ## Simulations
 
+With guided workshops enabled, expand **Try an experiment** below the controls. Choose a result and predict whether it will change. This captures your starting settings. Adjust one parameter and compare the two columns. The check compares the displayed results, including any rounding. In the bundled simulations, try to reach the stated target and read why the result changed.
+
+Add a note and choose **Save comparison**. Expand the saved comparison to restore either configuration or remove the comparison. These notes stay with the lesson, including in progress backups. You can also just use the simulation without making a prediction.
+
 ![A simulation](images/simulation.png)
 
 *A simulation.*

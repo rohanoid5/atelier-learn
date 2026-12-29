@@ -187,6 +187,11 @@ export function DijkstraFrontierSim({
       onReset={resetParams}
       controls={
         <ParameterBar
+          experiment={{
+            goal: "Find an optimal route from S to T that costs less than 8.",
+            reached: finalSnap.dist.T! < 8,
+            explanation: "The route through A and C costs 2 plus the adjustable edge plus 2. Moving the heap cursor changes which nodes you see settled, not the final route.",
+          }}
           parameters={[
             {
               id: "edgeWeight",

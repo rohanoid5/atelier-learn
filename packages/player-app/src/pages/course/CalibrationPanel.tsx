@@ -81,8 +81,8 @@ export function CalibrationPanel() {
             ) : null}
           </h2>
           <p className="al-calibration__sub">
-            Passing a calibration question pre-masters its foundational DAG node so
-            you can focus your {totalBudgetMinutes}m budget on new territory.
+            A correct answer gives you credit for the corresponding lesson. Use your
+            {" "}{totalBudgetMinutes}m budget for the topics you still need to learn.
           </p>
         </div>
         <div className="al-calibration__actions">

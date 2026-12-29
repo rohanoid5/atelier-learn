@@ -62,6 +62,7 @@ function MockPartitionWidget({
               min: 1,
               max: 32,
               step: 1,
+              showSlider: true,
               onChange: (v) => setParam("partitions", v),
             },
           ]}
@@ -326,6 +327,72 @@ describe("Multi-Studio Course Runtime Player (/course/:slug)", () => {
     initializeFlags("stable", EMPTY_FLAG_STATE);
     setCourseRegistrySource(null);
     vi.unstubAllGlobals();
+  });
+
+  it("keeps exploration open and separates guide recall and reflection from graded work", async () => {
+    initializeFlags("dev", EMPTY_FLAG_STATE);
+    window.history.replaceState(null, "", "/course/kafka-internals?studio=instrument");
+    render(<App />);
+    await screen.findByTestId("mock-widget-readout");
+    expect(screen.queryByTestId("calibration-panel")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Skip what I know" }));
+    expect(screen.getByTestId("calibration-panel")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Skip calibration" }));
+    expect(screen.queryByLabelText(/Extra lessons/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Lesson tools" }));
+    expect(screen.getByLabelText(/Extra lessons/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Run Assertions" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Guide me" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next: Intuition" }));
+    fireEvent.change(screen.getByLabelText("Lesson step"), {
+      target: { value: "partitions-log::reflect" },
+    });
+    fireEvent.change(screen.getByLabelText("My reflection"), {
+      target: { value: "Extra consumers can be idle." },
+    });
+    fireEvent.keyDown(window, { key: "1" });
+    expect(screen.getByLabelText("My reflection")).toHaveValue("Extra consumers can be idle.");
+    fireEvent.click(screen.getByRole("button", { name: "Next: Recall" }));
+    const recall = screen.getByRole("region", { name: "Interleaved recall check" });
+    fireEvent.click(within(recall).getByRole("button", { name: /At most 6 active/ }));
+    expect(loadCourseStateSync("kafka-internals").retrievalGates).toEqual({});
+    expect(loadCourseStateSync("kafka-internals").spacedReviews).toEqual({});
+    fireEvent.click(screen.getByRole("button", { name: "Finish guide" }));
+    expect(screen.queryByLabelText("Lesson step")).not.toBeInTheDocument();
+    await screen.findByTestId("mock-widget-readout");
+  });
+
+  it("compares live readouts and restores saved settings and notes from a progress backup", async () => {
+    initializeFlags("dev", EMPTY_FLAG_STATE);
+    window.history.replaceState(null, "", "/course/kafka-internals?studio=instrument");
+    render(<App />);
+    await screen.findByTestId("mock-widget-readout");
+    fireEvent.click(screen.getByText("Try an experiment"));
+    fireEvent.click(screen.getByRole("button", { name: "It will stay the same" }));
+    fireEvent.change(screen.getByRole("slider", { name: "Partitions slider" }), { target: { value: "8" } });
+    const table = screen.getByRole("table", { name: "Simulation comparison" });
+    expect(within(table).getByText("18")).toBeVisible();
+    expect(within(table).getByText("24")).toBeVisible();
+    expect(screen.getByText(/differed from your prediction/)).toBeVisible();
+    fireEvent.change(screen.getByLabelText("What explains the difference?"), {
+      target: { value: "Three replicas for each new partition." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save comparison" }));
+    const backup = await buildProgressBackupBundle(["kafka-internals"]);
+    cleanup();
+    window.localStorage.clear();
+    await importProgressBackupJson(JSON.stringify(backup));
+    render(<App />);
+    await screen.findByTestId("mock-widget-readout");
+    fireEvent.click(screen.getByText(/Try an experiment · 1 saved/));
+    fireEvent.click(screen.getByText(/Comparison 1/));
+    expect(screen.getByText(/Three replicas for each new partition/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Restore before" }));
+    expect(screen.getByTestId("mock-widget-readout")).toHaveTextContent("partitions=6");
+    fireEvent.click(screen.getByRole("button", { name: "Restore after" }));
+    expect(screen.getByTestId("mock-widget-readout")).toHaveTextContent("partitions=8");
+    fireEvent.click(screen.getByRole("button", { name: "Remove comparison" }));
+    expect(screen.queryByText(/Comparison 1/)).not.toBeInTheDocument();
   });
 
   it("resumes the selected unfinished Sprint lesson, not the first unfinished lesson", async () => {

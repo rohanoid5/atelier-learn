@@ -86,6 +86,11 @@ export function HybridRrfFusionSim({
       onReset={resetParams}
       controls={
         <ParameterBar
+          experiment={{
+            goal: "Put the exact-ID runbook first without turning off dense retrieval.",
+            reached: topDoc.id === "doc-a" && denseWeight > 0,
+            explanation: "The runbook ranks first for keywords but sixth for dense retrieval. Lower dense weight gives its keyword rank more influence. Larger k narrows the gap between adjacent ranks.",
+          }}
           parameters={[
             {
               id: "rrfK",

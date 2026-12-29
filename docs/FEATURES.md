@@ -122,6 +122,8 @@ Non-studio routes (`/`, `/new`, `/settings`, `/credits`) share one calm **Warm A
 
 ## 06 · Daily Study Loop, Active-Recall Spaced Review & Persistent AI Book Mentor
 
+- **Guided workshops** (`guided-workshops`, on in development): **Guide me** follows the actual ordered blocks of a compiled lesson, then adds a personal reflection and a practice recall check. **Explore freely** turns off the guide without changing grades. **Lesson tools** groups secondary controls, and Spatial Studio offers a searchable list on phones.
+- **Simulation experiments:** A widget with `ParameterBar` controls and readouts lets learners predict whether an output changes, compare the before/after values, and save and restore configurations with notes. The six reference widgets also provide a live `experiment` goal, success condition and explanation. Guide steps, notes, and comparisons are included in course progress, SQLite and progress backups.
 - **Daily Session Focus Mode & Study Timer:**
   - Filter any multi-day course or chapter by `All | D1 | D2 | D3` in the toolbar (showing total planned minutes for the focused day).
   - Unobtrusive tabular session clock (`▶ 00:00 / 45m`, Pause, `↺` Reset) paced against `request.timeBudget.minutesPerDay`.

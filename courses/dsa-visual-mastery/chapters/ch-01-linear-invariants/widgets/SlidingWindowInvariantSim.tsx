@@ -115,6 +115,11 @@ export function SlidingWindowInvariantSim({
       onReset={resetParams}
       controls={
         <ParameterBar
+          experiment={{
+            goal: "Find a valid window of at least five cells. Change the budget and step through the trace.",
+            reached: activeLen >= 5 && !isViolated,
+            explanation: "Expanding adds a positive value. Shrinking removes one, so it can only reduce the sum. A larger budget lets more cells stay in the window before it has to shrink.",
+          }}
           parameters={[
             {
               id: "budget",

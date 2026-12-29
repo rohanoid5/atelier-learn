@@ -273,6 +273,11 @@ export function TokenBucketVsSlidingLogSim({
       controls={
         <ParameterBar
           parameters={parameterItems}
+          experiment={{
+            goal: "Keep the burst wave at 14 req/s or higher and eliminate token bucket rejections.",
+            reached: spikeIntensity >= 14 && simulation.totalTbRejected === 0,
+            explanation: "Capacity banks tokens for the next spike. Once the reserve drains, only the refill rate can sustain new arrivals. The sliding log instead counts admissions in its rolling window.",
+          }}
           readouts={[
             {
               label: "Token Bucket 200 / 429",

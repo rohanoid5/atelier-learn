@@ -106,6 +106,24 @@ export interface LearnerProfile {
   explanationDepth: ExplanationDepth;
 }
 
+export interface ExperimentSnapshot {
+  params: Record<string, number>;
+  readouts: Record<string, string>;
+}
+
+export interface ExperimentPrediction {
+  baseline: ExperimentSnapshot;
+  metric: string;
+  expectChange: boolean;
+}
+
+export interface LessonNotes {
+  step?: string;
+  reflection?: string;
+  prediction?: ExperimentPrediction;
+  comparisons?: Array<ExperimentPrediction & { result: ExperimentSnapshot; note: string }>;
+}
+
 export interface PersistedCourseState {
   version: 1;
   slug: string;
@@ -123,6 +141,8 @@ export interface PersistedCourseState {
   workedExampleSteps: Record<string, number>;
   exerciseSets: Record<string, ExerciseSetState>;
   designDrills: Record<string, DesignDrillState>;
+  /** Node keys hold guide progress and reflections; widget block keys hold experiments. */
+  lessonNotes: Record<string, LessonNotes>;
   capstone: CapstoneProgress;
   spacedReviews: Record<string, SpacedReviewItem>;
   /** Books only: the chapter that was open last. */
@@ -181,6 +201,7 @@ export function createEmptyCourseState(slug: string): PersistedCourseState {
     workedExampleSteps: {},
     exerciseSets: {},
     designDrills: {},
+    lessonNotes: {},
     capstone: {
       checkedRubricIndices: [],
       notes: "",
@@ -381,6 +402,29 @@ function storageKey(slug: string): string {
   return `${STORAGE_PREFIX}${slug}`;
 }
 
+function validSnapshot(value: ExperimentSnapshot | undefined): value is ExperimentSnapshot {
+  return Boolean(value && value.params && typeof value.params === "object" &&
+    Object.values(value.params).every(Number.isFinite) &&
+    value.readouts && typeof value.readouts === "object" &&
+    Object.values(value.readouts).every((item) => typeof item === "string"));
+}
+
+function validPrediction(value: ExperimentPrediction | undefined): value is ExperimentPrediction {
+  return Boolean(value && typeof value.metric === "string" && typeof value.expectChange === "boolean" &&
+    validSnapshot(value.baseline) && Object.hasOwn(value.baseline.readouts, value.metric));
+}
+
+function normalizeLessonNotes(notes: PersistedCourseState["lessonNotes"] = {}) {
+  return Object.fromEntries(Object.entries(notes ?? {}).map(([key, entry]) => [key, {
+    step: typeof entry?.step === "string" ? entry.step : undefined,
+    reflection: typeof entry?.reflection === "string" ? entry.reflection : undefined,
+    prediction: validPrediction(entry?.prediction) ? entry.prediction : undefined,
+    comparisons: Array.isArray(entry?.comparisons) ? entry.comparisons.filter((item) =>
+      validPrediction(item) && validSnapshot(item.result) && typeof item.note === "string",
+    ) : [],
+  }]));
+}
+
 export function normalizeCourseState(
   slug: string,
   raw: unknown,
@@ -409,6 +453,7 @@ export function normalizeCourseState(
     workedExampleSteps: { ...(record.workedExampleSteps ?? {}) },
     exerciseSets: { ...(record.exerciseSets ?? {}) },
     designDrills: { ...(record.designDrills ?? {}) },
+    lessonNotes: normalizeLessonNotes(record.lessonNotes),
     capstone: {
       ...base.capstone,
       ...(record.capstone ?? {}),

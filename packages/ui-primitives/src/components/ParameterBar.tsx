@@ -25,18 +25,26 @@ export interface ParameterReadout {
 export interface ParameterBarProps {
   parameters?: ParameterItem[];
   readouts?: ParameterReadout[];
+  experiment?: { goal: string; reached: boolean; explanation: string };
   children?: React.ReactNode;
   className?: string;
   ariaLabel?: string;
 }
 
+/** The player can offer experiments without coupling authored widgets to course storage. */
+export const ParameterBarExtension = React.createContext<
+  ((props: Pick<ParameterBarProps, "parameters" | "readouts" | "experiment">) => React.ReactNode) | null
+>(null);
+
 export function ParameterBar({
   parameters,
   readouts,
+  experiment,
   children,
   className,
   ariaLabel = "Simulation parameters",
 }: ParameterBarProps) {
+  const extension = React.useContext(ParameterBarExtension);
   return (
     <div
       role="region"
@@ -94,6 +102,7 @@ export function ParameterBar({
           ))}
         </div>
       ) : null}
+      {extension?.({ parameters, readouts, experiment })}
     </div>
   );
 }

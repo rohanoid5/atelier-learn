@@ -291,7 +291,7 @@ export class TauriSqliteStorageAdapter implements StorageAdapter {
       }
 
       const evidence = safeJsonParse<Partial<Pick<PersistedCourseState,
-        "exerciseSets" | "designDrills" | "workedExampleSteps"
+        "exerciseSets" | "designDrills" | "workedExampleSteps" | "lessonNotes"
       >>>(course?.lesson_evidence_json, {});
       const reconstructed = normalizeCourseState(slug, {
         version: 1,
@@ -325,6 +325,7 @@ export class TauriSqliteStorageAdapter implements StorageAdapter {
         mastery,
         exerciseSets: evidence.exerciseSets,
         designDrills: evidence.designDrills,
+        lessonNotes: evidence.lessonNotes,
         workedExampleSteps: evidence.workedExampleSteps,
         sandboxDrafts,
         spacedReviews,
@@ -395,6 +396,7 @@ export class TauriSqliteStorageAdapter implements StorageAdapter {
           JSON.stringify({
             exerciseSets: stamped.exerciseSets,
             designDrills: stamped.designDrills,
+            lessonNotes: stamped.lessonNotes,
             workedExampleSteps: stamped.workedExampleSteps,
           }),
         ],

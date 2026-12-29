@@ -21,6 +21,7 @@ export async function buildProgressBackupBundle(
     if (!state) continue;
     const hasData =
       Object.keys(state.mastery).length > 0 ||
+      Object.keys(state.lessonNotes).length > 0 ||
       Object.keys(state.spacedReviews).length > 0 ||
       Object.keys(state.retrievalGates).length > 0 ||
       Object.keys(state.sandboxDrafts).length > 0 ||

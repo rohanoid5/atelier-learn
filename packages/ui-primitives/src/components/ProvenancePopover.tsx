@@ -217,6 +217,9 @@ export function ProvenancePopover({
         type="button"
         className="al-prov__chip"
         data-status={citation.status}
+        title={citation.status === "tribal-override"
+          ? "Override: newer evidence replaces earlier guidance"
+          : citation.status === "superseded-by-newer" ? "Outdated: a newer source replaces this guidance" : statusLabel}
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-label={`Provenance: ${sourceTag} ${dateStr} (${statusLabel})`}

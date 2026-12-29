@@ -2,6 +2,7 @@ export { ScrubbableNumber, type ScrubbableNumberProps } from "./components/Scrub
 export { SimulationFrame, type SimulationFrameProps } from "./components/SimulationFrame";
 export {
   ParameterBar,
+  ParameterBarExtension,
   type ParameterBarProps,
   type ParameterItem,
   type ParameterReadout,

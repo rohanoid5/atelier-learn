@@ -92,6 +92,21 @@ export function DesignSystemSwitcher({
   const isLibraryActive = pathname === "/";
   const isNewActive = pathname === "/new";
   const preserveDraft = useFlag("first-five-minutes") === "on";
+  const guided = useFlag("guided-workshops") === "on";
+
+  useEffect(() => {
+    const bar = rootRef.current;
+    if (!guided || !showModeControls || !bar || typeof ResizeObserver === "undefined") return;
+    // Mobile workshop controls can wrap onto multiple rows.
+    const observer = new ResizeObserver(() => {
+      document.documentElement.style.setProperty("--al-topbar-h", `${bar.offsetHeight}px`);
+    });
+    observer.observe(bar);
+    return () => {
+      observer.disconnect();
+      document.documentElement.style.removeProperty("--al-topbar-h");
+    };
+  }, [guided, showModeControls]);
   const isSettingsActive =
     pathname === "/settings" ||
     pathname === "/settings/mcp" ||

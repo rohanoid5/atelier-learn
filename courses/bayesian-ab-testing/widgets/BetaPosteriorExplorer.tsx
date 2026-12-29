@@ -472,6 +472,11 @@ export function BetaPosteriorExplorer({
       controls={
         <ParameterBar
           parameters={parameterItems}
+          experiment={{
+            goal: "Find a treatment conversion count that puts the chance of B beating A above 95%.",
+            reached: model.probBBeatsA > 0.95,
+            explanation: "With trials and prior fixed, each additional conversion moves probability mass toward higher rates for B. The loss threshold affects the decision, not the probability.",
+          }}
           readouts={[
             {
               label: "P(B > A)",

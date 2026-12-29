@@ -11,6 +11,7 @@ import {
   useCourseRuntime,
 } from "../../runtime/CourseRuntimeContext";
 import { DesignDrillBlock } from "./DesignDrillBlock";
+import { GuideMarker, GuideNext, GuideStart, GuideWrapUp, lessonSteps } from "./LessonGuide";
 import { ExerciseSetBlock } from "./ExerciseSetBlock";
 import { FaultSandboxBlock } from "./FaultSandboxBlock";
 import { TeachBackChallengeBlock } from "./TeachBackChallengeBlock";
@@ -71,6 +72,7 @@ export function useLessonShellNodes(
   options: LessonShellOptions = SPRINT_OPTIONS,
 ): ShellNode[] {
   const evidenceMode = useFlag("evidence-mastery") === "on";
+  const guided = useFlag("guided-workshops") === "on";
   const {
     manifest,
     state,
@@ -109,6 +111,8 @@ export function useLessonShellNodes(
         masteryStatus === "mastered" || masteryStatus === "pre-mastered";
 
       const plannedView = options.planned?.(node.id);
+      const steps = guided && !plannedView ? lessonSteps(node) : [];
+      const guideIndex = steps.findIndex((step) => step.key === state.lessonNotes[node.id]?.step);
       const narrativeItems: React.ReactNode[] = [];
       const stageItems: React.ReactNode[] = [];
       const editorialFlow: EditorialFlowSegment[] = [];
@@ -151,8 +155,21 @@ export function useLessonShellNodes(
         );
       }
 
+      if (steps.length) {
+        pushNarrative(<GuideStart key={`${node.id}-guide`} node={node} steps={steps} />);
+      }
       node.blocks.forEach((block, blockIdx) => {
         const blockKey = makeBlockKey(node.id, blockIdx);
+        const guideControl = (suffix: string, control: React.ReactNode) => {
+          if (block.kind === "prose" || block.kind === "retrieval-gate" || block.kind === "teach-back-challenge") {
+            pushNarrative(control);
+          } else {
+            pushStage(`${blockKey}-${suffix}`, control);
+          }
+        };
+        if (guideIndex === blockIdx) {
+          guideControl("guide", <GuideMarker key={`${blockKey}-guide`} nodeId={node.id} steps={steps} index={blockIdx} />);
+        }
         if (block.kind === "prose") {
           pushNarrative(
             <ProseBlock
@@ -191,6 +208,7 @@ export function useLessonShellNodes(
             <InteractiveWidgetBlock
               key={blockKey}
               nodeId={node.id}
+              blockKey={blockKey}
               block={block}
             />,
           );
@@ -234,6 +252,9 @@ export function useLessonShellNodes(
               block={block}
             />,
           );
+        }
+        if (guideIndex === blockIdx) {
+          guideControl("next", <GuideNext key={`${blockKey}-next`} nodeId={node.id} steps={steps} index={blockIdx} />);
         }
       });
 
@@ -338,6 +359,16 @@ export function useLessonShellNodes(
         }
       });
 
+      if (steps.length && (guideIndex >= node.blocks.length || state.lessonNotes[node.id]?.reflection)) {
+        const wrap = <GuideWrapUp key={`${node.id}-wrap`} node={node} steps={steps} index={guideIndex} />;
+        if (stageItems.length) {
+          stageItems.push(wrap);
+          flushEditorialNarrative();
+          pendingEditorialNarrative.push(wrap);
+        } else {
+          pushNarrative(wrap);
+        }
+      }
       const unmetPrereqs = node.prerequisites.filter((prereqId) => {
         const s = getNodeMastery(prereqId);
         return s !== "mastered" && s !== "pre-mastered";
@@ -410,7 +441,7 @@ export function useLessonShellNodes(
 
       const prereqLabel =
         node.prerequisites.length === 0
-          ? "Foundational node"
+          ? guided ? "No prerequisites" : "Foundational node"
           : `Requires ${node.prerequisites
               .map((id) => nodeTitleById.get(id) ?? id)
               .join(", ")}`;
@@ -444,6 +475,7 @@ export function useLessonShellNodes(
     citationById,
     citationNumberById,
     evidenceMode,
+    guided,
     state,
     getNodeMastery,
     getRetrievalState,

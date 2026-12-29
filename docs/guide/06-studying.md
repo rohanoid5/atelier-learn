@@ -2,6 +2,14 @@
 
 What you see around a lesson: the toolbar, the starting quiz, and the three layouts. For what is *inside* a lesson, see [Lesson blocks](07-lesson-blocks.md).
 
+## Optional guided path
+
+With guided workshops enabled, select **Guide me** beneath a lesson title. Follow **Next** below the current activity, or use **All steps** to jump to a different part of the lesson. Returning to the lesson restores your step. Choose **Explore freely** to leave the guide. No lesson content is locked.
+
+At the end, write a reflection and try a recall check from memory. These are for practice: finishing the guide does not award mastery or change your review schedule. Your reflection stays in **My reflection** and travels with your progress backup.
+
+Choose **Skip what I know** for the optional starting quiz. **Lesson tools** reveals the day filter, extra lessons, prerequisites, reviews, sources and project or capstone controls when applicable. Due reviews stay visible. On phones, Spatial Studio shows chapters and lessons as a searchable list. Use **Show map** for the canvas and **Back to map** to leave an open lesson.
+
 ## The course toolbar
 
 ![The course toolbar. It is in every layout](images/course-toolbar.png)
@@ -13,7 +21,7 @@ What you see around a lesson: the toolbar, the starting quiz, and the three layo
 | 1 | **← Courses** | Back to the Library. |
 | 2 | **Mastery** | Mastered lessons out of the lessons currently showing. |
 | 3 | **Day filter** | Show all lessons or only one day. When a day is picked, its total minutes show next to it. |
-| 4 | **Study timer** | Click to start or pause. It counts up towards your minutes per day. ↺ resets it. It is only a clock; it does not track or save anything. |
+| 4 | **Study timer** | Click to start or pause. It counts up towards your minutes per day. ↺ resets it. With daily sessions enabled, time is saved on this device. |
 | 5 | **Calibration** | Opens or closes the “what do you already know” quiz. Shows ✓ once done. |
 | 6 | **Optional pruned** | Shows extra lessons that did not fit your time budget. |
 | 7 | **Prerequisite Map** | A list of every lesson and what it depends on. Hidden in Spatial, because the canvas is already the map. |

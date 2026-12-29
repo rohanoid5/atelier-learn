@@ -1122,6 +1122,118 @@
   gap: 1.25rem;
 }
 
+.al-lesson-guide,
+.al-guide-wrap,
+.al-experiment {
+  clear: both;
+  min-width: 0;
+  font: 0.875rem/1.55 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-primary);
+  overflow-wrap: anywhere;
+}
+
+.al-lesson-guide {
+  scroll-margin-top: calc(var(--al-topbar-h) + 3.5rem);
+}
+
+.al-lesson-guide .al-course-bar__group > span {
+  color: var(--ink-secondary);
+  font-size: 0.8rem;
+}
+
+.al-lesson-guide--active {
+  display: grid;
+  gap: 0.45rem;
+  border-left: 2px solid var(--accent-interactive);
+  padding: 0.4rem 0.9rem;
+}
+
+.al-guide-progress {
+  width: min(100%, 16rem);
+  height: 3px;
+  background: var(--border-hairline);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .al-guide-progress rect {
+    animation: al-guide-sweep 850ms linear;
+  }
+}
+
+@keyframes al-guide-sweep {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+.al-lesson-guide select,
+.al-experiment select {
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  background: var(--surface-canvas);
+  color: var(--ink-primary);
+  border: 1px solid var(--border-strong);
+  padding: 0.25rem 0.45rem;
+  border-radius: var(--radius-sm);
+  max-width: 100%;
+}
+
+.al-guide-next {
+  clear: both;
+  text-align: right;
+}
+
+.al-guide-wrap > * + *,
+.al-guide-wrap textarea,
+.al-experiment > * + *,
+.al-experiment details > * + * {
+  margin-block: 0.65rem;
+}
+
+.al-guide-wrap summary,
+.al-experiment summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.al-experiment {
+  flex: 1 1 100%;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.al-experiment label {
+  display: block;
+}
+
+.al-experiment textarea,
+.al-guide-wrap textarea {
+  resize: vertical;
+  font: inherit;
+}
+
+.al-experiment__table {
+  table-layout: fixed;
+  width: 100%;
+  border-collapse: collapse;
+  font: 0.8rem/1.45 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+.al-experiment__table th,
+.al-experiment__table td {
+  padding: 0.35rem;
+  border-bottom: 1px solid var(--border-hairline);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.al-experiment__table tr[data-changed="true"] td:last-child {
+  background: var(--accent-subtle);
+  font-weight: 600;
+}
+
 /* In Editorial Lab, avoid flex-item BFCs around prose so right-margin sidenotes
    float naturally alongside subsequent paragraphs without creating blank vertical gaps. */
 :root[data-design="editorial"] .al-node-blocks {

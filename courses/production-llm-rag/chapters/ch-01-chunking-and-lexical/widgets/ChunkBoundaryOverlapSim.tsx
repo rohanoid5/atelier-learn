@@ -88,6 +88,11 @@ export function ChunkBoundaryOverlapSim({
       onReset={resetParams}
       controls={
         <ParameterBar
+          experiment={{
+            goal: "Keep all five spans intact with less than 15% index overhead.",
+            reached: intactCount === FACT_SPANS.length && storageOverheadPct < 15,
+            explanation: "Overlap repeats tokens but also moves the next boundary. A span survives only when one window contains both ends. Larger windows can cover the same spans with fewer repeated tokens.",
+          }}
           parameters={[
             {
               id: "chunkTokens",
