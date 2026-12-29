@@ -50,7 +50,7 @@ export function buildTour(sampleSlug: string): TourStop[] {
       anchor: "mentor",
       route: course,
       title: "Ask the Mentor",
-      body: "Press M to ask about the lesson you are on. It needs an AI provider.",
+      body: "Press M for local help with the lesson, even offline. Connect a provider in the desktop app for live AI.",
     },
     {
       anchor: "new-course",

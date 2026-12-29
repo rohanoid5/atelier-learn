@@ -1,10 +1,6 @@
 import type React from "react";
 
-export type ShellMasteryStatus =
-  | "unstarted"
-  | "in-progress"
-  | "mastered"
-  | "pre-mastered";
+export type ShellMasteryStatus = import("../runtime/persistence").NodeMasteryStatus;
 
 export interface EditorialFlowSegment {
   key: string;

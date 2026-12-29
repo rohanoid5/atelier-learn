@@ -15,6 +15,7 @@ import type { SpacedReviewItem } from "./spacedReview";
 export type NodeMasteryStatus =
   | "unstarted"
   | "in-progress"
+  | "completed"
   | "mastered"
   | "pre-mastered";
 

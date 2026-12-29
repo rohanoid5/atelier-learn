@@ -63,6 +63,7 @@ interface CourseRow {
   widget_params_json: string | null;
   retrieval_gates_json: string | null;
   feynman_drafts_json: string | null;
+  lesson_evidence_json: string | null;
   updated_at: string;
 }
 
@@ -196,7 +197,7 @@ export class TauriSqliteStorageAdapter implements StorageAdapter {
             `SELECT slug, topic, preferred_studio, compiled_at, has_manifest, has_request,
                     studio_override, auto_adapt_studio, show_pruned_nodes, active_node_id,
                     calibration_json, capstone_json, widget_params_json,
-                    retrieval_gates_json, feynman_drafts_json, updated_at
+                    retrieval_gates_json, feynman_drafts_json, lesson_evidence_json, updated_at
                FROM courses
               WHERE slug = $1`,
             [slug],
@@ -247,6 +248,7 @@ export class TauriSqliteStorageAdapter implements StorageAdapter {
         if (
           row.status === "unstarted" ||
           row.status === "in-progress" ||
+          row.status === "completed" ||
           row.status === "mastered" ||
           row.status === "pre-mastered"
         ) {
@@ -288,6 +290,9 @@ export class TauriSqliteStorageAdapter implements StorageAdapter {
         };
       }
 
+      const evidence = safeJsonParse<Partial<Pick<PersistedCourseState,
+        "exerciseSets" | "designDrills" | "workedExampleSteps"
+      >>>(course?.lesson_evidence_json, {});
       const reconstructed = normalizeCourseState(slug, {
         version: 1,
         slug,
@@ -318,6 +323,9 @@ export class TauriSqliteStorageAdapter implements StorageAdapter {
           {},
         ),
         mastery,
+        exerciseSets: evidence.exerciseSets,
+        designDrills: evidence.designDrills,
+        workedExampleSteps: evidence.workedExampleSteps,
         sandboxDrafts,
         spacedReviews,
         activeChapterId: book?.active_chapter_id ?? undefined,
@@ -353,8 +361,8 @@ export class TauriSqliteStorageAdapter implements StorageAdapter {
            slug, topic, preferred_studio, compiled_at, has_manifest, has_request,
            studio_override, auto_adapt_studio, show_pruned_nodes, active_node_id,
            calibration_json, capstone_json, widget_params_json,
-           retrieval_gates_json, feynman_drafts_json, updated_at
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+           retrieval_gates_json, feynman_drafts_json, updated_at, lesson_evidence_json
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
          ON CONFLICT(slug) DO UPDATE SET
            studio_override = excluded.studio_override,
            auto_adapt_studio = excluded.auto_adapt_studio,
@@ -365,6 +373,7 @@ export class TauriSqliteStorageAdapter implements StorageAdapter {
            widget_params_json = excluded.widget_params_json,
            retrieval_gates_json = excluded.retrieval_gates_json,
            feynman_drafts_json = excluded.feynman_drafts_json,
+           lesson_evidence_json = excluded.lesson_evidence_json,
            updated_at = excluded.updated_at`,
         [
           stamped.slug,
@@ -383,6 +392,11 @@ export class TauriSqliteStorageAdapter implements StorageAdapter {
           JSON.stringify(stamped.retrievalGates),
           JSON.stringify(stamped.teachBackDrafts),
           stamped.updatedAt,
+          JSON.stringify({
+            exerciseSets: stamped.exerciseSets,
+            designDrills: stamped.designDrills,
+            workedExampleSteps: stamped.workedExampleSteps,
+          }),
         ],
       );
 

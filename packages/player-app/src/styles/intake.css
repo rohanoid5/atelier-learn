@@ -1498,6 +1498,16 @@ a.al-intake-badge:focus-visible {
   color: var(--ink-secondary);
 }
 
+.al-home-upnext__budget {
+  background: var(--surface-canvas);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  color: var(--ink-primary);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  padding: 0.15rem 0.3rem;
+}
+
 /* --------------------------------------------------------------------------
    Cross-Course Spaced Review Inbox (Home)
    -------------------------------------------------------------------------- */

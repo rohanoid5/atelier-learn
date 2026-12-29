@@ -523,6 +523,49 @@ describe("@atelier/ui-primitives", () => {
     expect(screen.getByText("Step 1 / 2")).toBeInTheDocument();
   });
 
+  it("does not score runner outages or overwrite previous passing results", async () => {
+    const change = vi.fn();
+    const run = vi.fn()
+      .mockResolvedValueOnce({ visible: [{ id: "one", label: "one", passed: true, message: "ok" }], hidden: [] })
+      .mockRejectedValueOnce(new Error("Python unavailable"));
+    render(
+      <ExerciseSet
+        title="Practice"
+        exercises={[{
+          id: "one", title: "One", difficulty: "warmup", runtime: "python-pyodide",
+          prompt: "Return one", starterCode: "x = 1", visibleTestCount: 1,
+          hiddenTestCount: 0, hintLadder: [],
+        }]}
+        onStateChange={change}
+        runExercise={run}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Run Tests" }));
+    expect(await screen.findByText("1 / 1 SOLVED")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Run Tests" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Run not scored. Python unavailable");
+    expect(screen.getByText("1 / 1 SOLVED")).toBeVisible();
+    expect(change).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps sandbox runner errors out of drafts and allows a retry", async () => {
+    const change = vi.fn();
+    render(
+      <FaultSandbox
+        runtime="python-pyodide" scenarioTitle="Retry" brokenCode="x = 1"
+        hintLadder={[]} assertionsDescription="Check x" onStateChange={change}
+        runAssertions={vi.fn().mockRejectedValueOnce(new Error("Worker unavailable"))
+          .mockResolvedValueOnce([{ id: "one", label: "one", passed: true, message: "ok" }])}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Run Assertions" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Run not scored");
+    expect(change).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Run Assertions" }));
+    expect(await screen.findByText(/1\/1 PASS · RUN 01/)).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("ExerciseSet runs visible + hidden suites, tracks solved count, gates reference diff, and hooks variation requests", async () => {
     const onRequestVariation = vi.fn();
     render(

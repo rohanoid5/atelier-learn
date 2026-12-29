@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GettingStartedStrip } from "../onboarding/GettingStartedStrip";
+import { useFlag } from "../flags";
 import {
   totalBookMinutes,
   type CourseRequest,
@@ -37,6 +38,8 @@ import {
   type CompileJob,
 } from "../runtime/compileManager";
 import { isMastered, lessonKey } from "../runtime/bookRuntime";
+import { clearSession, readBookmark, type TrackNode } from "../runtime/studySession";
+import { DailySessionCard } from "./DailySessionCard";
 import {
   getBook,
   getCompiledCourse,
@@ -86,14 +89,12 @@ interface UpNextSession {
   remainingMinutes: number;
   minutesPerDay: number;
   isContinuation: boolean;
-}
-
-interface TrackNode {
-  id: string;
-  title: string;
-  estimatedMinutes: number;
-  unitLabel: string;
-  href: string;
+  daily?: {
+    slug: string;
+    pending: TrackNode[];
+    activeId?: string;
+    lastActivity: number;
+  };
 }
 
 /** Every lesson the learner can open now, in study order. */
@@ -200,12 +201,14 @@ function AuthoringHomePage({
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [providerStatus, setProviderStatus] =
     useState<ProviderStatusResponse | null>(null);
+  const [providerUnavailable, setProviderUnavailable] = useState(false);
   const [progressBySlug, setProgressBySlug] = useState<
     Record<string, CourseProgressSummary>
   >({});
   const [globalReviews, setGlobalReviews] = useState<CrossCourseReviewEntry[]>(
     [],
   );
+  const dailySessions = useFlag("daily-sessions") === "on";
   const [upNextSession, setUpNextSession] = useState<UpNextSession | null>(null);
   const [libraryFilter, setLibraryFilter] = useState<LibraryFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -297,7 +300,7 @@ function AuthoringHomePage({
       .then((res) => {
         if (!cancelled) setProviderStatus(res);
       })
-      .catch(() => undefined);
+      .catch(() => { if (!cancelled) setProviderUnavailable(true); });
     return () => {
       cancelled = true;
     };
@@ -502,11 +505,16 @@ function AuthoringHomePage({
         );
         const courseTitle = course.topic ?? fallbackTitleFromSlug(course.slug);
 
-        const pending = (track?.nodes ?? []).filter((n) => !isMastered(masteryMap[n.id]));
+        const pending = (track?.nodes ?? []).filter(
+          (n) => !isMastered(masteryMap[n.id]) && masteryMap[n.id] !== "completed",
+        );
         const nextNode = pending[0];
         let candidateSession: UpNextSession | null = null;
         if (nextNode && track) {
           const remaining = pending.filter((n) => n.unitLabel === nextNode.unitLabel);
+          const bookmark = dailySessions ? readBookmark(course.slug) : null;
+          const activeId = bookmark?.nodeId ?? persisted?.activeNodeId;
+          const started = masteredCount > 0 || inProgressCount > 0 || statuses.includes("completed");
           candidateSession = {
             courseTitle,
             unitLabel: nextNode.unitLabel,
@@ -516,7 +524,14 @@ function AuthoringHomePage({
             remainingNodes: remaining.length,
             remainingMinutes: remaining.reduce((sum, n) => sum + n.estimatedMinutes, 0),
             minutesPerDay: track.minutesPerDay,
-            isContinuation: masteredCount > 0 || inProgressCount > 0,
+            isContinuation: started || Boolean(dailySessions && activeId),
+            daily: dailySessions ? {
+              slug: course.slug,
+              pending,
+              activeId,
+              lastActivity: bookmark?.savedAt ?? (persisted && (started || activeId)
+                ? Date.parse(persisted.updatedAt) : 0),
+            } : undefined,
           };
         }
 
@@ -551,6 +566,9 @@ function AuthoringHomePage({
         const sessions = rows
           .map((r) => r.candidateSession)
           .filter((s): s is UpNextSession => s !== null);
+        if (dailySessions) {
+          sessions.sort((a, b) => (b.daily?.lastActivity ?? 0) - (a.daily?.lastActivity ?? 0));
+        }
         const preferred =
           sessions.find((s) => s.isContinuation) ?? sessions[0] ?? null;
         setUpNextSession(preferred);
@@ -559,7 +577,7 @@ function AuthoringHomePage({
     return () => {
       cancelled = true;
     };
-  }, [compiledCourses, progressRefreshTick]);
+  }, [compiledCourses, dailySessions, progressRefreshTick]);
 
   const filteredCourses = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -715,6 +733,7 @@ function AuthoringHomePage({
     setManagedBusySlug(course.slug);
     try {
       await getCourseLifecycleAdapter().deleteCourse(course.slug);
+      clearSession(course.slug);
       setDeletedSlugs((prev) =>
         prev.includes(course.slug) ? prev : [...prev, course.slug],
       );
@@ -770,7 +789,7 @@ function AuthoringHomePage({
     [globalReviews],
   );
   const isEmpty = state.status !== "loading" && courses.length === 0;
-  const activeProviderLabel = formatActiveProviderLabel(providerStatus);
+  const activeProviderLabel = providerUnavailable ? "Status unavailable" : formatActiveProviderLabel(providerStatus);
 
   return (
     <main className="al-studio-home" data-testid="studio-home">
@@ -919,8 +938,8 @@ function AuthoringHomePage({
           <button
             type="button"
             className="al-studio-telemetry__cell al-studio-telemetry__cell--interactive"
-            onClick={() => navigate("/settings/ai-provider")}
-            title="Configure AI compiler provider"
+            onClick={() => navigate(desktopRuntime ? "/settings/ai-provider" : "/settings")}
+            title={desktopRuntime ? "Configure AI compiler provider" : "Browser compilation uses your coding agent"}
           >
             <span className="al-studio-telemetry__label">AI Compiler</span>
             <span
@@ -933,7 +952,16 @@ function AuthoringHomePage({
         ) : null}
       </section>
 
-      {upNextSession ? (
+      {upNextSession?.daily ? (
+        <DailySessionCard
+          key={upNextSession.daily.slug}
+          {...upNextSession.daily}
+          courseTitle={upNextSession.courseTitle}
+          budget={upNextSession.minutesPerDay}
+          isContinuation={upNextSession.isContinuation}
+          navigate={navigate}
+        />
+      ) : upNextSession ? (
         <section
           className="al-home-upnext"
           aria-label="Up next study session"

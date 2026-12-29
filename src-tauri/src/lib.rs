@@ -1550,6 +1550,12 @@ fn sqlite_migrations() -> Vec<Migration> {
             sql: PROJECT_WORKSPACES_MIGRATION_SQL,
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 4,
+            description: "persist_lesson_evidence",
+            sql: include_str!("../migrations/0004_lesson_evidence.sql"),
+            kind: MigrationKind::Up,
+        },
     ]
 }
 
@@ -1719,7 +1725,7 @@ mod tests {
         let migrations = sqlite_migrations();
         assert_eq!(
             migrations.iter().map(|m| m.version).collect::<Vec<_>>(),
-            vec![1, 2, 3]
+            vec![1, 2, 3, 4]
         );
         assert!(migrations[1].sql.contains("CREATE TABLE IF NOT EXISTS book_progress"));
         assert!(migrations[2].sql.contains("project_workspaces_json"));

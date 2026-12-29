@@ -127,6 +127,8 @@ export function ExerciseSet({
     exercises.find((ex) => ex.id === current.activeExerciseId) ?? exercises[0];
 
   const [runningId, setRunningId] = useState<string | null>(null);
+  const [runError, setRunError] = useState("");
+  const runVersion = React.useRef(0);
   const [wrapLines, setWrapLines] = useState(false);
   const [activeLine, setActiveLine] = useState(1);
   const [showDiff, setShowDiff] = useState(false);
@@ -140,10 +142,13 @@ export function ExerciseSet({
   };
 
   useEffect(() => {
+    setRunError("");
     setShowDiff(false);
     setShowHiddenDetails(false);
     setActiveLine(1);
   }, [activeExercise?.id]);
+
+  useEffect(() => () => { runVersion.current++; }, []);
 
   if (!activeExercise) return null;
 
@@ -189,9 +194,12 @@ export function ExerciseSet({
 
   const handleRun = async () => {
     if (isRunning) return;
+    const version = ++runVersion.current;
+    setRunError("");
     setRunningId(activeExercise.id);
     try {
       const outcome = await runExercise(activeExercise.id, activeItem.code);
+      if (version !== runVersion.current) return;
       const anyHiddenFailed = outcome.hidden.some((r) => !r.passed);
       if (anyHiddenFailed) setShowHiddenDetails(true);
       updateActiveItem((prev) => ({
@@ -201,31 +209,26 @@ export function ExerciseSet({
         runCount: prev.runCount + 1,
       }));
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "Unexpected test execution error.";
-      updateActiveItem((prev) => ({
-        ...prev,
-        visibleResults: [
-          {
-            id: "runner-error",
-            label: "Exercise runtime",
-            passed: false,
-            message,
-          },
-        ],
-        hiddenResults: [],
-        runCount: prev.runCount + 1,
-      }));
+      if (version === runVersion.current) {
+        setRunError(err instanceof Error ? err.message : "Unexpected test execution error.");
+      }
     } finally {
       setRunningId(null);
     }
   };
 
   const handleReset = () => {
+    setRunError("");
     setShowDiff(false);
     setShowHiddenDetails(false);
     setActiveLine(1);
     updateActiveItem(() => createDefaultExerciseItemState(activeExercise.starterCode));
+  };
+
+  const editCode = (code: string) => {
+    runVersion.current++;
+    setRunError("");
+    updateActiveItem((prev) => ({ ...prev, code, visibleResults: null, hiddenResults: null }));
   };
 
   const updateActiveLineFromCursor = (el: HTMLTextAreaElement) => {
@@ -246,7 +249,7 @@ export function ExerciseSet({
       const end = target.selectionEnd;
       const nextCode =
         activeItem.code.slice(0, start) + "  " + activeItem.code.slice(end);
-      updateActiveItem((prev) => ({ ...prev, code: nextCode }));
+      editCode(nextCode);
       requestAnimationFrame(() => {
         target.selectionStart = start + 2;
         target.selectionEnd = start + 2;
@@ -326,6 +329,7 @@ export function ExerciseSet({
               key={ex.id}
               type="button"
               role="tab"
+              disabled={isRunning}
               aria-selected={isActive}
               className="al-exercise-set__tab"
               data-active={isActive ? "true" : "false"}
@@ -422,6 +426,7 @@ export function ExerciseSet({
         </div>
       </div>
 
+      {runError && <p className="al-sandbox__error" role="alert">Run not scored. {runError}</p>}
       <div
         className="al-sandbox__editor-wrap"
         data-wrap={wrapLines ? "true" : "false"}
@@ -472,7 +477,7 @@ export function ExerciseSet({
             onKeyDown={handleKeyDown}
             onChange={(e) => {
               const nextCode = e.target.value;
-              updateActiveItem((prev) => ({ ...prev, code: nextCode }));
+              editCode(nextCode);
               updateActiveLineFromCursor(e.currentTarget);
             }}
           />
@@ -498,7 +503,7 @@ export function ExerciseSet({
             <button
               type="button"
               className="al-sandbox__btn"
-              disabled={activeItem.revealedHints >= activeExercise.hintLadder.length}
+              disabled={isRunning || activeItem.revealedHints >= activeExercise.hintLadder.length}
               onClick={() =>
                 updateActiveItem((prev) => ({
                   ...prev,
@@ -545,7 +550,7 @@ export function ExerciseSet({
                 onClick={() => {
                   const ref = activeExercise.referenceSolution;
                   if (!ref) return;
-                  updateActiveItem((prev) => ({ ...prev, code: ref }));
+                  editCode(ref);
                 }}
               >
                 Apply Reference

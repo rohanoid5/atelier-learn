@@ -275,6 +275,29 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
     ).toBeInTheDocument();
   });
 
+  it("labels a local Mentor fallback and retries the desktop provider on the next request", async () => {
+    const provider = new TauriAiProviderAdapter();
+    vi.spyOn(provider, "getStatus").mockRejectedValue(new Error("Unavailable"));
+    vi.spyOn(provider, "askNodeTutor")
+      .mockRejectedValueOnce(new Error("Unavailable"))
+      .mockResolvedValueOnce({ reply: "Compare the two quorums.", providerLabel: "Test provider", citedIds: [] });
+    setPlatformOverridesForTest({ appTarget: "desktop", isTauri: true });
+    setAiProviderAdapterForTest(provider);
+    window.history.replaceState(null, "", "/course/raft-safety");
+    render(<App />);
+    fireEvent.click(await screen.findByTestId("mentor-toggle-btn"));
+    expect(await screen.findByText(/Provider status unavailable/)).toBeVisible();
+    const ask = () => {
+      fireEvent.change(screen.getByLabelText("Ask the Book Mentor"), { target: { value: "Explain quorum" } });
+      fireEvent.click(screen.getByRole("button", { name: "Ask Mentor" }));
+    };
+    ask();
+    expect(await screen.findByText(/Local fallback ·/)).toBeVisible();
+    ask();
+    expect(await screen.findByText("Live AI · Test provider")).toBeVisible();
+    expect(screen.getByText("Compare the two quorums.")).toBeVisible();
+  });
+
   it("selects SQLite StorageAdapter on Tauri Desktop and persists across all 4 normalized tables", async () => {
     setPlatformOverridesForTest({ appTarget: "desktop", isTauri: true });
     expect(getStorageAdapter().backend).toBe("sqlite");
@@ -316,6 +339,7 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
               }),
               retrieval_gates_json: JSON.stringify({}),
               feynman_drafts_json: JSON.stringify({}),
+              lesson_evidence_json: executed.find((q) => q.query.includes("INTO courses"))?.binds?.[16],
               updated_at: "2026-12-17T12:00:00Z",
             },
           ] as unknown as T;
@@ -323,6 +347,7 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
         if (query.includes("FROM mastery_progress")) {
           return [
             { node_id: "election-safety", status: "pre-mastered" },
+            { node_id: "manual", status: "completed" },
           ] as unknown as T;
         }
         if (query.includes("FROM sandbox_drafts")) {
@@ -375,6 +400,13 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
 
     const adapter = new TauriSqliteStorageAdapter(async () => mockDb);
     const state = createEmptyCourseState("raft-safety");
+    state.exerciseSets["ch-02::quorum::1"] = {
+      activeExerciseId: "second",
+      items: { second: UiPrimitives.createDefaultExerciseItemState("return 2;") },
+    };
+    state.designDrills["ch-02::quorum::2"] = {
+      inputValues: {}, selectedOptions: { quorum: "majority" }, comparedCards: {},
+    };
     state.mastery["election-safety"] = "mastered";
     state.sandboxDrafts["election-safety::0"] = {
       code: '{"quorum": 3}',
@@ -416,6 +448,9 @@ describe("Phase 6 Platform Abstraction & Dual-Mode Player", () => {
     expect(hydrated?.chapterCalibration["ch-01"]?.completed).toBe(true);
     expect(hydrated?.learnerProfile.misconceptions).toEqual(["Quorum is N"]);
     expect(hydrated?.mastery["election-safety"]).toBe("pre-mastered");
+    expect(hydrated?.mastery.manual).toBe("completed");
+    expect(hydrated?.exerciseSets).toEqual(state.exerciseSets);
+    expect(hydrated?.designDrills).toEqual(state.designDrills);
     expect(hydrated?.sandboxDrafts["election-safety::0"]?.code).toBe(
       '{"quorum": 3}',
     );

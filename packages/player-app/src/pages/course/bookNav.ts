@@ -187,5 +187,5 @@ export function resumeKey(book: BookBlueprint, state: PersistedCourseState): str
   if (state.activeNodeId && book.chapters.some((c) => c.id === lastChapter)) {
     return state.activeNodeId;
   }
-  return keys.find((key) => !isMastered(state.mastery[key])) ?? keys[0]!;
+  return keys.find((key) => !isMastered(state.mastery[key]) && state.mastery[key] !== "completed") ?? keys[0]!;
 }

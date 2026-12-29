@@ -7,6 +7,7 @@ import {
   withTopic,
 } from "../../intake/request";
 import { useOnboarding } from "../../onboarding/onboardingState";
+import { isDesktopRuntime } from "../../platform/runtime";
 
 const FORMATS: ReadonlyArray<{
   id: CourseFormat;
@@ -51,7 +52,11 @@ export function CreateStep({
 
   return (
     <>
-      {!verifiedProvider ? (
+      {!isDesktopRuntime() ? (
+        <p className="al-welcome__note">
+          Plan a course here, then use your coding agent to compile it. The desktop app can compile with a connected AI provider.
+        </p>
+      ) : !verifiedProvider ? (
         <p className="al-welcome__note">
           Building a course needs an AI provider. You can plan one now and{" "}
           <button type="button" className="al-link-btn" onClick={onConnectProvider}>

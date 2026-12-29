@@ -3,6 +3,7 @@ import type { CourseManifest } from "@atelier/schema";
 import { FaultSandbox } from "@atelier/ui-primitives";
 import { useCourseRuntime } from "../../runtime/CourseRuntimeContext";
 import { evaluateSandboxAssertions } from "./sandboxRunner";
+import { OfflinePython } from "./OfflinePython";
 
 export { evaluateSandboxAssertions };
 
@@ -39,6 +40,7 @@ export function FaultSandboxBlock({
       className="al-course-sandbox-wrap"
       onPointerDown={() => signalActivity("fault-sandbox")}
     >
+      {block.runtime === "python-pyodide" && <OfflinePython />}
       <FaultSandbox
         runtime={block.runtime}
         scenarioTitle={block.scenarioTitle}

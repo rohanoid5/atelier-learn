@@ -2,7 +2,14 @@
 
 ## Mastery
 
-Every lesson has a status.
+In development builds, **evidence mode** separates finishing a lesson from showing what you know:
+
+- **Learning** means you opened the lesson. **Practiced** means you attempted an assessment.
+- **Mark complete** skips the lesson in your daily plan. It does not add to mastery, count toward unlocks or schedule a review. Use **Undo completion** to put it back.
+- **Demonstrated** requires a calibration pass or all graded blocks, including recommended design decisions and hidden tests. Editing code clears the old test result. When you open a previously mastered lesson without supporting evidence, it becomes manually completed instead.
+- **Retained** means you passed a due multiple-choice review on the first attempt. Self-reports and early practice do not earn that label.
+
+Without evidence mode the original rules below apply.
 
 | Status | Meaning |
 |---|---|
@@ -57,7 +64,7 @@ After you answer, choose what happens next:
 - **Advance Schedule**: you knew it.
 - **Reset to 3d**: you did not. The app suggests this one if you missed.
 
-The app does not decide for you. **Recalled** and **Reinforce** skip the question, for when you already know the answer to "do I remember this?".
+In evidence mode, use **Recall Check** when available. Correct answers allow you to advance; you can always choose **Reinforce**. Without evidence mode **Recalled** can also skip the question.
 
 Some lessons have no multiple-choice question. Then you write what you remember, click **Reveal Checkpoints**, and judge yourself.
 

@@ -6,6 +6,7 @@ import {
 } from "@atelier/ui-primitives";
 import { useCourseRuntime } from "../../runtime/CourseRuntimeContext";
 import { evaluateExerciseAssertions } from "./sandboxRunner";
+import { OfflinePython } from "./OfflinePython";
 
 type ExerciseSetBlockData = Extract<
   CourseManifest["nodes"][number]["blocks"][number],
@@ -86,6 +87,7 @@ export function ExerciseSetBlock({
       className="al-course-sandbox-wrap"
       onPointerDown={() => signalActivity("fault-sandbox")}
     >
+      {exerciseById.get(state.activeExerciseId)?.runtime === "python-pyodide" && <OfflinePython />}
       <ExerciseSet
         title={block.title}
         exercises={problems}

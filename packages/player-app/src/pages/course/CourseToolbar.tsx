@@ -6,6 +6,9 @@ import {
 } from "@atelier/ui-primitives";
 import { STUDIO_META } from "../../intake/studios";
 import { useDesignSystem } from "../../design-system";
+import { useFlag } from "../../flags";
+import { useStudyTimer } from "./useStudyTimer";
+import { useReadingPosition } from "./useReadingPosition";
 import {
   formatRouteHref,
   getCurrentSearchParams,
@@ -63,6 +66,8 @@ export function CourseToolbar({
   const { design, setDesign } = useDesignSystem();
   const {
     manifest,
+    hydrated,
+    beginLesson,
     calibration,
     state,
     visibleNodes,
@@ -104,8 +109,16 @@ export function CourseToolbar({
   });
   const [reviewRubricDraft, setReviewRubricDraft] = useState("");
   const [reviewRubricRevealed, setReviewRubricRevealed] = useState(false);
-  const [sessionRunning, setSessionRunning] = useState(false);
-  const [sessionElapsedSec, setSessionElapsedSec] = useState(0);
+  const dailySessions = useFlag("daily-sessions") === "on";
+  const evidenceMode = useFlag("evidence-mastery") === "on";
+  const reading = activeView === "nodes" && (!book || (book.lessonOpen && book.chapterReady));
+  const { clock, running: sessionRunning, setRunning: setSessionRunning, reset, saveError } =
+    useStudyTimer(manifest.request.slug, manifest.request.timeBudget.minutesPerDay,
+      reading ? activeNodeId : "", dailySessions);
+  const bookmarkError = useReadingPosition(dailySessions && reading);
+  useEffect(() => {
+    if (evidenceMode && hydrated && reading && activeNodeId) beginLesson(activeNodeId);
+  }, [activeNodeId, beginLesson, evidenceMode, hydrated, reading]);
   const [exportOpen, setExportOpen] = useState(false);
   const desktopRuntime = isDesktopRuntime();
   const staticSite = isStaticSiteMode();
@@ -114,17 +127,9 @@ export function CourseToolbar({
     staticSite && staticCatalog && staticCatalog.courses.length === 1,
   );
 
-  // Unobtrusive 1-second session pacing clock
-  useEffect(() => {
-    if (!sessionRunning) return;
-    const id = window.setInterval(() => {
-      setSessionElapsedSec((prev) => prev + 1);
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [sessionRunning]);
-
-  const dailyBudgetMinutes = manifest.request.timeBudget.minutesPerDay;
+  const { elapsed: sessionElapsedSec, minutes: dailyBudgetMinutes } = clock;
   const sessionBudgetReached = sessionElapsedSec >= dailyBudgetMinutes * 60;
+  const done = dailySessions && sessionBudgetReached;
 
   // Auto-open active recall review when navigated from Home "Due Today" (?review=<nodeId>)
   useEffect(() => {
@@ -163,8 +168,8 @@ export function CourseToolbar({
     setReviewRubricRevealed(false);
   };
 
-  const commitReviewOutcome = (nodeId: string, outcome: "pass" | "reinforce") => {
-    recordReviewOutcome(nodeId, outcome);
+  const commitReviewOutcome = (nodeId: string, outcome: "pass" | "reinforce", checked = false) => {
+    recordReviewOutcome(nodeId, outcome, checked);
     if (activeReviewNodeId === nodeId) {
       setActiveReviewNodeId(null);
     }
@@ -312,15 +317,16 @@ export function CourseToolbar({
               type="button"
               className="al-session-timer__btn"
               aria-pressed={sessionRunning}
+              disabled={done}
               title={
-                sessionRunning
+                done ? "Done for today. You can keep studying." : sessionRunning
                   ? "Pause daily study timer"
                   : "Start daily study timer"
               }
               onClick={() => setSessionRunning((prev) => !prev)}
             >
-              <span>{sessionRunning ? "❚❚" : "▶"}</span>
-              <span>
+              <span>{done ? "Done for today" : sessionRunning ? "❚❚" : "▶"}</span>
+              <span className="al-tabular">
                 {formatSessionClock(sessionElapsedSec)} / {dailyBudgetMinutes}m
               </span>
             </button>
@@ -329,15 +335,15 @@ export function CourseToolbar({
                 type="button"
                 className="al-session-timer__reset"
                 aria-label="Reset study timer"
-                onClick={() => {
-                  setSessionRunning(false);
-                  setSessionElapsedSec(0);
-                }}
+                onClick={reset}
               >
                 ↺
               </button>
             ) : null}
           </div>
+          {saveError || bookmarkError ? (
+            <span role="alert">Could not save this session. Check device storage.</span>
+          ) : null}
         </div>
 
         <div className="al-course-bar__group">
@@ -664,19 +670,17 @@ export function CourseToolbar({
                               {isChallenging ? "Hide Check" : "Recall Check"}
                             </button>
                           ) : null}
-                          <button
+                          {!(evidenceMode && hasChallenge) && <button
                             type="button"
                             className={
                               hasChallenge
                                 ? "al-course-btn"
                                 : "al-course-btn al-course-btn--primary"
                             }
-                            onClick={() =>
-                              commitReviewOutcome(item.nodeId, "pass")
-                            }
+                            onClick={() => commitReviewOutcome(item.nodeId, "pass")}
                           >
                             Recalled (+next cycle)
-                          </button>
+                          </button>}
                           <button
                             type="button"
                             className="al-course-btn"
@@ -735,8 +739,10 @@ export function CourseToolbar({
                                         ? "al-course-btn al-course-btn--primary"
                                         : "al-course-btn"
                                     }
+                                    disabled={evidenceMode && !choiceAnsweredCorrect}
                                     onClick={() =>
-                                      commitReviewOutcome(item.nodeId, "pass")
+                                      commitReviewOutcome(item.nodeId, "pass",
+                                        choiceAnsweredCorrect && reviewGateState.attempts === 1)
                                     }
                                   >
                                     Advance Schedule
@@ -795,6 +801,7 @@ export function CourseToolbar({
                                   <button
                                     type="button"
                                     className="al-course-btn al-course-btn--primary"
+                                    disabled={evidenceMode && !reviewRubricDraft.trim()}
                                     onClick={() =>
                                       commitReviewOutcome(item.nodeId, "pass")
                                     }

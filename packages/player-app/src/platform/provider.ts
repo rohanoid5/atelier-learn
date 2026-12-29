@@ -129,7 +129,13 @@ export function formatActiveProviderLabel(
     if (cliStatus && !cliStatus.cliFound) {
       return `${meta.label} (CLI not installed)`;
     }
+    if (cliStatus && !cliStatus.authenticated && !status.hasStoredSecret) {
+      return `${meta.label} (sign-in required)`;
+    }
     return `${meta.label}${modelSuffix}`;
+  }
+  if (!status.hasStoredSecret && byokProvider !== "ollama") {
+    return `${BYOK_PROVIDER_DEFAULTS[byokProvider].label} (API key required)`;
   }
   return `${BYOK_PROVIDER_DEFAULTS[byokProvider].label} · ${trimmedModel || BYOK_PROVIDER_DEFAULTS[byokProvider].defaultModel}`;
 }

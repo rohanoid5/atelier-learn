@@ -28,11 +28,13 @@ The Library lists everything you have and tells you what to do next.
 | 3 | **Mastery** | Lessons you have mastered out of all lessons in all ready courses. |
 | 4 | **Spaced review** | Reviews due right now. If nothing is due but some are scheduled it says “queued”. |
 | 5 | **Library time** | Planned minutes across everything that is ready. |
-| 6 | **AI Compiler** | The AI provider currently selected. This one is a button; it opens the AI Provider drawer in Settings. |
+| 6 | **AI Compiler** | Opens provider setup on desktop. In the browser it opens Settings, where you can see how to compile with your coding agent. |
 
 ## Up Next
 
 This card picks your next lesson for you.
+
+With daily sessions enabled, the card plans only the time left today. Pick a shorter budget if needed. Start the timer in the lesson; it pauses when you leave or hide the tab. **Done for today** stops the clock, not your access. At local midnight your usual budget returns. Your bookmark and unfinished work stay on this device.
 
 - If you are part-way through a course, it picks that one, and the button says **Continue**.
 - Otherwise it suggests something you have not started, and the button says **Start**.

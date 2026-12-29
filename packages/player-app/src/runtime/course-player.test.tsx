@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -11,6 +12,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CourseManifest } from "@atelier/schema";
 import { ParameterBar, SimulationFrame } from "@atelier/ui-primitives";
 import { App } from "../App";
+import { EMPTY_FLAG_STATE, initializeFlags } from "../flags";
+import { readClock, saveSession } from "./studySession";
+import { loadCourseStateSync } from "./persistence";
 import {
   setCourseRegistrySource,
   type CourseWidgetProps,
@@ -318,8 +322,77 @@ describe("Multi-Studio Course Runtime Player (/course/:slug)", () => {
 
   afterEach(() => {
     cleanup();
+    vi.useRealTimers();
+    initializeFlags("stable", EMPTY_FLAG_STATE);
     setCourseRegistrySource(null);
     vi.unstubAllGlobals();
+  });
+
+  it("resumes the selected unfinished Sprint lesson, not the first unfinished lesson", async () => {
+    initializeFlags("dev", EMPTY_FLAG_STATE);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ courses: [] }))));
+    window.history.replaceState(null, "", "/course/kafka-internals?studio=instrument");
+    render(<App />);
+    await screen.findByRole("heading", { name: "Partitioned Commit Log" });
+    fireEvent.keyDown(window, { key: "j" });
+    await screen.findByRole("heading", { name: "ISR Quorum & Leader Failover" });
+    fireEvent.click(screen.getByRole("link", { name: /Courses/ }));
+    const card = await screen.findByTestId("home-up-next");
+    expect(card).toHaveTextContent("ISR Quorum & Leader Failover");
+    fireEvent.change(within(card).getByRole("combobox"), { target: { value: "10" } });
+    expect(card).toHaveTextContent("10m · ISR Quorum & Leader Failover (continue next session)");
+    fireEvent.click(within(card).getByRole("link", { name: /Continue Day 2/ }));
+    expect(await screen.findByTestId("session-timer")).toHaveTextContent("00:00 / 10m");
+    expect(new URLSearchParams(window.location.search).get("node")).toBe("isr-quorum");
+  });
+
+  it("flushes a recent scroll on exit and restores it only for the matching lesson", async () => {
+    initializeFlags("dev", EMPTY_FLAG_STATE);
+    const path = "/course/kafka-internals?studio=instrument&node=isr-quorum";
+    window.history.replaceState(null, "", path);
+    render(<App />);
+    await screen.findByRole("heading", { name: "ISR Quorum & Leader Failover" });
+    vi.stubGlobal("scrollY", 362);
+    fireEvent.scroll(document);
+    cleanup();
+    vi.stubGlobal("scrollY", 0);
+    window.history.replaceState(null, "", "/course/kafka-internals?studio=instrument");
+    render(<App />);
+    await waitFor(() => expect(window.scrollTo).toHaveBeenCalledWith(0, 362));
+    cleanup();
+    vi.mocked(window.scrollTo).mockClear();
+    window.history.replaceState(null, "", "/course/kafka-internals?studio=instrument&node=partitions-log");
+    render(<App />);
+    await screen.findByRole("heading", { name: "Partitioned Commit Log" });
+    expect(window.scrollTo).not.toHaveBeenCalledWith(0, 362);
+  });
+
+  it("pauses when hidden, caps study time and leaves lessons accessible at the limit", async () => {
+    initializeFlags("dev", EMPTY_FLAG_STATE);
+    const slug = "kafka-internals";
+    saveSession(slug, { ...readClock(slug, 45), elapsed: 2697 });
+    window.history.replaceState(null, "", `/course/${slug}?studio=instrument`);
+    render(<App />);
+    const timer = await screen.findByTestId("session-timer");
+    expect(timer).toHaveTextContent("44:57 / 45m");
+    vi.useFakeTimers();
+    fireEvent.click(within(timer).getByTitle("Start daily study timer"));
+    act(() => vi.advanceTimersByTime(1000));
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    try {
+      fireEvent(document, new Event("visibilitychange"));
+      act(() => vi.advanceTimersByTime(5000));
+      expect(timer).toHaveTextContent("44:58 / 45m");
+      expect(readClock(slug, 45).elapsed).toBe(2698);
+    } finally {
+      hidden.mockRestore();
+    }
+    fireEvent.click(within(timer).getByTitle("Start daily study timer"));
+    act(() => vi.advanceTimersByTime(10000));
+    expect(timer).toHaveTextContent("Done for today");
+    expect(readClock(slug, 45).elapsed).toBe(2700);
+    fireEvent.keyDown(window, { key: "j" });
+    expect(screen.getByRole("heading", { name: "ISR Quorum & Leader Failover" })).toBeVisible();
   });
 
   it("initializes studio from preferredStudio, allows ?studio= override, and locks when allowDynamicStudioSwitch is false", async () => {
@@ -587,6 +660,29 @@ describe("Multi-Studio Course Runtime Player (/course/:slug)", () => {
     expect(graduated.stage).toBe(3);
     expect(graduated.intervalDays).toBeNull();
     expect(graduated.nextReviewAt).toBeNull();
+  });
+
+  it("distinguishes a passed delayed check from an early or self-reported review", () => {
+    const review = scheduleNodeReview("lesson", "2026-12-01T00:00:00Z");
+    const due = "2026-12-04T00:00:00Z";
+    const early = "2026-12-02T00:00:00Z";
+    expect(completeNodeReview(review, "pass", due, true).history[0]?.verified).toBe(true);
+    expect(completeNodeReview(review, "pass", early, true).history[0]?.verified).toBeUndefined();
+    expect(completeNodeReview(review, "pass", due).history[0]?.verified).toBeUndefined();
+  });
+
+  it("keeps a legacy manual pass as completion rather than verified mastery", async () => {
+    initializeFlags("dev", EMPTY_FLAG_STATE);
+    window.localStorage.setItem("atelier.course.runtime.v1.kafka-internals", JSON.stringify({
+      mastery: { "partitions-log": "mastered", "isr-quorum": "pre-mastered" },
+      updatedAt: new Date().toISOString(),
+    }));
+    window.history.replaceState(null, "", "/course/kafka-internals?studio=editorial");
+    render(<App />);
+    expect(await screen.findByText("Completed manually")).toBeVisible();
+    expect(screen.getByText("Demonstrated by calibration")).toBeVisible();
+    expect(screen.getByText(/MASTERY 01\/03/)).toBeVisible();
+    await screen.findByTestId("mock-widget-readout");
   });
 
   it("renders Spatial node provenance override badges and [OVR] inline chips", async () => {
@@ -872,6 +968,7 @@ describe("Multi-Studio Course Runtime Player (/course/:slug)", () => {
   });
 
   it("renders worked-example, exercise-set, and design-drill blocks, preserves state across studio switches, hooks Tutor variation, and auto-masters", async () => {
+    initializeFlags("dev", EMPTY_FLAG_STATE);
     const manifest = buildTestManifest();
     manifest.calibrationQuestions = [];
     manifest.nodes = [
@@ -1009,6 +1106,12 @@ describe("Multi-Studio Course Runtime Player (/course/:slug)", () => {
 
     // Solve exercise-set and select design-drill decision -> node auto-masters
     const editor = screen.getByLabelText("Code editor for RRF Warmup");
+    fireEvent.click(screen.getByRole("button", { name: "Run Tests" }));
+    expect(await screen.findByText("Practiced")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Mark complete" }));
+    expect(screen.getByText("Completed manually")).toBeInTheDocument();
+    expect(screen.getByText(/MASTERY 00\/01/)).toBeInTheDocument();
+    expect(loadCourseStateSync("kafka-internals").spacedReviews).toEqual({});
     fireEvent.change(editor, {
       target: {
         value: "export function rrf(rank: number) { return 1 / (60 + rank); }",
@@ -1017,8 +1120,14 @@ describe("Multi-Studio Course Runtime Player (/course/:slug)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Run Tests" }));
     expect(await screen.findByText("1 / 1 SOLVED")).toBeInTheDocument();
 
+    fireEvent.click(screen.getByRole("button", { name: /FP32 Flat/i }));
+    expect(screen.getByText(/MASTERY 00\/01/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /FP16 HNSW/i }));
     expect(screen.getByText(/MASTERY 01\/01/)).toBeInTheDocument();
+    expect(screen.getByText("Demonstrated")).toBeVisible();
+    fireEvent.change(editor, { target: { value: "export function rrf() { return 0; }" } });
+    expect(screen.getByText(/MASTERY 00\/01/)).toBeVisible();
+    expect(screen.getByText("0 / 1 SOLVED")).toBeVisible();
 
     // Clicking "Generate 1 more variation" opens the Mentor sidebar in Exercise stance pre-filled
     fireEvent.click(

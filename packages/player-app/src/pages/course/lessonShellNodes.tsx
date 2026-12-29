@@ -2,10 +2,12 @@ import React, { useMemo } from "react";
 import type { LessonBlock } from "@atelier/schema";
 import { RetrievalGate } from "@atelier/ui-primitives";
 import { MODE_META } from "../../intake/modes";
+import { useFlag } from "../../flags";
 import type { EditorialFlowSegment, ShellNode } from "../../layouts";
 import {
   makeBlockKey,
   makeBonusBlockKey,
+  lessonEvidence,
   useCourseRuntime,
 } from "../../runtime/CourseRuntimeContext";
 import { DesignDrillBlock } from "./DesignDrillBlock";
@@ -68,8 +70,10 @@ const BONUS_KIND_LABELS: Record<LessonBlock["kind"], string> = {
 export function useLessonShellNodes(
   options: LessonShellOptions = SPRINT_OPTIONS,
 ): ShellNode[] {
+  const evidenceMode = useFlag("evidence-mastery") === "on";
   const {
     manifest,
+    state,
     visibleNodes,
     getRetrievalState,
     setRetrievalState,
@@ -99,7 +103,8 @@ export function useLessonShellNodes(
 
   return useMemo<ShellNode[]>(() => {
     return visibleNodes.map((node, idx) => {
-      const masteryStatus = getNodeMastery(node.id);
+      const evidence = evidenceMode ? lessonEvidence(node, state, true) : null;
+      const masteryStatus = evidence?.status ?? getNodeMastery(node.id);
       const isMastered =
         masteryStatus === "mastered" || masteryStatus === "pre-mastered";
 
@@ -346,8 +351,16 @@ export function useLessonShellNodes(
         <div key={`${node.id}-mastery-foot`} className="al-node-mastery-bar">
           <div className="al-node-mastery-bar__info">
             <span className="al-mastery-pill" data-status={masteryStatus}>
-              {masteryStatus}
+              {evidence?.label ?? masteryStatus}
             </span>
+            {evidence && masteryStatus !== "pre-mastered" ? (
+              <span className="al-node-mastery-bar__prereqs al-tabular">
+                {evidence.requiredGates
+                  ? `${evidence.passedGates}/${evidence.requiredGates} assessments passed`
+                  : "No graded assessments"}
+                {!isMastered ? " · Manual completion only advances your plan." : null}
+              </span>
+            ) : null}
             {node.prerequisites.length > 0 ? (
               <span className="al-node-mastery-bar__prereqs">
                 {unmetPrereqs.length === 0
@@ -362,14 +375,17 @@ export function useLessonShellNodes(
               </span>
             )}
           </div>
-          <button
-            type="button"
-            className="al-course-btn"
-            data-active={isMastered ? "true" : "false"}
-            onClick={() => toggleNodeMastered(node.id)}
-          >
-            {isMastered ? "Mastered ✓" : "Mark node mastered"}
-          </button>
+          {evidence && isMastered ? null : (
+            <button
+              type="button"
+              className="al-course-btn"
+              data-active={isMastered ? "true" : "false"}
+              onClick={() => toggleNodeMastered(node.id)}
+            >
+              {masteryStatus === "completed" ? "Undo completion"
+                : evidence ? "Mark complete" : isMastered ? "Mastered ✓" : "Mark node mastered"}
+            </button>
+          )}
         </div>,
       );
       flushEditorialNarrative();
@@ -427,6 +443,8 @@ export function useLessonShellNodes(
   }, [
     citationById,
     citationNumberById,
+    evidenceMode,
+    state,
     getNodeMastery,
     getRetrievalState,
     getSavedBonusBlocks,

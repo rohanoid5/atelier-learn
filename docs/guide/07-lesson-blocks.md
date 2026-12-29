@@ -23,7 +23,7 @@ At the bottom of each lesson is this strip:
 |---|---|---|
 | 1 | **Status** | unstarted → in-progress → mastered. Or pre-mastered, from calibration. |
 | 2 | **Prerequisites** | Whether the lessons this one builds on are done. It is advice; nothing is ever locked. |
-| 3 | **Mark node mastered** | Do it by hand, for example if you already know the topic. Click again to undo. |
+| 3 | **Mark complete** | In [evidence mode](10-progress-and-reviews.md#mastery), this advances the plan without awarding mastery. Older builds show **Mark node mastered** instead. |
 
 ## Text with sources
 
@@ -207,7 +207,7 @@ Several problems, easy to hard. Here you write the code from a stub.
 
 | # | What | What it does |
 |---|---|---|
-| 1 | **Python** | Real Python running inside the browser. The first run downloads it, so it needs internet and takes a few seconds. After that it is quick. |
+| 1 | **Python** | Runs in your browser. With offline Python enabled, choose **Download Python for offline use** here or in Settings before disconnecting. Otherwise, the first run needs a connection. |
 | 2 | **Score** | Visible and hidden tests together. |
 
 **Compare Reference** appears once you solve the problem or open all the hints.

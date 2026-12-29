@@ -1,4 +1,5 @@
 /// <reference lib="webworker" />
+import { cachedPython } from "./pythonCache";
 
 export interface PyEvalTestRequest {
   id: string;
@@ -10,6 +11,7 @@ export interface PyEvalTestRequest {
 export interface PyodideWorkerRequest {
   requestId: number;
   indexURL: string;
+  useCache: boolean;
   code: string;
   tests: PyEvalTestRequest[];
 }
@@ -33,7 +35,7 @@ export type PyodideWorkerResponse =
       results: PyodideWorkerResultItem[];
     }
   | {
-      type: "load-error";
+      type: "runtime-error";
       requestId: number;
       error: string;
     };
@@ -112,14 +114,48 @@ def __atelier_run_tests(user_code, tests_json):
 let cachedPyodide: PyodideInstance | null = null;
 let cachedIndexURL: string | null = null;
 
-async function ensurePyodide(indexURL: string): Promise<PyodideInstance> {
+async function loadFromCache(cache: Cache, indexURL: string): Promise<PyodideInstance> {
+  // Pyodide imports its JS modules and fetches WASM and the standard library
+  // separately. Only redirect bootstrap requests inside this dedicated worker.
+  const nativeFetch = self.fetch;
+  const urls: string[] = [];
+  const read = async (url: string) => {
+    const response = await cache.match(url);
+    if (!response) throw new Error("Offline Python is incomplete. Download it again.");
+    return response;
+  };
+  const loadModule = async (name: string) => {
+    const response = await read(indexURL + name);
+    const url = URL.createObjectURL(await response.blob());
+    urls.push(url);
+    return import(/* @vite-ignore */ url);
+  };
+  try {
+    self.fetch = (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      return url.startsWith(indexURL) ? read(url) : nativeFetch.call(self, input, init);
+    };
+    await loadModule("pyodide.asm.js");
+    const mod: PyodideModule = await loadModule("pyodide.mjs");
+    return await mod.loadPyodide({ indexURL });
+  } finally {
+    self.fetch = nativeFetch;
+    urls.forEach((url) => URL.revokeObjectURL(url));
+  }
+}
+
+async function ensurePyodide(indexURL: string, useCache: boolean): Promise<PyodideInstance> {
   if (cachedPyodide && cachedIndexURL === indexURL) {
     return cachedPyodide;
   }
-  const normalizedBase = indexURL.endsWith("/") ? indexURL : `${indexURL}/`;
-  const moduleUrl = `${normalizedBase}pyodide.mjs`;
-  const mod = (await import(/* @vite-ignore */ moduleUrl)) as PyodideModule;
-  const pyodide = await mod.loadPyodide({ indexURL: normalizedBase });
+  const cache = useCache ? await cachedPython().catch((error) => {
+    console.warn("Offline Python storage unavailable; trying the configured runtime.", error);
+    return null;
+  }) : null;
+  const moduleUrl = `${indexURL}pyodide.mjs`;
+  const pyodide = cache
+    ? await loadFromCache(cache, indexURL)
+    : await (await import(/* @vite-ignore */ moduleUrl) as PyodideModule).loadPyodide({ indexURL });
   await pyodide.runPythonAsync(HARNESS_PY);
   cachedPyodide = pyodide;
   cachedIndexURL = indexURL;
@@ -133,7 +169,7 @@ workerScope.onmessage = async (event: MessageEvent<PyodideWorkerRequest>) => {
 
   let pyodide: PyodideInstance;
   try {
-    pyodide = await ensurePyodide(indexURL);
+    pyodide = await ensurePyodide(indexURL, event.data.useCache);
     workerScope.postMessage({
       type: "ready",
       requestId,
@@ -142,9 +178,9 @@ workerScope.onmessage = async (event: MessageEvent<PyodideWorkerRequest>) => {
     const message =
       err instanceof Error ? err.message : "Failed to initialize Pyodide.";
     workerScope.postMessage({
-      type: "load-error",
+      type: "runtime-error",
       requestId,
-      error: `Unable to load Pyodide Python runtime from ${indexURL} (${message}). Check network access or set VITE_PYODIDE_INDEX_URL.`,
+      error: `Python unavailable. Check your connection or offline download and retry. ${message}`,
     } satisfies PyodideWorkerResponse);
     return;
   }
@@ -168,15 +204,9 @@ workerScope.onmessage = async (event: MessageEvent<PyodideWorkerRequest>) => {
     const message =
       err instanceof Error ? err.message : "Python worker execution error.";
     workerScope.postMessage({
-      type: "result",
+      type: "runtime-error",
       requestId,
-      results: tests.map((t) => ({
-        id: t.id,
-        label: t.label,
-        passed: false,
-        message,
-        durationMs: 0.1,
-      })),
+      error: message,
     } satisfies PyodideWorkerResponse);
   }
 };

@@ -26,6 +26,8 @@ import {
   type RetrievalGateState,
 } from "@atelier/ui-primitives";
 import { readUrlStudioParam, useDesignSystem } from "../design-system";
+import { getFlag, useFlag } from "../flags";
+import { readBookmark } from "./studySession";
 import type { MentorStance } from "../platform/provider";
 import { getCurrentSearchParams } from "../platform/router";
 import { getStorageAdapter } from "../platform/storage";
@@ -154,36 +156,40 @@ function collectNodeParamSpecs(
   return merged;
 }
 
-function computeAutoMastery(
+export function lessonEvidence(
   node: CourseManifest["nodes"][number],
   state: PersistedCourseState,
-): NodeMasteryStatus {
+  evidenceMode: boolean,
+) {
   const existing = state.mastery[node.id];
-  if (existing === "pre-mastered" || existing === "mastered") {
-    return existing;
-  }
-
   let requiredGates = 0;
   let passedGates = 0;
   let touched = existing === "in-progress";
+  let practiced = false;
 
   node.blocks.forEach((block, index) => {
     const key = makeBlockKey(node.id, index);
     if (block.kind === "retrieval-gate") {
       requiredGates += 1;
       const gate = state.retrievalGates[key];
-      if (gate && gate.attempts > 0) touched = true;
-      if (gate && gate.selectedId === block.correctOptionId) {
+      if (gate && gate.attempts > 0) practiced = true;
+      if (gate && gate.selectedId === block.correctOptionId && (!evidenceMode || gate.attempts > 0)) {
         passedGates += 1;
       }
     } else if (block.kind === "fault-sandbox") {
-      requiredGates += 1;
       const sb = state.sandboxDrafts[key];
+      if (sb?.runCount) practiced = true;
       if (sb && (sb.runCount > 0 || sb.code !== block.brokenCode)) touched = true;
+      // Legacy sandboxes without tests only check for edits and balanced delimiters.
+      if (evidenceMode && !block.assertions?.length) return;
+      requiredGates += 1;
       if (
         sb &&
         sb.results &&
         sb.results.length > 0 &&
+        (!evidenceMode || block.assertions?.every(
+          (spec) => sb.results?.some((r) => r.id === spec.id && r.passed),
+        )) &&
         sb.results.every((r) => r.passed)
       ) {
         passedGates += 1;
@@ -192,10 +198,11 @@ function computeAutoMastery(
       requiredGates += 1;
       const teachBack = state.teachBackDrafts[key];
       if (teachBack && teachBack.explanation.trim().length > 0) touched = true;
+      if (teachBack?.checkedRubricIndices.length) practiced = true;
       if (
         teachBack &&
         teachBack.explanation.trim().length > 0 &&
-        teachBack.checkedRubricIndices.length >= block.rubricKeyPoints.length
+        block.rubricKeyPoints.every((_, i) => teachBack.checkedRubricIndices.includes(i))
       ) {
         passedGates += 1;
       }
@@ -213,15 +220,22 @@ function computeAutoMastery(
           );
         });
         if (anyTouched) touched = true;
-        const allSolved = block.exercises.every((ex) =>
-          isExerciseItemSolved(setState.items[ex.id]),
-        );
+        if (block.exercises.some((ex) => setState.items[ex.id]?.runCount)) practiced = true;
+        const allSolved = block.exercises.every((ex) => {
+          const item = setState.items[ex.id];
+          if (!item || !isExerciseItemSolved(item)) return false;
+          return !evidenceMode || (
+            ex.visibleTests.every((test) => item.visibleResults?.some((r) => r.id === test.id && r.passed)) &&
+            ex.hiddenTests.every((test) => item.hiddenResults?.some((r) => r.id === test.id && r.passed))
+          );
+        });
         if (allSolved) passedGates += 1;
       }
     } else if (block.kind === "design-drill") {
       const drillState = state.designDrills[key];
       if (drillState) {
         const anyDecision = Object.keys(drillState.selectedOptions).length > 0;
+        if (anyDecision) practiced = true;
         const anyInputChanged = Boolean(
           block.estimator?.inputs.some(
             (inp) =>
@@ -231,26 +245,35 @@ function computeAutoMastery(
         );
         if (anyDecision || anyInputChanged) touched = true;
       }
-      if (block.decisionCards.length > 0) {
+      const gradedCards = evidenceMode
+        ? block.decisionCards.filter((card) => card.options.some((opt) => opt.recommended))
+        : block.decisionCards;
+      if (gradedCards.length > 0) {
         requiredGates += 1;
         const allAnswered = Boolean(
           drillState &&
-            block.decisionCards.every((card) =>
-              Boolean(drillState.selectedOptions[card.id]),
-            ),
+            gradedCards.every((card) => {
+              const selected = drillState.selectedOptions[card.id];
+              if (!evidenceMode) return Boolean(selected);
+              return card.options.some((opt) => opt.id === selected && opt.recommended);
+            }),
         );
         if (allAnswered) passedGates += 1;
       }
     }
   });
 
-  if (requiredGates > 0 && passedGates === requiredGates) {
-    return "mastered";
-  }
-  if (touched || state.widgetParams[node.id]) {
-    return "in-progress";
-  }
-  return "unstarted";
+  let status: NodeMasteryStatus = practiced || touched || state.widgetParams[node.id] ? "in-progress" : "unstarted";
+  if (existing === "pre-mastered") status = existing;
+  else if ((requiredGates > 0 && passedGates === requiredGates) ||
+    (!evidenceMode && existing === "mastered")) status = "mastered";
+  else if (existing === "completed") status = "completed";
+  const retained = state.spacedReviews[node.id]?.history.at(-1)?.verified === true;
+  const label = status === "mastered" || status === "pre-mastered"
+    ? retained ? "Retained" : status === "pre-mastered" ? "Demonstrated by calibration" : "Demonstrated"
+    : status === "completed" ? "Completed manually"
+    : practiced ? "Practiced" : status === "in-progress" ? "Learning" : "Not started";
+  return { status, label, passedGates, requiredGates };
 }
 
 const UNSTARTED_CALIBRATION: CalibrationProgress = {
@@ -292,6 +315,7 @@ function needsCalibration(
 
 interface CourseRuntimeContextValue {
   manifest: CourseManifest;
+  hydrated: boolean;
   /** Set when `manifest` is one chapter of an Interactive Book. */
   chapterId?: string;
   calibration: CalibrationProgress;
@@ -365,6 +389,7 @@ interface CourseRuntimeContextValue {
   saveBonusBlock: (nodeId: string, block: LessonBlock) => boolean;
   removeBonusBlock: (nodeId: string, bonusIndex: number) => void;
   getNodeMastery: (nodeId: string) => NodeMasteryStatus;
+  beginLesson: (nodeId: string) => void;
   toggleNodeMastered: (nodeId: string) => void;
   calibrationOpen: boolean;
   setCalibrationOpen: (open: boolean) => void;
@@ -381,7 +406,7 @@ interface CourseRuntimeContextValue {
   dismissSuggestion: () => void;
   reviewQueue: SpacedReviewItem[];
   dueReviewCount: number;
-  recordReviewOutcome: (nodeId: string, outcome: ReviewOutcome) => void;
+  recordReviewOutcome: (nodeId: string, outcome: ReviewOutcome, checked?: boolean) => void;
   toggleCapstoneRubric: (index: number) => void;
   setCapstoneNotes: (notes: string) => void;
   getProjectWorkspace: (projectId: string) => ProjectWorkspaceState;
@@ -414,6 +439,12 @@ const ACTIVITY_SUGGESTIONS: Record<
   },
 };
 
+function requestedSprintNode(slug: string) {
+  const params = getCurrentSearchParams();
+  return params.get("node") ?? (getFlag("daily-sessions") === "on" && !params.has("review")
+    ? readBookmark(slug)?.nodeId : undefined);
+}
+
 export function CourseRuntimeProvider({
   manifest,
   chapterId,
@@ -430,6 +461,7 @@ export function CourseRuntimeProvider({
   children: React.ReactNode;
 }) {
   const slug = manifest.request.slug;
+  const evidenceMode = useFlag("evidence-mastery") === "on";
   const { design, setDesign, setCourseStudio, initializeCourseDesign } =
     useDesignSystem();
 
@@ -482,7 +514,7 @@ export function CourseRuntimeProvider({
   useLayoutEffect(() => {
     const rawNode = chapterId
       ? requestedNodeId
-      : getCurrentSearchParams().get("node");
+      : requestedSprintNode(slug);
     if (rawNode && nodeMap.has(rawNode)) {
       setState((prev) =>
         prev.activeNodeId === rawNode
@@ -547,7 +579,7 @@ export function CourseRuntimeProvider({
       setHydratedSlug(slug);
       if (!persistedState) return;
       const requestedNode =
-        requestedNodeRef.current ?? getCurrentSearchParams().get("node");
+        requestedNodeRef.current ?? requestedSprintNode(slug);
       setState((current) => {
         if (persistedState.updatedAt > current.updatedAt) {
           return requestedNode && nodeMapRef.current.has(requestedNode)
@@ -590,13 +622,23 @@ export function CourseRuntimeProvider({
 
   // Waits for hydration: saving earlier could overwrite newer state in SQLite.
   useEffect(() => {
-    if (!chapterId || hydratedSlug !== slug) return;
-    mutateState((prev) =>
-      prev.activeChapterId === chapterId
-        ? prev
-        : { ...prev, activeChapterId: chapterId },
-    );
-  }, [chapterId, hydratedSlug, mutateState, slug]);
+    if (hydratedSlug !== slug) return;
+    mutateState((prev) => {
+      let next = chapterId && prev.activeChapterId !== chapterId
+        ? { ...prev, activeChapterId: chapterId } : prev;
+      if (evidenceMode) {
+        // Legacy manual and assessed passes used the same status. Preserve
+        // completion without claiming a pass unsupported by saved evidence.
+        for (const node of manifest.nodes) {
+          if (node.blocks.length && prev.mastery[node.id] === "mastered" &&
+            lessonEvidence(node, prev, true).status !== "mastered") {
+            next = { ...next, mastery: { ...next.mastery, [node.id]: "completed" } };
+          }
+        }
+      }
+      return next;
+    });
+  }, [chapterId, evidenceMode, hydratedSlug, manifest.nodes, mutateState, slug]);
 
   const handleCourseStudioChange = useCallback(
     (nextStudio: DesignStudio) => {
@@ -771,7 +813,7 @@ export function CourseRuntimeProvider({
     (nodeId: string, candidate: PersistedCourseState): PersistedCourseState => {
       const node = nodeMap.get(nodeId);
       if (!node) return candidate;
-      const computed = computeAutoMastery(node, candidate);
+      const computed = lessonEvidence(node, candidate, evidenceMode).status;
       const nextMastery = {
         ...candidate.mastery,
         [nodeId]: computed,
@@ -789,7 +831,7 @@ export function CourseRuntimeProvider({
         spacedReviews: nextReviews,
       };
     },
-    [nodeMap],
+    [nodeMap, evidenceMode],
   );
 
   const getRetrievalState = useCallback(
@@ -1059,17 +1101,26 @@ export function CourseRuntimeProvider({
     (nodeId: string): NodeMasteryStatus => {
       const node = nodeMap.get(nodeId);
       if (!node) return "unstarted";
-      return computeAutoMastery(node, state);
+      return lessonEvidence(node, state, evidenceMode).status;
     },
-    [nodeMap, state],
+    [nodeMap, state, evidenceMode],
   );
+
+  const beginLesson = useCallback((nodeId: string) => {
+    mutateState((prev) => {
+      if (prev.mastery[nodeId] && prev.mastery[nodeId] !== "unstarted") return prev;
+      return { ...prev, mastery: { ...prev.mastery, [nodeId]: "in-progress" } };
+    });
+  }, [mutateState]);
 
   const toggleNodeMastered = useCallback(
     (nodeId: string) => {
       mutateState((prev) => {
         const current = prev.mastery[nodeId];
         const isDone = current === "mastered" || current === "pre-mastered";
-        const nextStatus: NodeMasteryStatus = isDone ? "in-progress" : "mastered";
+        if (evidenceMode && isDone) return prev;
+        const nextStatus: NodeMasteryStatus = isDone || current === "completed"
+          ? "in-progress" : evidenceMode ? "completed" : "mastered";
         const nextReviews = { ...prev.spacedReviews };
         if (nextStatus === "mastered" && !nextReviews[nodeId]) {
           nextReviews[nodeId] = scheduleNodeReview(nodeId);
@@ -1084,7 +1135,7 @@ export function CourseRuntimeProvider({
         };
       });
     },
-    [mutateState],
+    [mutateState, evidenceMode],
   );
 
   const submitCalibration = useCallback(
@@ -1111,7 +1162,8 @@ export function CourseRuntimeProvider({
         // Advance activeNodeId to the first non-pre-mastered visible node if helpful
         const firstUnmastered = visibleNodes.find(
           (n) =>
-            nextMastery[n.id] !== "pre-mastered" && nextMastery[n.id] !== "mastered",
+            nextMastery[n.id] !== "pre-mastered" && nextMastery[n.id] !== "mastered" &&
+            nextMastery[n.id] !== "completed",
         );
         return withCalibration(
           {
@@ -1194,14 +1246,14 @@ export function CourseRuntimeProvider({
   );
 
   const recordReviewOutcome = useCallback(
-    (nodeId: string, outcome: ReviewOutcome) => {
+    (nodeId: string, outcome: ReviewOutcome, checked = false) => {
       mutateState((prev) => {
         const existing = prev.spacedReviews[nodeId] ?? scheduleNodeReview(nodeId);
         return {
           ...prev,
           spacedReviews: {
             ...prev.spacedReviews,
-            [nodeId]: completeNodeReview(existing, outcome),
+            [nodeId]: completeNodeReview(existing, outcome, undefined, checked),
           },
         };
       });
@@ -1274,6 +1326,7 @@ export function CourseRuntimeProvider({
   const value = useMemo<CourseRuntimeContextValue>(
     () => ({
       manifest,
+      hydrated: hydratedSlug === slug,
       chapterId,
       calibration: calibrationFor(state, chapterId),
       state,
@@ -1314,6 +1367,7 @@ export function CourseRuntimeProvider({
       saveBonusBlock,
       removeBonusBlock,
       getNodeMastery,
+      beginLesson,
       toggleNodeMastered,
       calibrationOpen,
       setCalibrationOpen,
@@ -1337,6 +1391,8 @@ export function CourseRuntimeProvider({
       acceptSuggestion,
       activeDayFilter,
       activeNodeId,
+      hydratedSlug,
+      slug,
       activeView,
       availableDays,
       calibrationOpen,
@@ -1349,6 +1405,7 @@ export function CourseRuntimeProvider({
       getTeachBackState,
       getNodeInitialParams,
       getNodeMastery,
+      beginLesson,
       getNodeParamSpecs,
       getNodeParams,
       getProjectWorkspace,

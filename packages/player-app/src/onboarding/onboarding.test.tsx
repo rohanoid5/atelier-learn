@@ -124,6 +124,17 @@ describe("onboarding", () => {
     expect(scopedKey("atelier.mode")).toBe("sandbox:atelier.mode");
   });
 
+  it("offers browser learners a tour instead of a desktop-only connection step", async () => {
+    setPlatformOverridesForTest({ appTarget: "desktop", isTauri: false });
+    initializeFlags("dev", EMPTY_FLAG_STATE);
+    window.history.replaceState(null, "", "/welcome");
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "Look around" })).toBeVisible();
+    expect(screen.queryByText("Connect an AI provider")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Create your first course/ }));
+    expect(screen.getByText(/your coding agent to compile/)).toBeVisible();
+  });
+
   it("finishes the provider step only after a real reply, and picks an available model", async () => {
     initializeFlags("beta", EMPTY_FLAG_STATE);
     const testConnection = vi

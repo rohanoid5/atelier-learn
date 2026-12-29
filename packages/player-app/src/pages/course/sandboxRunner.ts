@@ -752,9 +752,9 @@ async function evaluateAssertionListAsync(
     (s): s is Extract<FaultAssertionSpec, { kind: "py-eval" }> =>
       s.kind === "py-eval",
   );
-  const pyResultsByIndex = new Map<number, FaultAssertionResult>();
+  let batchResults: FaultAssertionResult[] = [];
   if (pySpecs.length > 0) {
-    const batchResults = await runPythonAssertions(
+    batchResults = await runPythonAssertions(
       code,
       pySpecs.map((s) => ({
         id: s.id,
@@ -763,27 +763,18 @@ async function evaluateAssertionListAsync(
         failureMessage: s.failureMessage,
       })),
     );
-    let pyCursor = 0;
-    specs.forEach((spec, idx) => {
-      if (spec.kind === "py-eval") {
-        const res = batchResults[pyCursor++];
-        if (res) pyResultsByIndex.set(idx, res);
-      }
-    });
+    if (batchResults.length !== pySpecs.length ||
+      pySpecs.some((spec, i) => batchResults[i]?.id !== spec.id)) {
+      throw new Error("Python returned incomplete test results. Retry the run.");
+    }
   }
 
+  let pyCursor = 0;
   const results: FaultAssertionResult[] = [];
   for (let i = 0; i < specs.length; i += 1) {
     const spec = specs[i]!;
     if (spec.kind === "py-eval") {
-      results.push(
-        pyResultsByIndex.get(i) ?? {
-          id: spec.id,
-          label: spec.label,
-          passed: false,
-          message: "Missing Python test result.",
-        },
-      );
+      results.push(batchResults[pyCursor++]!);
     } else if (spec.kind === "ts-eval") {
       results.push(await evaluateTsEvalSpec(code, spec));
     } else if (spec.kind === "code-pattern") {
