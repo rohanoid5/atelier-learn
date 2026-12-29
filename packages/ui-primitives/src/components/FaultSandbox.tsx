@@ -136,6 +136,9 @@ export function FaultSandbox({
   const [activeLine, setActiveLine] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
+  const [runError, setRunError] = useState("");
+  const runVersion = React.useRef(0);
+  useEffect(() => () => { runVersion.current++; }, []);
   const [wrapLines, setWrapLines] = useState(false);
   const [showReferenceDiff, setShowReferenceDiff] = useState(false);
 
@@ -207,6 +210,8 @@ export function FaultSandbox({
 
   const executeAssertions = () => {
     if (isRunning) return;
+    const version = ++runVersion.current;
+    setRunError("");
     const outcome = runAssertions
       ? runAssertions(code)
       : defaultRunner(runtime, code, brokenCode);
@@ -214,18 +219,12 @@ export function FaultSandbox({
       setIsRunning(true);
       void outcome
         .then((resolved) => {
-          commitResults(resolved);
+          if (version === runVersion.current) commitResults(resolved);
         })
         .catch((err) => {
-          commitResults([
-            {
-              id: "runner-error",
-              label: "Sandbox execution error",
-              passed: false,
-              message:
-                err instanceof Error ? err.message : "Failed to run assertions.",
-            },
-          ]);
+          if (version === runVersion.current) {
+            setRunError(err instanceof Error ? err.message : "Failed to run assertions.");
+          }
         })
         .finally(() => {
           setIsRunning(false);
@@ -236,6 +235,8 @@ export function FaultSandbox({
   };
 
   const handleReset = () => {
+    runVersion.current++;
+    setRunError("");
     setShowReferenceDiff(false);
     updateState({
       code: brokenCode,
@@ -243,6 +244,12 @@ export function FaultSandbox({
       results: null,
       runCount: 0,
     });
+  };
+
+  const editCode = (next: string) => {
+    runVersion.current++;
+    setRunError("");
+    updateState({ ...currentState, code: next, results: null });
   };
 
   const handleEditorKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -257,7 +264,7 @@ export function FaultSandbox({
       const start = target.selectionStart;
       const end = target.selectionEnd;
       const updated = `${code.slice(0, start)}  ${code.slice(end)}`;
-      updateState({ ...currentState, code: updated });
+      editCode(updated);
       requestAnimationFrame(() => {
         target.selectionStart = start + 2;
         target.selectionEnd = start + 2;
@@ -324,6 +331,7 @@ export function FaultSandbox({
         </div>
       </div>
 
+      {runError && <p className="al-sandbox__error" role="alert">Run not scored. {runError}</p>}
       <div
         className="al-sandbox__editor-wrap"
         data-wrap={wrapLines ? "true" : "false"}
@@ -372,7 +380,7 @@ export function FaultSandbox({
             onKeyUp={(e) => syncActiveLine(e.currentTarget)}
             onChange={(e) => {
               syncActiveLine(e.currentTarget);
-              updateState({ ...currentState, code: e.target.value });
+              editCode(e.target.value);
             }}
             onKeyDown={handleEditorKeyDown}
           />
@@ -410,7 +418,7 @@ export function FaultSandbox({
             <button
               type="button"
               className="al-sandbox__btn"
-              disabled={revealedHints >= clampedHints.length}
+              disabled={isRunning || revealedHints >= clampedHints.length}
               onClick={() =>
                 updateState({
                   ...currentState,
@@ -453,12 +461,7 @@ export function FaultSandbox({
               <button
                 type="button"
                 className="al-sandbox__btn"
-                onClick={() =>
-                  updateState({
-                    ...currentState,
-                    code: referenceSolution,
-                  })
-                }
+                onClick={() => editCode(referenceSolution)}
               >
                 Apply Reference Fix
               </button>

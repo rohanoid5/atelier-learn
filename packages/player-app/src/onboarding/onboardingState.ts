@@ -16,11 +16,9 @@ export interface OnboardingState {
 }
 
 /** Sources are optional, so they never hold back completion. */
-export const REQUIRED_STEPS: readonly OnboardingStepId[] = [
-  "provider",
-  "look-around",
-  "create",
-];
+export function requiredSteps(): OnboardingStepId[] {
+  return isDesktopRuntime() ? ["provider", "look-around", "create"] : ["look-around", "create"];
+}
 
 const WEB_ONBOARDING_KEY = "atelier.onboarding.v1";
 
@@ -90,7 +88,7 @@ export function useOnboarding(): OnboardingState {
 }
 
 export function isOnboardingComplete(current: OnboardingState): boolean {
-  return REQUIRED_STEPS.every((step) => current.completedSteps.includes(step));
+  return requiredSteps().every((step) => current.completedSteps.includes(step));
 }
 
 /**

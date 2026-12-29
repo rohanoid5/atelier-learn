@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import bookFixture from "../../../schema/fixtures/retrieval-foundations/book.json";
 import chapterFixture from "../../../schema/fixtures/retrieval-foundations/chapters/ch-01-lexical-search/manifest.json";
 import { App } from "../App";
+import { EMPTY_FLAG_STATE, initializeFlags } from "../flags";
 import {
   setCompilerAdapterForTest,
   type ChapterCompileRequest,
@@ -100,11 +101,41 @@ describe("Interactive Book player", () => {
 
   afterEach(() => {
     cleanup();
+    initializeFlags("stable", EMPTY_FLAG_STATE);
     resetCompileManagerForTest();
     setCompilerAdapterForTest(null);
     setProjectWorkspaceAdapterForTest(null);
     setCourseRegistrySource(null);
     window.history.replaceState(null, "", "/");
+  });
+
+  it("keeps the last Book page across visits without overriding explicit links", async () => {
+    initializeFlags("dev", EMPTY_FLAG_STATE);
+    await openBook();
+    await heading("The Inverted Index");
+    fireEvent.click(screen.getByRole("button", { name: /Next · 1.2/ }));
+    await heading("BM25 Scoring");
+    cleanup();
+    await openBook();
+    await heading("BM25 Scoring");
+    cleanup();
+    await openBook("?node=ch-01-lexical-search::inverted-index");
+    await heading("The Inverted Index");
+  });
+
+  it("advances the plan after manual completion without crediting chapter mastery", async () => {
+    initializeFlags("dev", EMPTY_FLAG_STATE);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ courses: [] }))));
+    try {
+      await openBook();
+      await heading("The Inverted Index");
+      fireEvent.click(screen.getByRole("button", { name: "Mark complete" }));
+      expect(screen.getByText(/MASTERY 00\/02/)).toBeVisible();
+      fireEvent.click(screen.getByRole("link", { name: /Courses/ }));
+      expect(await screen.findByTestId("home-up-next")).toHaveTextContent("BM25 Scoring");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("pages one lesson at a time through lessons, projects, and planned chapters", async () => {

@@ -22,7 +22,9 @@ export function InstrumentLayout({
   footerSlot,
   book,
 }: ShellLayoutProps) {
-  const [railCollapsed, setRailCollapsed] = useState(false);
+  const [railCollapsed, setRailCollapsed] = useState(
+    () => typeof window !== "undefined" && window.innerWidth < 768,
+  );
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [query, setQuery] = useState("");
   const paletteInputRef = useRef<HTMLInputElement>(null);

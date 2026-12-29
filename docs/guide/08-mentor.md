@@ -2,6 +2,8 @@
 
 The Mentor is a helper that sits next to your lesson. Open and close it with **M** or the toolbar button. It works in lessons, projects and the capstone.
 
+**Local Mentor** uses lesson content and practice results without a live AI provider. On desktop, the sidebar shows the configured provider and identifies live replies. If a request fails, the reply is labeled **Local fallback** and the next question retries the provider.
+
 ![The Mentor open beside a lesson](images/mentor-overview.png)
 
 *The Mentor open beside a lesson.*

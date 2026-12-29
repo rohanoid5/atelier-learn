@@ -17,6 +17,7 @@ import {
 } from "@atelier/ui-primitives";
 import { isEditableTarget } from "../../design-system";
 import {
+  formatActiveProviderLabel,
   getAiProviderAdapter,
   isDesktopRuntime,
   type MentorStance,
@@ -274,6 +275,21 @@ export function MentorSidebar({
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const asideRef = useRef<HTMLElement>(null);
   const desktopRuntime = isDesktopRuntime();
+  const [providerSummary, setProviderSummary] = useState("Checking AI provider…");
+  const [lastReplyStatus, setLastReplyStatus] = useState("");
+  useEffect(() => {
+    if (!mentorOpen || !desktopRuntime) return;
+    let cancelled = false;
+    setLastReplyStatus("");
+    getAiProviderAdapter().getStatus().then((status) => {
+      if (cancelled) return;
+      const label = formatActiveProviderLabel(status);
+      setProviderSummary(`Configured: ${label}. If unavailable, replies use local lesson data.`);
+    }, () => {
+      if (!cancelled) setProviderSummary("Provider status unavailable. Local lesson help is available.");
+    });
+    return () => { cancelled = true; };
+  }, [desktopRuntime, mentorOpen]);
 
   const threadKey = activeProject
     ? `project::${activeProject.id}`
@@ -396,8 +412,11 @@ export function MentorSidebar({
               projectMilestone: context.projectMilestone,
               learnerProfile: context.learnerProfile,
             });
+            setLastReplyStatus(`Live AI · ${response.providerLabel}`);
           } catch {
             response = answerNodeQuestionLocally(context, q, chosenStance);
+            setLastReplyStatus("AI provider did not respond. This reply uses local lesson data. The next request will retry.");
+            response.providerLabel = `Local fallback · ${response.providerLabel}`;
           }
         } else {
           response = answerNodeQuestionLocally(context, q, chosenStance);
@@ -548,6 +567,10 @@ export function MentorSidebar({
             </button>
           </div>
         </header>
+
+        <div className="al-mentor__stance-hint" role="status">
+          {desktopRuntime ? lastReplyStatus || providerSummary : "Local Mentor · Works offline using lesson content and practice results. No live AI."}
+        </div>
 
         {/* 4 Pedagogical Stances */}
         <div className="al-mentor__stances" role="group" aria-label="Mentor stance">

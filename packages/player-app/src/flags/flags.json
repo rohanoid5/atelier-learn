@@ -1,4 +1,31 @@
 {
+  "evidence-mastery": {
+    "description": "Separate lesson completion from assessment, calibration and delayed recall evidence.",
+    "kind": "release",
+    "variants": ["off", "on"],
+    "defaults": { "dev": "on", "beta": "off", "stable": "off" },
+    "labs": false,
+    "addedIn": "0.2.0",
+    "removeBy": "0.5.0"
+  },
+  "offline-python": {
+    "description": "Allow learners to download the pinned Python runtime for offline exercises.",
+    "kind": "release",
+    "variants": ["off", "on"],
+    "defaults": { "dev": "on", "beta": "off", "stable": "off" },
+    "labs": false,
+    "addedIn": "0.2.0",
+    "removeBy": "0.5.0"
+  },
+  "daily-sessions": {
+    "description": "Plan lessons within today's budget and resume the last reading position and paused timer on this device.",
+    "kind": "release",
+    "variants": ["off", "on"],
+    "defaults": { "dev": "on", "beta": "off", "stable": "off" },
+    "labs": false,
+    "addedIn": "0.2.0",
+    "removeBy": "0.5.0"
+  },
   "onboarding": {
     "description": "First-run setup page at /welcome, plus its links in the Library and Settings.",
     "kind": "release",

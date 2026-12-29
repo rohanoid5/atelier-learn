@@ -69,6 +69,8 @@ function saveCustomPositions(
 
 function formatMasteryLabel(status?: string): string {
   switch (status) {
+    case "completed":
+      return "Completed";
     case "mastered":
       return "Mastered";
     case "pre-mastered":

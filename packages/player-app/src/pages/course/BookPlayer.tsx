@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import type { BookBlueprint, BookChapter } from "@atelier/schema";
 import { useDesignSystem } from "../../design-system";
+import { getFlag } from "../../flags";
+import { readBookmark } from "../../runtime/studySession";
 import { chapterCommandFor } from "../../intake/request";
 import {
   EditorialLayout,
@@ -74,6 +76,13 @@ function readRoute(book: BookBlueprint, state: PersistedCourseState): BookRoute 
       overview,
       projectsHub,
     };
+  }
+  if (!overview && !projectsHub && getFlag("daily-sessions") === "on") {
+    const saved = readBookmark(book.request.slug);
+    if (saved && book.chapters.some((c) => c.status === "ready" &&
+      c.lessonOutlines.some((lesson) => lessonKey(c.id, lesson.id) === saved.nodeId))) {
+      return { key: saved.nodeId, overview: false, projectsHub: false };
+    }
   }
   // A learner who has not started sees the whole map first in Spatial Studio.
   return {
@@ -357,7 +366,8 @@ function BookShell({
     const target = mapOpen ? chapters.find((c) => c.id === id) : undefined;
     if (target) {
       const unfinished = target.lessons.find(
-        (l) => l.masteryStatus !== "mastered" && l.masteryStatus !== "pre-mastered",
+        (l) => l.masteryStatus !== "mastered" && l.masteryStatus !== "pre-mastered" &&
+          l.masteryStatus !== "completed",
       );
       openKey((unfinished ?? target.lessons[0]!).key);
     } else if (projectIdFromKey(id)) {

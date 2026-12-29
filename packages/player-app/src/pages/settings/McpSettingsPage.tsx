@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { useFlag } from "../../flags";
+import { OfflinePython } from "../course/OfflinePython";
 import { updateOnboarding } from "../../onboarding/onboardingState";
 import { formatRouteHref } from "../../platform";
 import {
@@ -66,7 +67,8 @@ export function McpSettingsPage({
   const storage = getStorageAdapter();
   const compiler = getCompilerAdapter();
   const desktop = isDesktopRuntime();
-  const [drawerOpen, setDrawerOpen] = useState(initialOpenProviderDrawer);
+  const [drawerOpen, setDrawerOpen] = useState(desktop && initialOpenProviderDrawer);
+  const [providerUnavailable, setProviderUnavailable] = useState(false);
   const [providerStatus, setProviderStatus] =
     useState<ProviderStatusResponse | null>(null);
 
@@ -101,7 +103,7 @@ export function McpSettingsPage({
       .then((res) => {
         if (!cancelled) setProviderStatus(res);
       })
-      .catch(() => undefined);
+      .catch(() => { if (!cancelled) setProviderUnavailable(true); });
     void refreshMcpServers();
     return () => {
       cancelled = true;
@@ -146,7 +148,8 @@ export function McpSettingsPage({
     providerStatus?.desktopOnly ? null : providerStatus?.settings.authMode,
     useFlag("mcp-sources"),
   );
-  const activeProviderSummary = formatActiveProviderLabel(providerStatus);
+  const activeProviderSummary = providerUnavailable && !providerStatus
+    ? "Unavailable" : formatActiveProviderLabel(providerStatus);
 
   return (
     <main className="al-home" aria-labelledby="settings-title">
@@ -241,7 +244,8 @@ export function McpSettingsPage({
             <code>pnpm tauri:dev</code>.
           </p>
         ) : null}
-        <div className="al-intake-actions">
+        {providerUnavailable && !providerStatus && <p role="alert">Could not check AI provider status.</p>}
+        {desktop && <div className="al-intake-actions">
           <button
             type="button"
             className="al-intake-btn"
@@ -250,7 +254,7 @@ export function McpSettingsPage({
           >
             Configure AI Provider
           </button>
-        </div>
+        </div>}
       </section>
 
       <section className="al-intake__section" aria-label="Runtime diagnostics">
@@ -275,6 +279,7 @@ export function McpSettingsPage({
             <dd>{compiler.mode}</dd>
           </div>
         </dl>
+        <OfflinePython />
       </section>
 
       <section

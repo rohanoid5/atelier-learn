@@ -5,6 +5,7 @@ export const REVIEW_INTERVALS_DAYS = [3, 7, 21] as const;
 export type ReviewOutcome = "pass" | "reinforce";
 
 export interface SpacedReviewHistoryEntry {
+  verified?: boolean;
   at: string;
   outcome: ReviewOutcome;
   intervalDays: number;
@@ -262,11 +263,16 @@ export function completeNodeReview(
   item: SpacedReviewItem,
   outcome: ReviewOutcome,
   nowIso: string = new Date().toISOString(),
+  checked = false,
 ): SpacedReviewItem {
   const recordedInterval = item.intervalDays ?? REVIEW_INTERVALS_DAYS[0];
   const nextHistory: SpacedReviewHistoryEntry[] = [
     ...item.history,
-    { at: nowIso, outcome, intervalDays: recordedInterval },
+    {
+      at: nowIso, outcome, intervalDays: recordedInterval,
+      ...(checked && outcome === "pass" && isReviewDue(item, Date.parse(nowIso))
+        ? { verified: true } : {}),
+    },
   ];
 
   if (outcome === "reinforce") {

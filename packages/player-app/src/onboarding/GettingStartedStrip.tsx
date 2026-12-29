@@ -1,7 +1,7 @@
 import { useFlag } from "../flags";
 import {
   isOnboardingComplete,
-  REQUIRED_STEPS,
+  requiredSteps,
   updateOnboarding,
   useOnboarding,
 } from "./onboardingState";
@@ -12,7 +12,8 @@ export function GettingStartedStrip({ navigate }: { navigate: (path: string) => 
   const onboarding = useOnboarding();
   if (!enabled || onboarding.dismissedAt || isOnboardingComplete(onboarding)) return null;
 
-  const done = REQUIRED_STEPS.filter((id) => onboarding.completedSteps.includes(id)).length;
+  const required = requiredSteps();
+  const done = required.filter((id) => onboarding.completedSteps.includes(id)).length;
   const next = onboardingSteps().find(
     (step) => !step.optional && !onboarding.completedSteps.includes(step.id),
   );
@@ -22,7 +23,7 @@ export function GettingStartedStrip({ navigate }: { navigate: (path: string) => 
       <p>
         <strong>Getting started</strong>
         <span className="al-setup-strip__count">
-          {done} of {REQUIRED_STEPS.length} done
+          {done} of {required.length} done
         </span>
         {next ? <span>Next: {next.title.toLowerCase().replace(/\bai\b/, "AI")}</span> : null}
       </p>

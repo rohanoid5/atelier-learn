@@ -1,12 +1,12 @@
 import type { FaultAssertionResult } from "@atelier/ui-primitives";
+import { getFlag } from "../../flags";
+import { pythonBase } from "./pythonCache";
 import type {
   PyEvalTestRequest,
   PyodideWorkerRequest,
   PyodideWorkerResponse,
 } from "./pyodideWorker";
 
-const DEFAULT_PYODIDE_INDEX_URL =
-  "https://cdn.jsdelivr.net/pyodide/v0.27.5/full/";
 const PYODIDE_COLD_LOAD_TIMEOUT_MS = 30_000;
 const PYODIDE_EXEC_TIMEOUT_MS = 5_000;
 
@@ -21,15 +21,6 @@ let workerInstance: Worker | null = null;
 let workerLoaded = false;
 let nextRequestId = 1;
 let pendingQueue: Promise<unknown> = Promise.resolve();
-
-function resolvePyodideIndexURL(): string {
-  const envUrl = (
-    import.meta as ImportMeta & { env?: Record<string, string | undefined> }
-  ).env?.VITE_PYODIDE_INDEX_URL;
-  return envUrl && envUrl.trim().length > 0
-    ? envUrl.trim()
-    : DEFAULT_PYODIDE_INDEX_URL;
-}
 
 function terminateWorker(): void {
   if (workerInstance) {
@@ -56,23 +47,12 @@ function runOnWorker(
   execTimeoutMs: number,
 ): Promise<FaultAssertionResult[]> {
   if (typeof Worker === "undefined") {
-    return Promise.resolve(
-      tests.map((t) => ({
-        id: t.id,
-        label: t.label,
-        passed: false,
-        message:
-          "Web Workers are unavailable in this environment; Python Pyodide execution requires a browser worker.",
-        durationMs: 0.1,
-      })),
-    );
+    return Promise.reject(new Error("Python requires a browser with Web Worker support."));
   }
 
   const worker = ensureWorker();
   const requestId = nextRequestId++;
-  const indexURL = resolvePyodideIndexURL();
-
-  return new Promise<FaultAssertionResult[]>((resolve) => {
+  return new Promise<FaultAssertionResult[]>((resolve, reject) => {
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -92,17 +72,9 @@ function runOnWorker(
         terminateWorker();
         const message =
           phase === "load"
-            ? `Timed out after ${ms}ms while loading Pyodide Python runtime from ${indexURL}.`
+            ? "Python took too long to load. Check your connection or offline download and retry."
             : `Python execution timed out after ${ms}ms (worker terminated). Check for infinite loops.`;
-        resolve(
-          tests.map((t) => ({
-            id: t.id,
-            label: t.label,
-            passed: false,
-            message,
-            durationMs: ms,
-          })),
-        );
+        reject(new Error(message));
       }, ms);
     };
 
@@ -120,17 +92,9 @@ function runOnWorker(
       settled = true;
       cleanup();
 
-      if (msg.type === "load-error") {
+      if (msg.type === "runtime-error") {
         terminateWorker();
-        resolve(
-          tests.map((t) => ({
-            id: t.id,
-            label: t.label,
-            passed: false,
-            message: msg.error,
-            durationMs: 0.1,
-          })),
-        );
+        reject(new Error(msg.error));
         return;
       }
 
@@ -143,15 +107,7 @@ function runOnWorker(
       cleanup();
       terminateWorker();
       const detail = event.message || "Python worker crashed.";
-      resolve(
-        tests.map((t) => ({
-          id: t.id,
-          label: t.label,
-          passed: false,
-          message: detail,
-          durationMs: 0.1,
-        })),
-      );
+      reject(new Error(detail));
     };
 
     worker.addEventListener("message", handleMessage);
@@ -164,7 +120,8 @@ function runOnWorker(
 
     const payload: PyodideWorkerRequest = {
       requestId,
-      indexURL,
+      indexURL: pythonBase,
+      useCache: getFlag("offline-python") === "on",
       code,
       tests,
     };

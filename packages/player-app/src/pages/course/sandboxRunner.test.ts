@@ -118,6 +118,20 @@ describe("Python Pyodide & ExerciseSet assertions", () => {
     setPyodideExecutorForTests(null);
   });
 
+  it("reports unavailable or incomplete Python execution without fabricating test failures", async () => {
+    const run = () => evaluateExerciseAssertions("python-pyodide", "x = 1", "", [
+      { kind: "py-eval", id: "one", label: "one", testCode: "assert x == 1" },
+    ]);
+    vi.stubGlobal("Worker", undefined);
+    try {
+      await expect(run()).rejects.toThrow(/Web Worker/);
+      setPyodideExecutorForTests(async () => []);
+      await expect(run()).rejects.toThrow(/incomplete test results/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("batches py-eval assertions in order, mixes with code-pattern, and ignores apostrophes inside Python # comments", async () => {
     const mockExecutor = vi.fn<PyodideExecutor>(async (_code, tests) =>
       tests.map((t) => ({

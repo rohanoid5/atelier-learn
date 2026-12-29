@@ -1,4 +1,5 @@
 import { getFlag } from "../flags";
+import { isDesktopRuntime } from "../platform/runtime";
 import type { OnboardingStepId } from "./onboardingState";
 
 export interface OnboardingStep {
@@ -35,6 +36,7 @@ const ALL_STEPS: readonly OnboardingStep[] = [
 /** The sources step only appears when compiles in this build can use MCP servers. */
 export function onboardingSteps(): OnboardingStep[] {
   return ALL_STEPS.filter(
-    (step) => step.id !== "sources" || getFlag("mcp-sources") !== "off",
+    (step) => (step.id !== "provider" || isDesktopRuntime()) &&
+      (step.id !== "sources" || getFlag("mcp-sources") !== "off"),
   );
 }

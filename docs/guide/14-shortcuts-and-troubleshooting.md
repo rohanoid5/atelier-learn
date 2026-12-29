@@ -80,10 +80,10 @@ Progress belongs to one browser on one machine, and the desktop app has its own.
 Chats are not kept after a reload. Save practice to the lesson, and put things worth keeping in Memory.
 
 **A lesson will not turn "mastered".**
-Look for a recall question without a green answer, one unsolved exercise, or an unticked rubric box. Or press **Mark node mastered**.
+Look for a missed recall question, an unsolved exercise, a non-recommended design decision or an unticked rubric box. In evidence mode **Mark complete** advances the plan without awarding mastery.
 
 **A Python exercise fails to load.**
-The first run downloads Python from the internet. Check your connection. Behind a company firewall, someone can host it and set `VITE_PYODIDE_INDEX_URL`.
+Check your connection and retry. **Run not scored** means the runtime failed, not your solution. When offline Python is enabled, download it in Settings before disconnecting. If the download is damaged, remove and download it again. Behind a company firewall, someone can host it and set `VITE_PYODIDE_INDEX_URL`.
 
 **"Refusing to bind a system root directory".**
 Choose a normal folder for your project, not `/`, `/etc` and so on.
