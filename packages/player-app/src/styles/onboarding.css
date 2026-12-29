@@ -144,6 +144,31 @@
   margin: 0;
 }
 
+.al-first-lesson {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.85rem;
+}
+
+.al-first-lesson .al-sim-frame {
+  margin: 0;
+}
+
+.al-welcome__tour {
+  border-top: 1px solid var(--border-hairline);
+  padding-top: 0.75rem;
+}
+
+.al-welcome__tour summary {
+  cursor: pointer;
+  color: var(--ink-secondary);
+  font-size: 0.88rem;
+}
+
+.al-welcome__tour[open] > * + * {
+  margin-top: 0.85rem;
+}
+
 .al-welcome__ok {
   color: var(--status-pass);
   font-weight: 500;
@@ -360,6 +385,19 @@
 }
 
 @media (max-width: 760px) {
+  .al-welcome[data-learner-first="true"] .al-welcome__panel {
+    grid-row: 1;
+  }
+
+  .al-welcome[data-learner-first="true"] .al-welcome__steps ol {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .al-welcome[data-learner-first="true"] .al-welcome__step-summary {
+    display: none;
+  }
+
   .al-welcome {
     padding: 1.5rem 1rem 4rem;
   }

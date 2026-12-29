@@ -1,4 +1,5 @@
 import React from "react";
+import { useFlag } from "../flags";
 import { formatRouteHref } from "../platform";
 import { formatDuration, planSession, readClock, saveSession, type TrackNode } from "../runtime/studySession";
 import { useLocalDay } from "../runtime/useLocalDay";
@@ -14,6 +15,7 @@ export function DailySessionCard(props: {
 }) {
   const { slug, courseTitle, budget, pending, activeId, isContinuation, navigate } = props;
   const day = useLocalDay();
+  const learnerFirst = useFlag("first-five-minutes") === "on";
   const [saved, setSaved] = React.useState(() => readClock(slug, budget));
   const [error, setError] = React.useState(false);
   const clock = saved.day === day ? saved : readClock(slug, budget, day);
@@ -27,7 +29,7 @@ export function DailySessionCard(props: {
     <section className="al-home-upnext" aria-label="Up next study session" data-testid="home-up-next">
       <div className="al-home-upnext__main">
         <span className="al-intake__kicker">
-          {plan.duration ? `Today · ${plan.first.unitLabel}` : "Done for today"}
+          {plan.duration ? `${learnerFirst && isContinuation ? "Continue learning" : "Today"} · ${plan.first.unitLabel}` : "Done for today"}
         </span>
         <h2 className="al-home-upnext__title">{courseTitle}</h2>
         <p className="al-home-upnext__meta al-tabular">
@@ -71,7 +73,9 @@ export function DailySessionCard(props: {
         }}
       >
         {plan.duration
-          ? `${isContinuation ? "Continue" : "Start"} ${plan.first.unitLabel} (${formatDuration(plan.duration)})`
+          ? learnerFirst
+            ? `${isContinuation ? "Resume" : "Start"} session · ${formatDuration(plan.duration)}`
+            : `${isContinuation ? "Continue" : "Start"} ${plan.first.unitLabel} (${formatDuration(plan.duration)})`
           : "Keep studying"} →
       </a>
     </section>

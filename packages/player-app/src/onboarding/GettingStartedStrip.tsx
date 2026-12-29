@@ -9,6 +9,7 @@ import { onboardingSteps } from "./steps";
 
 export function GettingStartedStrip({ navigate }: { navigate: (path: string) => void }) {
   const enabled = useFlag("onboarding") === "on";
+  const learnerFirst = useFlag("first-five-minutes") === "on";
   const onboarding = useOnboarding();
   if (!enabled || onboarding.dismissedAt || isOnboardingComplete(onboarding)) return null;
 
@@ -17,15 +18,20 @@ export function GettingStartedStrip({ navigate }: { navigate: (path: string) => 
   const next = onboardingSteps().find(
     (step) => !step.optional && !onboarding.completedSteps.includes(step.id),
   );
+  const tryLesson = learnerFirst && next?.id === "look-around";
 
   return (
     <section className="al-setup-strip" aria-label="Getting started">
       <p>
-        <strong>Getting started</strong>
-        <span className="al-setup-strip__count">
-          {done} of {required.length} done
-        </span>
-        {next ? <span>Next: {next.title.toLowerCase().replace(/\bai\b/, "AI")}</span> : null}
+        <strong>{tryLesson ? "New to Atelier?" : "Getting started"}</strong>
+        {tryLesson ? <span>Try a one-minute lesson without setting up AI.</span> : (
+          <>
+            <span className="al-setup-strip__count">
+              {done} of {required.length} done
+            </span>
+            {next ? <span>Next: {next.title.toLowerCase().replace(/\bai\b/, "AI")}</span> : null}
+          </>
+        )}
       </p>
       <div className="al-intake-actions">
         <button
@@ -34,7 +40,7 @@ export function GettingStartedStrip({ navigate }: { navigate: (path: string) => 
           data-variant="secondary"
           onClick={() => navigate("/welcome")}
         >
-          Continue setup
+          {tryLesson ? "Try a lesson" : "Continue setup"}
         </button>
         <button
           type="button"

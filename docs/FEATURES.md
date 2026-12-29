@@ -7,6 +7,8 @@ This document is the complete capability catalog for Atelier Learn, organized by
 ## 01 · Course Intake & Time-Budgeted Curriculum Compilation
 
 - **Structured Course Intake Studio (`/new`):**
+  - With `first-five-minutes` enabled (development by default), the Library leads with the daily plan and due reviews. New Course opens a compact form with automatic goal-based learning weights and a suggested studio. **Advanced options** exposes the slug, prior knowledge, mode mixer, studio comparison, preview and Sprint request JSON. Normal navigation restores the local draft; **Reset form** starts over.
+  - When onboarding is also enabled, **Try a lesson** starts a prediction and retry-budget simulation before provider setup. It works without samples or a provider. The existing tour is available under **Explore the interface and shortcuts**.
   - Define **topic**, auto-generated **slug**, **outcome goal** (`conceptual-fluency`, `on-call-readiness`, `build-from-scratch`, `exam-mastery`), and **prior knowledge** (`novice`, `intermediate`, `senior-adjacent`).
   - Configure exact **time budgets** (`days` × `minutesPerDay`) with live total study time readouts.
   - Mix 6 pedagogical weights with automatic 100% normalization and 4 one-click presets (*On-Call Incident Ready*, *First-Principles Visual Deep Dive*, *Fast Senior Onboarding*, *Math & Stats Intuition*).

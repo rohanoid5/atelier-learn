@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import { useDesignSystem, type DesignLanguage } from "../design-system";
 import { clearDraft } from "../intake/request";
+import { useFlag } from "../flags";
 import { STUDIO_META } from "../intake/studios";
 import { formatRouteHref, getActiveProfile } from "../platform";
 import { isDebugPageEnabled } from "../platform/bootstrap";
@@ -90,6 +91,7 @@ export function DesignSystemSwitcher({
 
   const isLibraryActive = pathname === "/";
   const isNewActive = pathname === "/new";
+  const preserveDraft = useFlag("first-five-minutes") === "on";
   const isSettingsActive =
     pathname === "/settings" ||
     pathname === "/settings/mcp" ||
@@ -110,6 +112,7 @@ export function DesignSystemSwitcher({
           <a
             href={formatRouteHref("/")}
             className="al-brand"
+            aria-label="Atelier Learn"
             onClick={(e) => {
               e.preventDefault();
               navigate("/");
@@ -154,7 +157,7 @@ export function DesignSystemSwitcher({
               aria-current={isNewActive ? "page" : undefined}
               onClick={(e) => {
                 e.preventDefault();
-                clearDraft();
+                if (!preserveDraft) clearDraft();
                 navigate("/new");
               }}
             >

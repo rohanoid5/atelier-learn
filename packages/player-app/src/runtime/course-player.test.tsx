@@ -339,11 +339,38 @@ describe("Multi-Studio Course Runtime Player (/course/:slug)", () => {
     fireEvent.click(screen.getByRole("link", { name: /Courses/ }));
     const card = await screen.findByTestId("home-up-next");
     expect(card).toHaveTextContent("ISR Quorum & Leader Failover");
+    expect(screen.getByText("Library tools & statistics").closest("details")).not.toHaveAttribute("open");
     fireEvent.change(within(card).getByRole("combobox"), { target: { value: "10" } });
     expect(card).toHaveTextContent("10m · ISR Quorum & Leader Failover (continue next session)");
-    fireEvent.click(within(card).getByRole("link", { name: /Continue Day 2/ }));
+    fireEvent.click(within(card).getByRole("link", { name: /Resume session · 10m/ }));
     expect(await screen.findByTestId("session-timer")).toHaveTextContent("00:00 / 10m");
     expect(new URLSearchParams(window.location.search).get("node")).toBe("isr-quorum");
+  });
+
+  it("separates completed study plans from mastery and keeps upcoming reviews accessible", async () => {
+    initializeFlags("dev", EMPTY_FLAG_STATE);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      courses: [{ slug: "draft", topic: "Draft lesson", hasRequest: true, hasManifest: false }],
+    }))));
+    window.localStorage.setItem("atelier.course.runtime.v1.kafka-internals", JSON.stringify({
+      updatedAt: new Date().toISOString(),
+      mastery: {
+        "partitions-log": "mastered", "isr-quorum": "completed", "rebalance-protocol": "completed",
+      },
+      spacedReviews: { "partitions-log": scheduleNodeReview("partitions-log") },
+    }));
+    window.history.replaceState(null, "", "/");
+    render(<App />);
+    const reviews = await screen.findByTestId("home-review-queue");
+    expect(within(reviews).queryByRole("link")).not.toBeInTheDocument();
+    fireEvent.click(within(reviews).getByRole("button", { name: "Show all reviews" }));
+    expect(within(reviews).getByRole("link")).toHaveAttribute("href", "/course/kafka-internals?review=partitions-log");
+    fireEvent.click(await screen.findByRole("button", { name: "Completed" }));
+    expect(screen.getByTestId("studio-course-kafka-internals")).toHaveTextContent("01/03");
+    expect(screen.queryByTestId("studio-course-draft")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Drafts" }));
+    expect(screen.getByTestId("studio-course-draft")).toBeVisible();
+    expect(screen.queryByTestId("studio-course-kafka-internals")).not.toBeInTheDocument();
   });
 
   it("flushes a recent scroll on exit and restores it only for the matching lesson", async () => {

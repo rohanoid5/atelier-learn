@@ -1,4 +1,4 @@
-import { LearningModeId, type LearningMode } from "@atelier/schema";
+import { LearningModeId, type CourseRequest, type LearningMode } from "@atelier/schema";
 
 export type ModeWeights = Record<LearningMode, number>;
 
@@ -114,6 +114,19 @@ export const MODE_PRESETS: readonly ModePreset[] = [
 ];
 
 export const DEFAULT_WEIGHTS: ModeWeights = { ...MODE_PRESETS[1]!.weights };
+
+export function recommendedWeights(goal: CourseRequest["goal"]): ModeWeights {
+  switch (goal) {
+    case "conceptual-fluency":
+      return { ...DEFAULT_WEIGHTS };
+    case "on-call-readiness":
+      return { ...MODE_PRESETS.find((preset) => preset.id === "on-call")!.weights };
+    case "build-from-scratch":
+      return setModeWeight(DEFAULT_WEIGHTS, "real-world-practice", 45);
+    case "exam-mastery":
+      return setModeWeight(DEFAULT_WEIGHTS, "active-recall", 50);
+  }
+}
 
 function clampPct(value: number): number {
   if (!Number.isFinite(value)) return 0;

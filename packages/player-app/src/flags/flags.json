@@ -1,4 +1,13 @@
 {
+  "first-five-minutes": {
+    "description": "Put learning first in the Library, simplify course setup and offer an interactive first lesson.",
+    "kind": "release",
+    "variants": ["off", "on"],
+    "defaults": { "dev": "on", "beta": "off", "stable": "off" },
+    "labs": false,
+    "addedIn": "0.2.0",
+    "removeBy": "0.5.0"
+  },
   "evidence-mastery": {
     "description": "Separate lesson completion from assessment, calibration and delayed recall evidence.",
     "kind": "release",

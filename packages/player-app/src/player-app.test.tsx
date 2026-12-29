@@ -1,7 +1,9 @@
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
+import { EMPTY_FLAG_STATE, initializeFlags } from "./flags";
+import { loadDraft } from "./intake/request";
 import { setCourseRegistrySource } from "./runtime/courseRegistry";
 
 describe("@atelier/player-app", () => {
@@ -114,8 +116,60 @@ describe("@atelier/player-app", () => {
       setCourseRegistrySource({ manifests: {}, widgets: {} });
     });
     afterEach(() => {
+      cleanup();
       setCourseRegistrySource(null);
+      initializeFlags("stable", EMPTY_FLAG_STATE);
       vi.unstubAllGlobals();
+    });
+
+    it("restores a compact request and keeps explicit choices when the goal changes", async () => {
+      initializeFlags("dev", EMPTY_FLAG_STATE);
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ courses: [] }))));
+      window.history.replaceState(null, "", "/new");
+      render(<App />);
+      expect(screen.queryByRole("slider", { name: "Teach-Back weight" })).not.toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText("Topic"), { target: { value: "Stream recovery" } });
+      fireEvent.click(screen.getByRole("radio", { name: /On-call readiness/ }));
+      fireEvent.click(screen.getByText(/Repositories, files/));
+      const repo = screen.getByLabelText("GitHub repos");
+      fireEvent.change(repo, { target: { value: "https://github.com/example/service" } });
+      fireEvent.keyDown(repo, { key: "Enter" });
+      fireEvent.click(screen.getByRole("button", { name: "Advanced options" }));
+      expect(screen.getByRole("radio", { name: /Precision Instrument/ })).toHaveAttribute("aria-checked", "true");
+      fireEvent.change(screen.getByRole("slider", { name: "Teach-Back weight" }), { target: { value: "60" } });
+      fireEvent.click(screen.getByRole("radio", { name: /Spatial Studio/ }));
+      fireEvent.click(screen.getByRole("link", { name: "Library" }));
+      expect(await screen.findByRole("button", { name: "Resume draft" })).toBeVisible();
+      fireEvent.click(screen.getByRole("link", { name: "New Course" }));
+      expect(screen.getByLabelText("Topic")).toHaveValue("Stream recovery");
+      fireEvent.click(screen.getByRole("radio", { name: /Exam mastery/ }));
+      expect(loadDraft()).toMatchObject({
+        githubRepos: ["example/service"],
+        preferredStudio: "spatial",
+        weights: { "teach-back": 60 },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Reset form" }));
+      expect(screen.getByLabelText("Topic")).toHaveValue("");
+      expect(loadDraft().githubRepos).toEqual([]);
+    });
+
+    it("saves a valid compact request without opening the advanced panel", async () => {
+      initializeFlags("dev", EMPTY_FLAG_STATE);
+      const save = vi.fn(async (_url: string, _init?: RequestInit) =>
+        new Response(JSON.stringify({ path: "courses/raft/request.json" }), { status: 201 }));
+      vi.stubGlobal("fetch", save);
+      window.history.replaceState(null, "", "/new");
+      render(<App />);
+      fireEvent.change(screen.getByLabelText("Topic"), { target: { value: "Raft" } });
+      fireEvent.click(screen.getByRole("radio", { name: /On-call readiness/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Save request" }));
+      await screen.findByLabelText("Compile command");
+      const body = JSON.parse(String(save.mock.calls.find(([url]) => url === "/api/save-request")?.[1]?.body));
+      expect(body).toMatchObject({
+        slug: "raft", topic: "Raft", goal: "on-call-readiness", preferredStudio: "instrument",
+        timeBudget: { days: 5, minutesPerDay: 45 },
+      });
+      expect(body).not.toHaveProperty("weightsEdited");
     });
 
     it("renders unified non-studio Atelier App Shell without workshop mode switcher on /, /new, and /settings", async () => {

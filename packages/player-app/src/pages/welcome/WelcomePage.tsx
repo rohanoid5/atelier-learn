@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useFlag } from "../../flags";
 import {
   isOnboardingComplete,
   updateOnboarding,
@@ -7,12 +8,14 @@ import {
 } from "../../onboarding/onboardingState";
 import { onboardingSteps } from "../../onboarding/steps";
 import { CreateStep } from "./CreateStep";
+import { FirstLesson } from "./FirstLesson";
 import { LookAroundStep } from "./LookAroundStep";
 import { ProviderStep } from "./ProviderStep";
 import { SourcesStep } from "./SourcesStep";
 
 export function WelcomePage({ navigate }: { navigate: (path: string) => void }) {
   const onboarding = useOnboarding();
+  const learnerFirst = useFlag("first-five-minutes") === "on";
   const steps = onboardingSteps();
   const isDone = (id: OnboardingStepId) => onboarding.completedSteps.includes(id);
   const [activeId, setActiveId] = useState<OnboardingStepId>(
@@ -30,7 +33,7 @@ export function WelcomePage({ navigate }: { navigate: (path: string) => void }) 
   };
 
   return (
-    <main className="al-welcome" aria-labelledby="welcome-title">
+    <main className="al-welcome" aria-labelledby="welcome-title" data-learner-first={learnerFirst}>
       <header className="al-intake__masthead">
         <h1 id="welcome-title" className="al-intake__title">
           {complete ? "You're all set" : "Welcome to Atelier"}
@@ -89,7 +92,15 @@ export function WelcomePage({ navigate }: { navigate: (path: string) => void }) 
           <h2 id="welcome-step-title">{active.title}</h2>
           {active.id === "provider" ? <ProviderStep onContinue={goNext} /> : null}
           {active.id === "sources" ? <SourcesStep onContinue={goNext} /> : null}
-          {active.id === "look-around" ? (
+          {active.id === "look-around" && learnerFirst ? (
+            <>
+              <FirstLesson onContinue={goNext} />
+              <details className="al-welcome__tour">
+                <summary>Explore the interface and shortcuts</summary>
+                <LookAroundStep navigate={navigate} onContinue={goNext} />
+              </details>
+            </>
+          ) : active.id === "look-around" ? (
             <LookAroundStep navigate={navigate} onContinue={goNext} />
           ) : null}
           {active.id === "create" ? (

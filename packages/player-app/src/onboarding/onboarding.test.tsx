@@ -12,7 +12,7 @@ import {
 import { initializeApp } from "../platform/bootstrap";
 import { scopedKey, setActiveProfile } from "../platform/profileScope";
 import { setPlatformOverridesForTest } from "../platform/runtime";
-import { initializeOnboarding } from "./onboardingState";
+import { initializeOnboarding, loadWebOnboarding } from "./onboardingState";
 
 const invoke = vi.hoisted(() => vi.fn());
 const catalogRows = vi.hoisted(() => ({ value: [] as unknown[] }));
@@ -124,12 +124,31 @@ describe("onboarding", () => {
     expect(scopedKey("atelier.mode")).toBe("sandbox:atelier.mode");
   });
 
-  it("offers browser learners a tour instead of a desktop-only connection step", async () => {
+  it("lets learners test a prediction and solve a retry budget without a provider or samples", async () => {
+    setPlatformOverridesForTest({ appTarget: "desktop", isTauri: false });
+    initializeFlags("dev", { overrides: { "debug-hide-samples": "on" }, labs: [] });
+    window.history.replaceState(null, "", "/welcome");
+    render(<App />);
+    expect(screen.queryByRole("slider", { name: /Retries/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "300 ms" }));
+    expect(screen.getByText(/three equal waits/)).toBeVisible();
+    const slider = screen.getByRole("slider", { name: /Retries/ });
+    fireEvent.change(slider, { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Check my answer" }));
+    expect(screen.getByText(/over budget/)).toBeVisible();
+    expect(loadWebOnboarding()?.completedSteps ?? []).not.toContain("look-around");
+    fireEvent.change(slider, { target: { value: "4" } });
+    fireEvent.click(screen.getByRole("button", { name: "Check my answer" }));
+    expect(screen.getByText(/Four retries fit/)).toBeVisible();
+    expect(loadWebOnboarding()?.completedSteps).toContain("look-around");
+  });
+
+  it("offers browser learners a lesson instead of a desktop-only connection step", async () => {
     setPlatformOverridesForTest({ appTarget: "desktop", isTauri: false });
     initializeFlags("dev", EMPTY_FLAG_STATE);
     window.history.replaceState(null, "", "/welcome");
     render(<App />);
-    expect(await screen.findByRole("heading", { name: "Look around" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Try a lesson" })).toBeVisible();
     expect(screen.queryByText("Connect an AI provider")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Create your first course/ }));
     expect(screen.getByText(/your coding agent to compile/)).toBeVisible();

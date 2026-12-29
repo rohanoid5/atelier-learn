@@ -35,8 +35,13 @@ const ALL_STEPS: readonly OnboardingStep[] = [
 
 /** The sources step only appears when compiles in this build can use MCP servers. */
 export function onboardingSteps(): OnboardingStep[] {
-  return ALL_STEPS.filter(
+  const steps = ALL_STEPS.filter(
     (step) => (step.id !== "provider" || isDesktopRuntime()) &&
       (step.id !== "sources" || getFlag("mcp-sources") !== "off"),
   );
+  if (getFlag("first-five-minutes") !== "on") return steps;
+  return [
+    { id: "look-around", title: "Try a lesson", summary: "Predict, experiment and solve a retry problem. No AI setup needed." },
+    ...steps.filter((step) => step.id !== "look-around"),
+  ];
 }

@@ -14,6 +14,8 @@ pnpm dev
 
 Open <http://localhost:5173>. The repo comes with two sprints and two books that are ready to study.
 
+In development builds, choose **Try a lesson** in the Library to predict how long retries take, then use the slider to fit them into a time budget. No AI account or sample courses are needed. **Explore the interface and shortcuts** opens the optional tour.
+
 ## Run the desktop app
 
 ```bash

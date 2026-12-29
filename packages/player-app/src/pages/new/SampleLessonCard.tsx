@@ -47,7 +47,7 @@ const PLOT = { w: 320, h: 132, padL: 40, padR: 8, padT: 10, padB: 22 };
 const MAX_ATTEMPTS = 8;
 
 /** Log₂ y-axis: each doubling is one equal step, so capped early attempts stay legible. */
-function BackoffPlot({ baseDelayMs, maxRetries }: { baseDelayMs: number; maxRetries: number }) {
+export function BackoffPlot({ baseDelayMs, maxRetries }: { baseDelayMs: number; maxRetries: number }) {
   const innerW = PLOT.w - PLOT.padL - PLOT.padR;
   const innerH = PLOT.h - PLOT.padT - PLOT.padB;
   const slot = innerW / MAX_ATTEMPTS;
@@ -96,6 +96,10 @@ function BackoffPlot({ baseDelayMs, maxRetries }: { baseDelayMs: number; maxRetr
   );
 }
 
+export function totalBackoffMs(baseDelayMs: number, maxRetries: number) {
+  return baseDelayMs * (2 ** maxRetries - 1);
+}
+
 export interface SampleLessonCardProps {
   studio: DesignStudio;
   state: PreviewState;
@@ -108,10 +112,7 @@ export function SampleLessonCard({ studio, state, onChange, locked, onLock }: Sa
   const ranked = useMemo(() => rankModes(state.weights), [state.weights]);
   const sequence = ranked.filter((m) => state.weights[m] > 0).slice(0, 4);
   const showPretest = state.weights["active-recall"] >= 15;
-  const totalWaitMs = Array.from({ length: state.maxRetries }, (_, i) => state.baseDelayMs * 2 ** i).reduce(
-    (a, b) => a + b,
-    0,
-  );
+  const totalWaitMs = totalBackoffMs(state.baseDelayMs, state.maxRetries);
   const topic = state.topic.trim() || "Your topic";
 
   return (
@@ -157,6 +158,7 @@ export function SampleLessonCard({ studio, state, onChange, locked, onLock }: Sa
       </p>
 
       <SimulationFrame
+        breakout={false}
         title="Backoff schedule"
         subtitle="delay per attempt (ms, log₂ scale)"
         readout={

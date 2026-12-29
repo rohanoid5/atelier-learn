@@ -6,7 +6,7 @@ import {
   type CourseRequest,
   type DesignStudio,
 } from "@atelier/schema";
-import { normalizeWeights, sumWeights, type ModeWeights, DEFAULT_WEIGHTS } from "./modes";
+import { normalizeWeights, sumWeights, type ModeWeights, DEFAULT_WEIGHTS, weightsEqual } from "./modes";
 import { scopedKey } from "../platform/profileScope";
 import { slugify } from "./slug";
 
@@ -44,6 +44,7 @@ export interface IntakeDraft {
   days: number;
   minutesPerDay: number;
   weights: ModeWeights;
+  weightsEdited?: boolean;
   useWebSearch: boolean;
   useContext7: boolean;
   confluenceSpaces: string[];
@@ -132,6 +133,7 @@ export function draftFromCourseRequest(req: CourseRequest): IntakeDraft {
     topic: req.topic,
     slug: req.slug,
     slugEdited: true,
+    weightsEdited: true,
     goal: req.goal,
     priorKnowledge: req.priorKnowledge,
     days: req.timeBudget.days,
@@ -204,21 +206,25 @@ export function loadDraft(): IntakeDraft {
     const raw = window.localStorage.getItem(scopedKey(DRAFT_STORAGE_KEY));
     if (!raw) return EMPTY_DRAFT;
     const parsed = JSON.parse(raw) as Partial<IntakeDraft>;
+    const weights = { ...EMPTY_DRAFT.weights, ...upgradeModeWeights(parsed.weights) };
     return {
       ...EMPTY_DRAFT,
       ...parsed,
-      weights: { ...EMPTY_DRAFT.weights, ...upgradeModeWeights(parsed.weights) },
+      weights,
+      weightsEdited: parsed.weightsEdited ?? !weightsEqual(weights, DEFAULT_WEIGHTS),
     };
   } catch {
     return EMPTY_DRAFT;
   }
 }
 
-export function saveDraft(draft: IntakeDraft): void {
+export function saveDraft(draft: IntakeDraft): boolean {
   try {
     window.localStorage.setItem(scopedKey(DRAFT_STORAGE_KEY), JSON.stringify(draft));
-  } catch {
-    // Storage unavailable
+    return true;
+  } catch (error) {
+    console.warn("Could not save course draft", error);
+    return false;
   }
 }
 

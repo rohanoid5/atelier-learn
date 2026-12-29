@@ -2,6 +2,10 @@
 
 The Library lists everything you have and tells you what to do next.
 
+With the new Library enabled (the development default), start or resume today's session at the top. Due reviews come next; **Show all reviews** includes future checks. **Your courses** lists recently studied courses first. Filter by **In progress**, **Completed** or **Drafts**. A completed plan can include manually finished lessons, so its mastery score may still be below 100%.
+
+Use **Library tools & statistics** for progress backup and restore, compiler settings, and desktop import and export. **Resume draft** reopens the course form you were editing. The screenshots below show the original Library.
+
 ![The Library page (the home page) on a fresh install](images/home-overview.png)
 
 *The Library page (the home page) on a fresh install.*

@@ -2,18 +2,22 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ParameterBar, ScrubbableNumber } from "@atelier/ui-primitives";
 import type { CourseFormat, DesignStudio, LearningMode } from "@atelier/schema";
 import { useDesignSystem } from "../../design-system";
+import { useFlag } from "../../flags";
+import { updateCurrentSearchParams } from "../../platform/router";
 import {
   MODE_IDS,
   MODE_META,
   MODE_PRESETS,
   matchPreset,
   rankModes,
+  recommendedWeights,
   setModeWeight,
   sumWeights,
 } from "../../intake/modes";
 import {
   BUDGET_LIMITS,
   DEFAULT_LOCAL_PATH,
+  EMPTY_DRAFT,
   GOAL_OPTIONS,
   PRIOR_OPTIONS,
   buildCourseRequest,
@@ -154,22 +158,41 @@ function Toggle({
   );
 }
 
+function SourceOptions({ compact, count, children }: {
+  compact: boolean;
+  count: number;
+  children: React.ReactNode;
+}) {
+  if (!compact) return <>{children}</>;
+  return (
+    <details className="al-source-options">
+      <summary className="al-tabular">
+        Repositories, files, docs &amp; tickets{count ? ` · ${count} selected` : ""}
+      </summary>
+      <div className="al-intake__section">{children}</div>
+    </details>
+  );
+}
+
 export function NewCoursePage({ navigate }: { navigate: (path: string) => void }) {
   const { mode } = useDesignSystem();
+  const compact = useFlag("first-five-minutes") === "on";
+  const [advanced, setAdvanced] = useState(false);
+  const [draftSaved, setDraftSaved] = useState<boolean | null>(null);
   const [draft, setDraft] = useState<IntakeDraft>(() => {
     const resumeSlug = getCurrentSearchParams().get("resume");
+    const saved = loadDraft();
     if (resumeSlug) {
+      if (compact && saved.slug === resumeSlug) return saved;
       const existingJob = getCompileJob(resumeSlug);
       if (existingJob) {
         return draftFromCourseRequest(existingJob.request);
       }
     }
-    return loadDraft();
+    return saved;
   });
   const [preview, setPreview] = useState<PreviewState>(initialPreviewState);
-  const [compare, setCompare] = useState<DesignStudio[]>(() => [
-    draft.preferredStudio ?? "editorial",
-  ]);
+  const [compare, setCompare] = useState<DesignStudio[]>(() => [draft.preferredStudio]);
   const [save, setSave] = useState<SaveState>({ status: "idle" });
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [touched, setTouched] = useState(false);
@@ -203,13 +226,18 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
     setSave((s) => (s.status === "saving" ? s : { status: "idle" }));
   }, []);
 
-  useEffect(() => saveDraft(draft), [draft]);
+  useEffect(() => {
+    setDraftSaved(saveDraft(draft));
+  }, [draft]);
 
   const recommendation = useMemo(
     () => recommendStudio(draft.weights, draft),
     [draft.weights, draft.githubRepos, draft.confluenceSpaces],
   );
   const studio: DesignStudio = draft.studioTouched ? draft.preferredStudio : recommendation.studio;
+  useEffect(() => {
+    if (compact) setCompare((prev) => prev.length === 1 ? [studio] : prev);
+  }, [compact, studio]);
   const request = useMemo(
     () => buildCourseRequest({ ...draft, preferredStudio: studio }),
     [draft, studio],
@@ -407,9 +435,67 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
     touched || path === "modeWeights" ? validation.issues.find((i) => i.path === path) : undefined;
   const topicIssue = draft.topic.length > 0 ? validation.issues.find((i) => i.path === "topic") : issueFor("topic");
   const slugIssue = draft.slug.length > 0 ? validation.issues.find((i) => i.path === "slug") : issueFor("slug");
+  const extraSourceCount = draft.githubRepos.length + draft.slackChannels.length +
+    draft.jiraProjects.length + draft.confluenceSpaces.length + draft.localPaths.length;
+  const changeWeights = (weights: IntakeDraft["weights"]) => update({ weights, weightsEdited: true });
+  const reset = () => {
+    if (activeJob && activeJob.status !== "running") dismissCompileJob(activeJob.slug);
+    updateCurrentSearchParams((params) => params.delete("resume"));
+    clearDraft();
+    setDraft(EMPTY_DRAFT);
+    setCompare(["editorial"]);
+    setUploadStatus(null);
+    setTouched(false);
+    setSave({ status: "idle" });
+    setAdvanced(false);
+  };
+  const formatPicker = (
+    <Segmented
+      label="Format"
+      options={FORMAT_OPTIONS}
+      value={draft.format}
+      onChange={(format) => {
+        setDraft((d) => withFormat(d, format));
+        setSave({ status: "idle" });
+      }}
+    />
+  );
+  const priorPicker = (
+    <Segmented
+      label="Prior knowledge"
+      options={PRIOR_OPTIONS}
+      value={draft.priorKnowledge}
+      onChange={(priorKnowledge) => update({ priorKnowledge })}
+    />
+  );
+  const slugField = (
+    <div className="al-intake-field">
+      <label className="al-intake-label" htmlFor="intake-slug">Slug</label>
+      <div className="al-intake-slug">
+        <span className="al-intake-slug__prefix">courses/</span>
+        <input
+          id="intake-slug"
+          className="al-intake-input al-intake-input--mono"
+          value={draft.slug}
+          aria-invalid={slugIssue ? true : undefined}
+          onChange={(e) => update({ slug: slugify(e.target.value), slugEdited: true })}
+        />
+        <span className="al-intake-slug__prefix">/request.json</span>
+        {draft.slugEdited && (
+          <button type="button" className="al-intake-btn" data-variant="ghost"
+            onClick={() => update({ slug: slugify(draft.topic), slugEdited: false })}>
+            Auto
+          </button>
+        )}
+      </div>
+      {slugIssue && <p className="al-intake-hint" data-tone="fail">
+        Slug must be lowercase letters, digits and dashes.
+      </p>}
+    </div>
+  );
 
   return (
-    <div className="al-intake">
+    <div className="al-intake" data-compact={compact}>
       <nav className="al-intake__rail" aria-label="Intake steps">
         <a
           href={formatRouteHref("/")}
@@ -421,7 +507,7 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
         >
           ← Courses
         </a>
-        <ol className="al-intake__steps">
+        {!compact && <ol className="al-intake__steps">
           {STEPS.map((step, i) => (
             <li key={step.id}>
               <a href={`#${step.id}`} className="al-intake__step">
@@ -432,7 +518,7 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
               </a>
             </li>
           ))}
-        </ol>
+        </ol>}
         <dl className="al-intake__summary">
           <div>
             <dt>Budget</dt>
@@ -477,31 +563,35 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
 
       <main className="al-intake__main">
         <header className="al-intake__masthead">
-          <span className="al-intake__kicker">New study studio</span>
-          <h1 className="al-intake__title">Compile a course request</h1>
-          <p className="al-intake__lede">
-            Describe what you need to learn and how. This writes{" "}
-            <code>courses/&lt;slug&gt;/request.json</code>
-            {isBook ? " and an editable book.json syllabus" : ""} for the Curriculum Compiler — nothing
-            is fetched from your sources until you run it.
-          </p>
+          {compact ? (
+            <>
+              <h1 className="al-intake__title">What do you want to learn?</h1>
+              {draftSaved !== null && <p className="al-intake-hint" role={draftSaved ? "status" : "alert"} data-tone={draftSaved ? undefined : "fail"}>
+                {draftSaved ? `${draft.topic ? "Draft saved on this device. " : ""}Sources are read only when you compile.`
+                  : "Draft not saved. Check device storage before leaving."}
+              </p>}
+            </>
+          ) : (
+            <>
+              <span className="al-intake__kicker">New study studio</span>
+              <h1 className="al-intake__title">Compile a course request</h1>
+              <p className="al-intake__lede">
+                Describe what you need to learn and how. This writes{" "}
+                <code>courses/&lt;slug&gt;/request.json</code>
+                {isBook ? " and an editable book.json syllabus" : ""} for the Curriculum Compiler — nothing
+                is fetched from your sources until you run it.
+              </p>
+            </>
+          )}
         </header>
 
         {/* 1 — Scope */}
         <section id="intake-scope" className="al-intake__section" aria-labelledby="intake-scope-h">
-          <h2 id="intake-scope-h" className="al-intake__h2">
+          <h2 id="intake-scope-h" className={compact ? "al-visually-hidden" : "al-intake__h2"}>
             <span className="al-intake__h2-idx">01</span> Topic, time budget & source scope
           </h2>
 
-          <Segmented
-            label="Format"
-            options={FORMAT_OPTIONS}
-            value={draft.format}
-            onChange={(format) => {
-              setDraft((d) => withFormat(d, format));
-              setSave({ status: "idle" });
-            }}
-          />
+          {!compact && formatPicker}
 
           <div className="al-intake-field">
             <label className="al-intake-label" htmlFor="intake-topic">
@@ -513,7 +603,11 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
               value={draft.topic}
               placeholder="e.g. Kafka consumer group rebalancing"
               aria-invalid={topicIssue ? true : undefined}
-              onChange={(e) => setDraft((d) => withTopic(d, e.target.value))}
+              onChange={(e) => {
+                const topic = e.target.value;
+                setDraft((d) => withTopic(d, topic));
+                setSave({ status: "idle" });
+              }}
             />
             {topicIssue ? (
               <p className="al-intake-hint" data-tone="fail">
@@ -522,45 +616,19 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
             ) : null}
           </div>
 
-          <div className="al-intake-field">
-            <label className="al-intake-label" htmlFor="intake-slug">
-              Slug
-            </label>
-            <div className="al-intake-slug">
-              <span className="al-intake-slug__prefix">courses/</span>
-              <input
-                id="intake-slug"
-                className="al-intake-input al-intake-input--mono"
-                value={draft.slug}
-                aria-invalid={slugIssue ? true : undefined}
-                onChange={(e) => update({ slug: slugify(e.target.value), slugEdited: true })}
-              />
-              <span className="al-intake-slug__prefix">/request.json</span>
-              {draft.slugEdited ? (
-                <button
-                  type="button"
-                  className="al-intake-btn"
-                  data-variant="ghost"
-                  onClick={() => update({ slug: slugify(draft.topic), slugEdited: false })}
-                >
-                  Auto
-                </button>
-              ) : null}
-            </div>
-            {slugIssue ? (
-              <p className="al-intake-hint" data-tone="fail">
-                Slug must be lowercase letters, digits and dashes.
-              </p>
-            ) : null}
-          </div>
+          {(!compact || (!advanced && (draft.slugEdited || slugIssue))) && slugField}
 
-          <Segmented label="Outcome goal" options={GOAL_OPTIONS} value={draft.goal} onChange={(goal) => update({ goal })} />
           <Segmented
-            label="Prior knowledge"
-            options={PRIOR_OPTIONS}
-            value={draft.priorKnowledge}
-            onChange={(priorKnowledge) => update({ priorKnowledge })}
+            label="Outcome goal"
+            options={GOAL_OPTIONS}
+            value={draft.goal}
+            onChange={(goal) => {
+              if (compact && !draft.weightsEdited) update({ goal, weights: recommendedWeights(goal) });
+              else update({ goal });
+            }}
           />
+          {!compact && priorPicker}
+          {compact && formatPicker}
 
           <div className="al-intake-field">
             <span className="al-intake-label">Time budget</span>
@@ -595,10 +663,10 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
           </div>
 
           <fieldset className="al-intake-fieldset">
-            <legend className="al-intake-label">MCP source scope</legend>
-            <p className="al-intake-hint">
+            <legend className="al-intake-label">{compact ? "Sources" : "MCP source scope"}</legend>
+            {!compact && <p className="al-intake-hint">
               Retrieval is strictly read-only: the compiler never posts, edits or pushes to these sources.
-            </p>
+            </p>}
             <div className="al-intake-grid2">
               <Toggle
                 label="Web search"
@@ -613,6 +681,7 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
                 onChange={(useContext7) => update({ useContext7 })}
               />
             </div>
+            <SourceOptions compact={compact} count={extraSourceCount}>
             <div className="al-intake-grid2">
               <TokenListInput
                 label="Confluence spaces"
@@ -709,9 +778,28 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
                 {uploadStatus.message}
               </p>
             ) : null}
+            </SourceOptions>
           </fieldset>
         </section>
 
+        {compact && (
+          <div className="al-intake-options">
+            <button
+              type="button"
+              className="al-link-btn"
+              aria-expanded={advanced}
+              onClick={() => setAdvanced(!advanced)}
+            >
+              {advanced ? "Hide advanced options" : "Advanced options"}
+            </button>
+            <span className="al-intake-hint">
+              {PRIOR_OPTIONS.find((option) => option.id === draft.priorKnowledge)?.label}
+              {" · "}{MODE_META[rankModes(draft.weights)[0]!].label} · {STUDIO_META[studio].label}
+            </span>
+          </div>
+        )}
+        {(!compact || advanced) && <>
+        {compact && <>{slugField}{priorPicker}</>}
         {/* 2 — Mode mixer */}
         <section id="intake-mixer" className="al-intake__section" aria-labelledby="intake-mixer-h">
           <h2 id="intake-mixer-h" className="al-intake__h2">
@@ -725,7 +813,7 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
                 className="al-intake-preset"
                 aria-pressed={activePreset?.id === p.id}
                 data-active={activePreset?.id === p.id ? "true" : "false"}
-                onClick={() => update({ weights: { ...p.weights } })}
+                onClick={() => changeWeights({ ...p.weights })}
               >
                 <span className="al-intake-preset__label">{p.label}</span>
                 <span className="al-intake-preset__blurb">{p.blurb}</span>
@@ -733,6 +821,12 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
             ))}
           </div>
 
+          {compact && draft.weightsEdited && (
+            <button type="button" className="al-link-btn"
+              onClick={() => update({ weights: recommendedWeights(draft.goal), weightsEdited: false })}>
+              Use suggested mix for this goal
+            </button>
+          )}
           <div className="al-intake-stack" role="img" aria-label={`Mode mix totals ${weightTotal}%`}>
             {rankModes(draft.weights).map((m) =>
               draft.weights[m] > 0 ? (
@@ -765,12 +859,12 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
                   max={100}
                   step={1}
                   value={draft.weights[m]}
-                  onChange={(e) => update({ weights: setModeWeight(draft.weights, m, Number(e.target.value)) })}
+                  onChange={(e) => changeWeights(setModeWeight(draft.weights, m, Number(e.target.value)))}
                 />
                 <ScrubbableNumber
                   label={`${MODE_META[m].label} weight`}
                   value={draft.weights[m]}
-                  onChange={(v) => update({ weights: setModeWeight(draft.weights, m, v) })}
+                  onChange={(v) => changeWeights(setModeWeight(draft.weights, m, v))}
                   min={0}
                   max={100}
                   step={1}
@@ -953,24 +1047,25 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
           )}
         </section>
 
+        </>}
         {/* 5 — Save */}
         <section id="intake-save" className="al-intake__section" aria-labelledby="intake-save-h">
-          <h2 id="intake-save-h" className="al-intake__h2">
-            <span className="al-intake__h2-idx">05</span> {isBook ? "Syllabus" : "Save request"}
+          <h2 id="intake-save-h" className={compact && !isBook ? "al-visually-hidden" : "al-intake__h2"}>
+            {(!compact || advanced) && <span className="al-intake__h2-idx">05</span>} {isBook ? "Syllabus" : "Save request"}
           </h2>
           {isBook ? (
             <SyllabusStep
               request={request}
-              issues={validation.issues}
+              issues={uploadingFiles ? [...validation.issues, { path: "sources", message: "Wait for file uploads to finish." }] : validation.issues}
               job={activeJob}
               nowMs={nowMs}
               navigate={navigate}
             />
           ) : (
             <>
-          <pre className="al-intake-json" aria-label="request.json preview">
+          {(!compact || advanced) && <pre className="al-intake-json" aria-label="request.json preview">
             {JSON.stringify(request, null, 2)}
-          </pre>
+          </pre>}
 
           {touched && !validation.ok ? (
             <ul className="al-intake-issues" role="alert">
@@ -987,19 +1082,20 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
               type="button"
               className="al-intake-btn"
               data-variant="primary"
-              disabled={save.status === "saving"}
+              disabled={save.status === "saving" || uploadingFiles}
               onClick={() => void submit(false)}
             >
-              {save.status === "saving" ? "Saving…" : `Save courses/${draft.slug || "<slug>"}/request.json`}
+              {save.status === "saving" ? "Saving…" : compact ? "Save request" : `Save courses/${draft.slug || "<slug>"}/request.json`}
             </button>
             <button
               type="button"
               className="al-intake-btn"
               data-variant="secondary"
-              disabled={compiling}
+              disabled={compiling || uploadingFiles}
               onClick={triggerCompile}
             >
-              {compiling ? "Compiling…" : "Start compile stream"}
+              {compiling ? "Compiling…" : !compact ? "Start compile stream"
+                : isHandoffCompile() ? "Prepare agent handoff" : "Start compilation"}
             </button>
             {compiling ? (
               <button
@@ -1015,15 +1111,8 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
               type="button"
               className="al-intake-btn"
               data-variant="ghost"
-              onClick={() => {
-                if (activeJob && activeJob.status !== "running") {
-                  dismissCompileJob(activeJob.slug);
-                }
-                clearDraft();
-                setDraft(loadDraft());
-                setTouched(false);
-                setSave({ status: "idle" });
-              }}
+              disabled={uploadingFiles}
+              onClick={reset}
             >
               Reset form
             </button>
@@ -1100,6 +1189,11 @@ export function NewCoursePage({ navigate }: { navigate: (path: string) => void }
             ) : null}
           </div>
             </>
+          )}
+          {compact && isBook && (
+            <button type="button" className="al-link-btn" onClick={reset} disabled={uploadingFiles}>
+              Reset form
+            </button>
           )}
         </section>
       </main>

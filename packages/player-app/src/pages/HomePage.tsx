@@ -11,6 +11,7 @@ import {
   EMPTY_DRAFT,
   clearDraft,
   draftFromCourseRequest,
+  loadDraft,
   saveDraft,
 } from "../intake/request";
 import { STUDIO_META } from "../intake/studios";
@@ -76,6 +77,8 @@ interface CourseProgressSummary {
   masteredCount: number;
   inProgressCount: number;
   percent: number;
+  lastActivity: number;
+  completed: boolean;
 }
 
 interface UpNextSession {
@@ -140,7 +143,7 @@ function isOpenable(course: Pick<HomeCourseEntry, "hasManifest" | "hasBook">): b
   return course.hasManifest || Boolean(course.hasBook);
 }
 
-type LibraryFilter = "all" | "ready" | "drafts";
+type LibraryFilter = "all" | "ready" | "drafts" | "learning" | "completed";
 
 type LoadState =
   | { status: "loading" }
@@ -209,8 +212,10 @@ function AuthoringHomePage({
     [],
   );
   const dailySessions = useFlag("daily-sessions") === "on";
+  const learnerFirst = useFlag("first-five-minutes") === "on";
   const [upNextSession, setUpNextSession] = useState<UpNextSession | null>(null);
   const [libraryFilter, setLibraryFilter] = useState<LibraryFilter>("all");
+  const [allReviews, setAllReviews] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [archiveNotice, setArchiveNotice] = useState<ArchiveNotice | null>(
@@ -345,7 +350,7 @@ function AuthoringHomePage({
   const startWithPreset = (presetId?: string) => {
     const preset = MODE_PRESETS.find((p) => p.id === presetId);
     if (preset) {
-      saveDraft({ ...EMPTY_DRAFT, weights: { ...preset.weights } });
+      saveDraft({ ...EMPTY_DRAFT, weights: { ...preset.weights }, weightsEdited: true });
     } else {
       clearDraft();
     }
@@ -353,7 +358,7 @@ function AuthoringHomePage({
   };
 
   const startCustomCourse = () => {
-    clearDraft();
+    if (!learnerFirst) clearDraft();
     navigate("/new");
   };
 
@@ -508,13 +513,17 @@ function AuthoringHomePage({
         const pending = (track?.nodes ?? []).filter(
           (n) => !isMastered(masteryMap[n.id]) && masteryMap[n.id] !== "completed",
         );
+        const bookmark = dailySessions || learnerFirst ? readBookmark(course.slug) : null;
+        const activeId = bookmark?.nodeId ?? persisted?.activeNodeId;
+        const started = masteredCount > 0 || inProgressCount > 0 || statuses.includes("completed");
+        const lastActivity = bookmark?.savedAt ?? (persisted && (started || activeId)
+          ? Date.parse(persisted.updatedAt) : 0);
+        const completed = Boolean(track && track.nodes.length > 0 &&
+          track.nodes.length === nodeCount && pending.length === 0);
         const nextNode = pending[0];
         let candidateSession: UpNextSession | null = null;
         if (nextNode && track) {
           const remaining = pending.filter((n) => n.unitLabel === nextNode.unitLabel);
-          const bookmark = dailySessions ? readBookmark(course.slug) : null;
-          const activeId = bookmark?.nodeId ?? persisted?.activeNodeId;
-          const started = masteredCount > 0 || inProgressCount > 0 || statuses.includes("completed");
           candidateSession = {
             courseTitle,
             unitLabel: nextNode.unitLabel,
@@ -529,8 +538,7 @@ function AuthoringHomePage({
               slug: course.slug,
               pending,
               activeId,
-              lastActivity: bookmark?.savedAt ?? (persisted && (started || activeId)
-                ? Date.parse(persisted.updatedAt) : 0),
+              lastActivity,
             } : undefined,
           };
         }
@@ -551,7 +559,7 @@ function AuthoringHomePage({
         return {
           pair: [
             course.slug,
-            { masteredCount, inProgressCount, percent },
+            { masteredCount, inProgressCount, percent, lastActivity, completed },
           ] as const,
           courseReviews,
           candidateSession,
@@ -577,11 +585,14 @@ function AuthoringHomePage({
     return () => {
       cancelled = true;
     };
-  }, [compiledCourses, dailySessions, progressRefreshTick]);
+  }, [compiledCourses, dailySessions, learnerFirst, progressRefreshTick]);
 
   const filteredCourses = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return courses.filter((c) => {
+    const matches = courses.filter((c) => {
+      const progress = progressBySlug[c.slug];
+      if (libraryFilter === "learning" && (!progress?.lastActivity || progress.completed)) return false;
+      if (libraryFilter === "completed" && !progress?.completed) return false;
       if (libraryFilter === "ready" && !isOpenable(c)) return false;
       if (libraryFilter === "drafts" && isOpenable(c)) return false;
       if (!q) return true;
@@ -599,7 +610,12 @@ function AuthoringHomePage({
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [courses, libraryFilter, searchQuery]);
+    if (learnerFirst) {
+      matches.sort((a, b) => (progressBySlug[b.slug]?.lastActivity ?? 0) -
+        (progressBySlug[a.slug]?.lastActivity ?? 0) || Number(isOpenable(b)) - Number(isOpenable(a)));
+    }
+    return matches;
+  }, [courses, learnerFirst, libraryFilter, progressBySlug, searchQuery]);
 
   const studioTotals = useMemo(() => {
     let totalMinutes = 0;
@@ -790,36 +806,26 @@ function AuthoringHomePage({
   );
   const isEmpty = state.status !== "loading" && courses.length === 0;
   const activeProviderLabel = providerUnavailable ? "Status unavailable" : formatActiveProviderLabel(providerStatus);
+  const reviewLimit = learnerFirst ? Math.min(3, dueGlobalReviews.length) : 6;
+  const draftTopic = useMemo(
+    () => learnerFirst ? loadDraft().topic.trim() : "",
+    [learnerFirst, completedVersion],
+  );
 
-  return (
-    <main className="al-studio-home" data-testid="studio-home">
-      <header className="al-studio-home__header">
-        <div className="al-studio-home__title-block">
-          <span className="al-intake__kicker">
-            {desktopRuntime
-              ? "Atelier Learn · Desktop Studio"
-              : "Atelier Learn · Authoring Studio"}
-          </span>
-          <h1 className="al-intake__title">
-            {isEmpty ? "Start your first study studio" : "Study Studio"}
-          </h1>
-          <p className="al-intake__lede">
-            {isEmpty
-              ? "Pick a topic, a time budget, and a learning mix. The Curriculum Compiler synthesizes interactive simulations grounded in your own sources."
-              : "Your local-first library of compiled interactive studios, active simulations, and in-progress drafts."}
-          </p>
-        </div>
-
-        {authoringEnabled ? (
+  const createCourse = (
+    <button
+      type="button"
+      className="al-intake-btn"
+      data-variant={learnerFirst && upNextSession ? "secondary" : "primary"}
+      onClick={startCustomCourse}
+      title={draftTopic || undefined}
+    >
+      {draftTopic ? "Resume draft" : "Create new course"}
+    </button>
+  );
+  const tools = authoringEnabled ? (
           <div className="al-studio-home__actions">
-            <button
-              type="button"
-              className="al-intake-btn"
-              data-variant="primary"
-              onClick={startCustomCourse}
-            >
-              Create new course
-            </button>
+            {!learnerFirst && createCourse}
             {compiledCourses.length > 0 ? (
               <>
                 <button
@@ -877,11 +883,8 @@ function AuthoringHomePage({
               </>
             ) : null}
           </div>
-        ) : null}
-      </header>
-
-      {authoringEnabled ? <GettingStartedStrip navigate={navigate} /> : null}
-
+        ) : null;
+  const telemetry = (
       <section
         className="al-studio-telemetry"
         aria-label="Studio workspace telemetry"
@@ -951,6 +954,42 @@ function AuthoringHomePage({
           </button>
         ) : null}
       </section>
+  );
+  const setup = authoringEnabled ? <GettingStartedStrip navigate={navigate} /> : null;
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+
+  return (
+    <main className="al-studio-home" data-testid="studio-home" data-learner-first={learnerFirst}>
+      <header className="al-studio-home__header">
+        <div className="al-studio-home__title-block">
+          {learnerFirst ? (
+            <>
+              <span className="al-intake__kicker al-tabular">
+                {new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}
+              </span>
+              <h1 className="al-intake__title">{isEmpty ? "Start learning" : `${greeting}.`}</h1>
+              {isEmpty && <p className="al-intake__lede">Try a short lesson or create a course from your own sources.</p>}
+            </>
+          ) : (
+            <>
+              <span className="al-intake__kicker">
+                {desktopRuntime ? "Atelier Learn · Desktop Studio" : "Atelier Learn · Authoring Studio"}
+              </span>
+              <h1 className="al-intake__title">
+                {isEmpty ? "Start your first study studio" : "Study Studio"}
+              </h1>
+              <p className="al-intake__lede">
+                {isEmpty
+                  ? "Pick a topic, a time budget, and a learning mix. The Curriculum Compiler synthesizes interactive simulations grounded in your own sources."
+                  : "Your local-first library of compiled interactive studios, active simulations, and in-progress drafts."}
+              </p>
+            </>
+          )}
+        </div>
+        {learnerFirst ? authoringEnabled && createCourse : tools}
+      </header>
+      {!learnerFirst && <>{setup}{telemetry}</>}
 
       {upNextSession?.daily ? (
         <DailySessionCard
@@ -1025,7 +1064,7 @@ function AuthoringHomePage({
           </div>
 
           <ul className="al-home-review__list">
-            {globalReviews.slice(0, 6).map((entry) => {
+            {globalReviews.slice(0, allReviews ? globalReviews.length : reviewLimit).map((entry) => {
               const reviewHref = `/course/${encodeURIComponent(entry.slug)}?review=${encodeURIComponent(entry.nodeId)}`;
               return (
                 <li
@@ -1060,9 +1099,23 @@ function AuthoringHomePage({
               );
             })}
           </ul>
+          {learnerFirst && globalReviews.length > reviewLimit && (
+            <button type="button" className="al-link-btn" aria-expanded={allReviews}
+              onClick={() => setAllReviews(!allReviews)}>
+              {allReviews ? "Show fewer reviews" : "Show all reviews"}
+            </button>
+          )}
         </section>
       ) : null}
 
+      {learnerFirst && setup}
+      {learnerFirst && (
+        <details className="al-library-tools">
+          <summary>Library tools &amp; statistics</summary>
+          {tools}
+          {telemetry}
+        </details>
+      )}
       {compileJobs.length > 0 ? (
         <section
           className="al-bg-builds"
@@ -1286,7 +1339,7 @@ function AuthoringHomePage({
         >
           <div className="al-studio-shelf__head">
             <h2 id="studio-library-heading" className="al-intake__h2">
-              <span className="al-intake__h2-idx">01</span> Library
+              {learnerFirst ? "Your courses" : <><span className="al-intake__h2-idx">01</span> Library</>}
             </h2>
             {courses.length > 1 ? (
               <div className="al-studio-shelf__controls">
@@ -1304,7 +1357,12 @@ function AuthoringHomePage({
                   aria-label="Filter library status"
                 >
                   {(
-                    [
+                    learnerFirst ? [
+                      ["all", "Recent first"],
+                      ["learning", "In progress"],
+                      ["completed", "Completed"],
+                      ["drafts", "Drafts"],
+                    ] as const : [
                       ["all", "All"],
                       ["ready", "Ready"],
                       ["drafts", "Drafts"],
@@ -1315,6 +1373,7 @@ function AuthoringHomePage({
                       type="button"
                       className="al-academy__filter-btn"
                       data-active={libraryFilter === value ? "true" : "false"}
+                      aria-pressed={libraryFilter === value}
                       onClick={() => setLibraryFilter(value)}
                     >
                       {label}
@@ -1341,8 +1400,10 @@ function AuthoringHomePage({
                     ? STUDIO_META[c.preferredStudio as keyof typeof STUDIO_META]
                         .label
                     : "Editorial Lab";
-                const updatedLabel = formatUpdatedDate(c.updatedAt);
                 const progress = progressBySlug[c.slug];
+                const updatedLabel = learnerFirst && progress?.lastActivity
+                  ? `Studied ${formatUpdatedDate(new Date(progress.lastActivity).toISOString())}`
+                  : formatUpdatedDate(c.updatedAt);
                 const job = compileJobsBySlug[c.slug];
                 const isCompilingCard = job?.status === "running";
 
@@ -1377,7 +1438,8 @@ function AuthoringHomePage({
                           className="al-intake-badge"
                           data-tone={isOpenable(c) ? "pass" : "pending"}
                         >
-                          {c.hasBook ? "Book" : c.hasManifest ? "Ready" : "Draft"}
+                          {learnerFirst && progress?.completed ? "Completed"
+                            : c.hasBook ? "Book" : c.hasManifest ? learnerFirst ? "Sprint" : "Ready" : "Draft"}
                         </span>
                       )}
                       <span className="al-studio-card__studio">
@@ -1641,9 +1703,9 @@ function AuthoringHomePage({
         >
           <div className="al-studio-shelf__head">
             <h2 id="home-cta-h" className="al-intake__h2">
-              <span className="al-intake__h2-idx">
+              {!learnerFirst && <span className="al-intake__h2-idx">
                 {courses.length > 0 ? "02" : "01"}
-              </span>{" "}
+              </span>}{" "}
               {isEmpty
                 ? "Quick start from a learning mix"
                 : "Quick-start studio presets"}

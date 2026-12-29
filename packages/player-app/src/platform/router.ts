@@ -100,7 +100,7 @@ function buildNextLocation(nextPath: string, current: AppLocation): AppLocation 
     };
   }
   const normalized = normalizePath(nextPath);
-  if (normalized.startsWith("/course/")) {
+  if (normalized.startsWith("/course/") || normalized === "/new") {
     const currentParams = new URLSearchParams(current.search);
     const nextParams = new URLSearchParams();
     const modeParam = currentParams.get("mode");
