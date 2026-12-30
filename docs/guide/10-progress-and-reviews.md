@@ -2,7 +2,7 @@
 
 ## Mastery
 
-In development builds, **evidence mode** separates finishing a lesson from showing what you know:
+In development and desktop beta builds, **evidence mode** separates finishing a lesson from showing what you know:
 
 - **Learning** means you opened the lesson. **Practiced** means you attempted an assessment.
 - **Mark complete** skips the lesson in your daily plan. It does not add to mastery, count toward unlocks or schedule a review. Use **Undo completion** to put it back.

@@ -2,7 +2,7 @@
 
 This page writes a *request*: a small file that says what you want to learn and how. The compiler turns it into a course.
 
-In compact setup (the development default), enter your topic, choose an outcome, set your study time and pick your sources. Keep **Study Sprint** for a short course or choose **Interactive Book** to plan chapters. Expand **Repositories, files, docs & tickets** to add your own material.
+In compact setup (the default in development and desktop beta), enter your topic, choose an outcome, set your study time and pick your sources. Keep **Study Sprint** for a short course or choose **Interactive Book** to plan chapters. Expand **Repositories, files, docs & tickets** to add your own material.
 
 Atelier suggests a learning mix from the outcome and a layout from your mix and sources. **Advanced options** lets you change the slug, prior knowledge, mix and layout, compare previews and inspect the Sprint request. Manual choices take precedence over later suggestions. **New Course** restores the last form on this device. Use **Reset form** for a fresh start. This does not delete an existing syllabus.
 

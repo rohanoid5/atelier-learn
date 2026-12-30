@@ -165,6 +165,8 @@ describe("onboarding", () => {
     window.history.replaceState(null, "", "/welcome");
     render(<App />);
 
+    expect(screen.getByRole("heading", { name: "Try a lesson" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /Connect an AI provider/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Connect" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Not signed in");
     expect(screen.queryByText(/^Connected:/)).not.toBeInTheDocument();
@@ -179,7 +181,7 @@ describe("onboarding", () => {
     setAiProviderAdapterForTest(providerStub({}));
     window.history.replaceState(null, "", "/welcome");
     render(<App />);
-    await screen.findByRole("button", { name: "Connect" });
+    await screen.findByRole("heading", { name: "Try a lesson" });
 
     fireEvent.click(screen.getByRole("button", { name: /Create your first course/ }));
     fireEvent.click(screen.getByRole("radio", { name: /Interactive Book/ }));

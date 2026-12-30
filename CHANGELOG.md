@@ -6,6 +6,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0-beta.1] - Unreleased
+
+### Added
+- **Daily sessions:** Choose a shorter study budget, split long lessons and resume at your last reading position. The timer pauses when you leave and stops at the daily limit without locking the lesson.
+- **Offline Python:** Download the core Python runtime from Settings or a Python drill before disconnecting. Extra packages are not included.
+- **Guided workshops:** Choose **Guide me** for optional steps, personal reflections and ungraded recall. Predict simulation results, compare configurations and save your experiments.
+- **Adaptive Mentor:** Get local, dismissible coaching after missed predictions or repeated failures. Choose whether to change your review date, try another exercise or request a practice focus in later chapters.
+- **Release manager:** A repository Copilot agent checks readiness and prepares desktop releases. Staging a draft requires approval; publication remains manual.
+
+### Changed
+- **Library and setup:** Today's plan and due reviews come first. Try a short lesson without AI setup, then create a Sprint or Book with a compact form that remembers your draft.
+- **Evidence-based mastery:** Manual completion advances the plan without awarding mastery. Calibration and passed assessments count toward mastery; verified delayed recall shows retention.
+- **Workshop navigation:** Calibration is optional, secondary controls are grouped under **Lesson tools**, and Spatial Studio offers a searchable list on small screens.
+
+### Fixed
+- Python runtime failures no longer count as failed assertions. Editing a solution clears outdated results.
+- Generated visualizations using older surface and border tokens now render correctly in light and dark themes.
+
+### Upgrade notes
+- Back up progress before installing the beta manually. Desktop migration 0004 adds lesson evidence storage. On opening older lessons, unsupported mastery credits may become manual completions, lowering mastery counts without deleting progress.
+- The six new features are enabled by default in desktop beta and development, not stable or standalone static exports. Desktop MCP access remains limited to the tested Copilot and OpenCode integrations.
+- macOS builds without an Apple certificate use ad-hoc signing. If macOS cannot verify a trusted download, review it in **System Settings → Privacy & Security**.
+
+## [0.1.0-beta.3] - Tagged 2026-12-26
+
 ### Added
 - **Setup guide (`/welcome`) and in-app tour:** on a fresh desktop install, walks through connecting an AI provider, adding sources, looking around a sample, and creating a first course. A provider only counts as connected after it answers a test prompt. On in dev and beta, off in stable.
 - **Feature flags and a debug page (`/debug`):** per-channel defaults, a Labs section in Settings, and a debug-only page to switch variants or open an empty copy of the app without touching real data. See `docs/FEATURE_FLAGS.md`.

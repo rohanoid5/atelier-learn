@@ -3,25 +3,25 @@
     "description": "Offer local, dismissible coaching with learner-controlled practice and review recommendations.",
     "kind": "release",
     "variants": ["off", "on"],
-    "defaults": { "dev": "on", "beta": "off", "stable": "off" },
+    "defaults": { "dev": "on", "beta": "on", "stable": "off" },
     "labs": false,
-    "addedIn": "0.4.0",
+    "addedIn": "0.2.0",
     "removeBy": "0.7.0"
   },
   "guided-workshops": {
     "description": "Offer optional lesson guidance, simulation experiments, personal notes and simplified workshop navigation.",
     "kind": "release",
     "variants": ["off", "on"],
-    "defaults": { "dev": "on", "beta": "off", "stable": "off" },
+    "defaults": { "dev": "on", "beta": "on", "stable": "off" },
     "labs": false,
-    "addedIn": "0.3.0",
+    "addedIn": "0.2.0",
     "removeBy": "0.6.0"
   },
   "first-five-minutes": {
     "description": "Put learning first in the Library, simplify course setup and offer an interactive first lesson.",
     "kind": "release",
     "variants": ["off", "on"],
-    "defaults": { "dev": "on", "beta": "off", "stable": "off" },
+    "defaults": { "dev": "on", "beta": "on", "stable": "off" },
     "labs": false,
     "addedIn": "0.2.0",
     "removeBy": "0.5.0"
@@ -30,7 +30,7 @@
     "description": "Separate lesson completion from assessment, calibration and delayed recall evidence.",
     "kind": "release",
     "variants": ["off", "on"],
-    "defaults": { "dev": "on", "beta": "off", "stable": "off" },
+    "defaults": { "dev": "on", "beta": "on", "stable": "off" },
     "labs": false,
     "addedIn": "0.2.0",
     "removeBy": "0.5.0"
@@ -39,7 +39,7 @@
     "description": "Allow learners to download the pinned Python runtime for offline exercises.",
     "kind": "release",
     "variants": ["off", "on"],
-    "defaults": { "dev": "on", "beta": "off", "stable": "off" },
+    "defaults": { "dev": "on", "beta": "on", "stable": "off" },
     "labs": false,
     "addedIn": "0.2.0",
     "removeBy": "0.5.0"
@@ -48,7 +48,7 @@
     "description": "Plan lessons within today's budget and resume the last reading position and paused timer on this device.",
     "kind": "release",
     "variants": ["off", "on"],
-    "defaults": { "dev": "on", "beta": "off", "stable": "off" },
+    "defaults": { "dev": "on", "beta": "on", "stable": "off" },
     "labs": false,
     "addedIn": "0.2.0",
     "removeBy": "0.5.0"

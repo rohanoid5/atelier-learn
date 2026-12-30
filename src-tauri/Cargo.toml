@@ -1,6 +1,6 @@
 [package]
 name = "atelier-learn"
-version = "0.1.0"
+version = "0.2.0"
 description = "Atelier Learn — Local-First Interactive Authoring Studio"
 authors = ["Rohan Dey"]
 license = "AGPL-3.0-only"
