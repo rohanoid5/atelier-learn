@@ -106,6 +106,12 @@ pnpm test:run
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
+### Prepare a desktop release
+
+Select [release-manager](.github/agents/release-manager.agent.md) in the VS Code Copilot agent picker. Start with **“Check readiness for the next beta. Do not make changes.”** The agent checks versions, [feature flags](docs/FEATURE_FLAGS.md), and release blockers. Ask it to prepare local changes separately.
+
+After review and merge, the agent requires explicit approval of the exact tag and commit before triggering the [desktop release workflow](.github/workflows/release-desktop.yml). It checks the draft and platform installers; **publication is manual**.
+
 ---
 
 ## Included Reference Courses & Interactive Books
