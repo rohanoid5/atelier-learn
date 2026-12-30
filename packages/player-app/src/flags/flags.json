@@ -1,4 +1,13 @@
 {
+  "adaptive-mentor": {
+    "description": "Offer local, dismissible coaching with learner-controlled practice and review recommendations.",
+    "kind": "release",
+    "variants": ["off", "on"],
+    "defaults": { "dev": "on", "beta": "off", "stable": "off" },
+    "labs": false,
+    "addedIn": "0.4.0",
+    "removeBy": "0.7.0"
+  },
   "guided-workshops": {
     "description": "Offer optional lesson guidance, simulation experiments, personal notes and simplified workshop navigation.",
     "kind": "release",

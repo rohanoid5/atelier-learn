@@ -14,6 +14,7 @@ import type {
   NodeTutorResponse,
 } from "../../platform/provider";
 import type { PersistedCourseState } from "../../runtime/persistence";
+import { getFlag } from "../../flags";
 
 export type { MentorStance };
 
@@ -151,6 +152,7 @@ function cleanProseForDisplay(
 }
 
 export interface NodeTutorContext {
+  localHint?: string;
   slug: string;
   nodeId: string;
   nodeTitle: string;
@@ -363,8 +365,32 @@ export function buildNodeTutorContext(
     explanationDepth: "balanced",
   };
 
+  let localHint: string | undefined;
+  if (getFlag("adaptive-mentor") === "on" && node && state && !activeProject) {
+    for (const [index, block] of node.blocks.entries()) {
+      const key = `${nodeId}::${index}`;
+      if (block.kind === "fault-sandbox") {
+        const draft = state.sandboxDrafts[key];
+        if (draft?.results?.some((r) => !r.passed)) {
+          localHint = block.hintLadder[Math.max(0, draft.revealedHints - 1)];
+          break;
+        }
+      }
+      if (block.kind === "exercise-set") {
+        const set = state.exerciseSets[key];
+        const exercise = block.exercises.find((item) => item.id === set?.activeExerciseId);
+        const item = exercise && set?.items[exercise.id];
+        if (item && [...(item.visibleResults ?? []), ...(item.hiddenResults ?? [])].some((r) => !r.passed)) {
+          localHint = exercise.hintLadder[Math.max(0, item.revealedHints - 1)];
+          break;
+        }
+      }
+    }
+  }
+
   return {
     slug: manifest.request.slug,
+    localHint,
     nodeId,
     nodeTitle: activeProject
       ? `${activeProject.title}${projectMilestone ? ` · ${projectMilestone.milestoneTitle}` : ""}`
@@ -404,7 +430,7 @@ function buildGroundedBonusBlock(
       b.kind === "design-drill",
   );
 
-  const wantsWorkedExample = /\b(worked|step|trace|walkthrough|dry[- ]run)\b/i.test(
+  const wantsWorkedExample = /\b(worked|step|trace|walkthrough|dry[- ]run|guided warmup)\b/i.test(
     qLower,
   );
   const wantsDesignDrill =
@@ -861,7 +887,9 @@ export function answerNodeQuestionLocally(
       parts.push(
         `In **${buf.label}** (\`${buf.runtime}\`, ${buf.passedCount}/${buf.totalCount} passing), focus first on: ${buf.failedAssertions.slice(0, 2).join(" · ")}.`,
       );
-      if (!buf.modified) {
+      if (context.localHint) {
+        parts.push(`Try this first: ${context.localHint}`);
+      } else if (!buf.modified) {
         parts.push(
           "Your editor still matches the starter/broken code — change the failing guard or condition and re-run assertions.",
         );
@@ -906,6 +934,7 @@ export function answerNodeQuestionLocally(
       parts.push(
         `Before changing code in **${buf.label}**, look at the failing check \`${buf.failedAssertions[0]}\`: what input state causes your current branch to return the wrong result?`,
       );
+      if (context.localHint) parts.push(`Trace this idea: ${context.localHint}`);
     } else if (context.projectMilestone) {
       const pm = context.projectMilestone;
       parts.push(

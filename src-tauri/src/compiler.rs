@@ -2220,6 +2220,14 @@ pub struct PriorChapterResult {
     pub title: String,
     pub mastery_percent: u8,
     pub weak_spots: Vec<WeakSpot>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub practice_focus: Vec<PracticeFocus>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PracticeFocus {
+    pub lesson: String,
+    pub focus: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -2354,6 +2362,7 @@ Learner results so far:
 
 Adapt to the learner:
 - Open with a short retrieval check on each `weakSpots` entry that this chapter builds on.
+- Honor learner-selected `practiceFocus` where relevant: for "reinforce" add a scaffolded example; for "stretch" add a harder transfer problem. Neither is evidence of mastery.
 - Confront every listed misconception directly where it becomes relevant.
 - Do not re-teach `masteredConcepts`. Refer to them in one line and move on.
 - Match `explanationDepth` in prose length and number of worked steps.
@@ -4669,7 +4678,8 @@ export function HashRingSim({
             "priorChapters": [{
                 "chapterId": "ch-01-lexical-search", "title": "Lexical Search",
                 "masteryPercent": 50,
-                "weakSpots": [{ "lesson": "BM25 Scoring", "reason": "Sandbox still failing" }]
+                "weakSpots": [{ "lesson": "BM25 Scoring", "reason": "Sandbox still failing" }],
+                "practiceFocus": [{ "lesson": "BM25 Scoring", "focus": "reinforce" }]
             }]
         }))
         .unwrap();
@@ -4693,6 +4703,7 @@ export function HashRingSim({
         let prompts = prompts.lock().unwrap();
         assert!(prompts[0].contains("Higher k1 always ranks better"));
         assert!(prompts[0].contains("Sandbox still failing"));
+        assert!(prompts[0].contains("\"focus\": \"reinforce\""));
         assert!(prompts[0].contains("\"explanationDepth\": \"concise\""));
         assert!(prompts[1].contains("missing node for planned lesson \"ann-indexes\""));
 

@@ -3125,6 +3125,62 @@ button.al-spatial__crumb {
   color: var(--status-fail);
 }
 
+.al-coaching {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0.65rem 0.9rem;
+  border-left: 2px solid var(--accent-interactive);
+  background: var(--surface-stage);
+  color: var(--ink-primary);
+  font: 0.85rem/1.5 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.al-coaching .al-course-btn {
+  white-space: normal;
+  text-align: left;
+}
+
+.al-coaching__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  width: 100%;
+}
+
+.al-coaching p,
+.al-coaching small {
+  color: var(--ink-secondary);
+  margin: 0;
+}
+
+.al-coaching select {
+  max-width: 100%;
+  font: inherit;
+  color: var(--ink-primary);
+  background: var(--surface-canvas);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 0.2rem;
+}
+
+.al-mentor-insights {
+  font: 0.85rem/1.5 var(--font-ui);
+  flex: none;
+}
+
+.al-mentor-insights summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
 .al-mentor__memory {
   flex: 0 0 auto;
   display: flex;

@@ -2,6 +2,8 @@ import { useState } from "react";
 import type { ParameterBarProps, ParameterItem } from "@atelier/ui-primitives";
 import { useCourseRuntime } from "../../runtime/CourseRuntimeContext";
 import type { ExperimentSnapshot } from "../../runtime/persistence";
+import { useFlag } from "../../flags";
+import { MentorTip } from "./MentorCoaching";
 
 function Comparison({ parameters, before, after }: {
   parameters: ParameterItem[];
@@ -36,6 +38,7 @@ export function ExperimentLab({ nodeId, blockKey, parameters = [], readouts = []
 } & Pick<ParameterBarProps, "parameters" | "readouts" | "experiment">) {
   const { state, updateLessonNotes, getNodeParams, restoreNodeParams } = useCourseRuntime();
   const [metric, setMetric] = useState(readouts[0]?.label);
+  const coaching = useFlag("adaptive-mentor") === "on";
   const notes = state.lessonNotes[blockKey];
   const note = notes?.reflection ?? "";
   const prediction = notes?.prediction;
@@ -49,6 +52,7 @@ export function ExperimentLab({ nodeId, blockKey, parameters = [], readouts = []
     value !== prediction.baseline.params[id]);
   const matched = prediction && prediction.expectChange ===
     (current.readouts[prediction.metric] !== prediction.baseline.readouts[prediction.metric]);
+  const changedControls = prediction ? parameters.filter((p) => p.value !== prediction.baseline.params[p.id]) : [];
   const predict = (expectChange: boolean) => {
     if (metric) updateLessonNotes(blockKey, { prediction: { baseline: current, metric, expectChange } });
   };
@@ -79,6 +83,16 @@ export function ExperimentLab({ nodeId, blockKey, parameters = [], readouts = []
                 {experiment && (experiment.reached ? " Target reached." : " Target not yet reached.")}
               </p>
               {experiment && <p>{experiment.explanation}</p>}
+              {coaching && !matched && (
+                <MentorTip nodeId={nodeId} id={`prediction:${blockKey}:${prediction.metric}`} title="Mentor · Test your prediction">
+                  <p>{changedControls.length === 1
+                    ? `Move ${changedControls[0]!.label} one step back. Does ${prediction.metric} respond gradually or only at a threshold?`
+                    : `Restore the starting values. Change only ${parameters[0]!.label} and watch ${prediction.metric}.`}</p>
+                  <button type="button" className="al-course-btn" onClick={() => restoreNodeParams(nodeId, prediction.baseline.params)}>
+                    Restore starting values
+                  </button>
+                </MentorTip>
+              )}
               <label>What explains the difference?
                 <textarea className="al-intake-input" rows={2} value={note}
                   onChange={(event) => updateLessonNotes(blockKey, { reflection: event.target.value })} />

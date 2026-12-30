@@ -19,6 +19,8 @@ Click **Projects** in the toolbar.
 
 ## The project page
 
+With Adaptive Mentor enabled, **Which lesson did you apply in this milestone?** links a milestone to a lesson from its companion chapter. The lesson’s Mentor panel counts these applications separately from mastery. Choose **Not recorded** to remove the link. This does not change the milestone checklist or run any tests.
+
 ![A project: what to build](images/project-brief.png)
 
 *A project: what to build.*

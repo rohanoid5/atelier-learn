@@ -12,6 +12,7 @@ import {
 } from "../../runtime/CourseRuntimeContext";
 import { DesignDrillBlock } from "./DesignDrillBlock";
 import { GuideMarker, GuideNext, GuideStart, GuideWrapUp, lessonSteps } from "./LessonGuide";
+import { ChapterRecap, LessonCoach, MisconceptionTip } from "./MentorCoaching";
 import { ExerciseSetBlock } from "./ExerciseSetBlock";
 import { FaultSandboxBlock } from "./FaultSandboxBlock";
 import { TeachBackChallengeBlock } from "./TeachBackChallengeBlock";
@@ -73,6 +74,7 @@ export function useLessonShellNodes(
 ): ShellNode[] {
   const evidenceMode = useFlag("evidence-mastery") === "on";
   const guided = useFlag("guided-workshops") === "on";
+  const coaching = useFlag("adaptive-mentor") === "on";
   const {
     manifest,
     state,
@@ -155,6 +157,9 @@ export function useLessonShellNodes(
         );
       }
 
+      if (coaching && !plannedView) {
+        pushNarrative(<LessonCoach key={`${node.id}-coach`} node={node} />);
+      }
       if (steps.length) {
         pushNarrative(<GuideStart key={`${node.id}-guide`} node={node} steps={steps} />);
       }
@@ -180,6 +185,7 @@ export function useLessonShellNodes(
             />,
           );
         } else if (block.kind === "retrieval-gate") {
+          const gate = getRetrievalState(blockKey);
           pushNarrative(
             <RetrievalGate
               key={blockKey}
@@ -187,12 +193,18 @@ export function useLessonShellNodes(
               prompt={block.prompt}
               options={block.options}
               correctOptionId={block.correctOptionId}
-              state={getRetrievalState(blockKey)}
+              state={gate}
               onStateChange={(next) =>
                 setRetrievalState(node.id, blockKey, next)
               }
             />,
           );
+          if (coaching && gate.selectedId && gate.selectedId !== block.correctOptionId) {
+            const missed = block.options.find((option) => option.id === gate.selectedId);
+            if (missed) pushNarrative(
+              <MisconceptionTip key={`${blockKey}-watch`} nodeId={node.id} blockKey={blockKey} label={missed.label} />,
+            );
+          }
         } else if (block.kind === "teach-back-challenge") {
           pushNarrative(
             <TeachBackChallengeBlock
@@ -419,6 +431,9 @@ export function useLessonShellNodes(
           )}
         </div>,
       );
+      if (coaching && options.chapterOrder && !plannedView) {
+        pushNarrative(<ChapterRecap key={`${node.id}-recap`} />);
+      }
       flushEditorialNarrative();
 
       const modeLabels = node.activeModes.map((m) => MODE_META[m].label);
@@ -476,6 +491,7 @@ export function useLessonShellNodes(
     citationNumberById,
     evidenceMode,
     guided,
+    coaching,
     state,
     getNodeMastery,
     getRetrievalState,

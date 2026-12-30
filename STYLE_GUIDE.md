@@ -37,6 +37,8 @@ Atelier Learn uses a geometric **Drafting `A` Monogram** paired with the `Newsre
 
 All colors **must** be consumed via semantic CSS custom properties defined in [`packages/player-app/src/styles/tokens.css`](./packages/player-app/src/styles/tokens.css). Hardcoded hex values or arbitrary Tailwind hex classes (`bg-[#...]`, `text-[#...]`) are forbidden and fail `pnpm check`.
 
+For new widgets use `--surface-elevated`, `--border-hairline` and `--font-ui`. The player also resolves `--surface-card`, `--surface-raised`, `--border-subtle` and `--font-sans` for existing generated widgets.
+
 ### Surface & Ink Tokens
 
 | Token | Light ("Warm Paper") | Dark ("Obsidian") | Usage |

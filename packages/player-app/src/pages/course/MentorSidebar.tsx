@@ -16,6 +16,8 @@ import {
   type RetrievalGateState,
 } from "@atelier/ui-primitives";
 import { isEditableTarget } from "../../design-system";
+import { useFlag } from "../../flags";
+import { MentorInsights } from "./MentorCoaching";
 import {
   formatActiveProviderLabel,
   getAiProviderAdapter,
@@ -266,6 +268,7 @@ export function MentorSidebar({
   } = useCourseRuntime();
 
   const [stance, setStance] = useState<MentorStance>("explain");
+  const coaching = useFlag("adaptive-mentor") === "on";
   const [question, setQuestion] = useState("");
   const [threads, setThreads] = useState<Record<string, MentorTurn[]>>({});
   const [busy, setBusy] = useState(false);
@@ -633,6 +636,7 @@ export function MentorSidebar({
             aria-label="Mentor Memory"
             data-testid="mentor-memory-panel"
           >
+            {coaching && activeNode && !activeProject && chapterReady && <MentorInsights node={activeNode} />}
             <div className="al-mentor__memory-row">
               <span className="al-mentor__memory-label">EXPLANATION DEPTH</span>
               <div className="al-mentor__depth-group" role="group" aria-label="Explanation depth">
@@ -749,6 +753,12 @@ export function MentorSidebar({
 
         {/* Conversation Feed & Contextual Quick Actions */}
         <div className="al-mentor__body">
+          {coaching && !memoryOpen && !activeProject && activeNode && chapterReady && (
+            <details className="al-mentor-insights" key={activeNodeId}>
+              <summary>Learning signals &amp; suggestions</summary>
+              <MentorInsights node={activeNode} />
+            </details>
+          )}
           <div className="al-mentor__suggestions">
             {stance === "explain" ? (
               <>

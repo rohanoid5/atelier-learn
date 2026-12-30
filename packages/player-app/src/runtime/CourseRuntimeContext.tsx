@@ -27,7 +27,8 @@ import {
 } from "@atelier/ui-primitives";
 import { readUrlStudioParam, useDesignSystem } from "../design-system";
 import { getFlag, useFlag } from "../flags";
-import { readBookmark } from "./studySession";
+import { readBookmark, type Bookmark } from "./studySession";
+import { recordRun } from "./coaching";
 import type { MentorStance } from "../platform/provider";
 import { getCurrentSearchParams } from "../platform/router";
 import { getStorageAdapter } from "../platform/storage";
@@ -43,6 +44,7 @@ import {
   type ProjectWorkspaceState,
 } from "./persistence";
 import {
+  bringReviewForward,
   completeNodeReview,
   isReviewDue,
   scheduleNodeReview,
@@ -316,6 +318,8 @@ function needsCalibration(
 
 interface CourseRuntimeContextValue {
   manifest: CourseManifest;
+  returnVisit?: { nodeId: string; previous: Bookmark; daysAway: number };
+  reviewTomorrow: (nodeId: string) => void;
   hydrated: boolean;
   /** Set when `manifest` is one chapter of an Interactive Book. */
   chapterId?: string;
@@ -466,6 +470,8 @@ export function CourseRuntimeProvider({
   const slug = manifest.request.slug;
   const evidenceMode = useFlag("evidence-mastery") === "on";
   const guidedWorkshops = useFlag("guided-workshops") === "on";
+  const adaptiveMentor = useFlag("adaptive-mentor") === "on";
+  const [previousVisit] = useState(() => adaptiveMentor ? readBookmark(slug) : null);
   const { design, setDesign, setCourseStudio, initializeCourseDesign } =
     useDesignSystem();
 
@@ -727,6 +733,15 @@ export function CourseRuntimeProvider({
     return visibleNodes[0]?.id ?? "";
   }, [state.activeNodeId, visibleNodes]);
 
+  const [returnVisit, setReturnVisit] = useState<CourseRuntimeContextValue["returnVisit"]>();
+  useEffect(() => {
+    if (!previousVisit || hydratedSlug !== slug || !activeNodeId || returnVisit) return;
+    const daysAway = Math.floor((Date.now() - previousVisit.savedAt) / 86_400_000);
+    if (daysAway >= 3) {
+      setReturnVisit({ nodeId: activeNodeId, previous: previousVisit, daysAway });
+    }
+  }, [activeNodeId, hydratedSlug, previousVisit, returnVisit, slug]);
+
   const setActiveNodeId = useCallback(
     (nodeId: string) => {
       onNodeSelected?.(nodeId);
@@ -893,17 +908,21 @@ export function CourseRuntimeProvider({
 
   const setSandboxState = useCallback(
     (nodeId: string, blockKey: string, next: FaultSandboxState) => {
-      mutateState((prev) =>
-        withMasterySync(nodeId, {
-          ...prev,
+      mutateState((prev) => {
+        const previousRuns = prev.sandboxDrafts[blockKey]?.runCount ?? 0;
+        const tracked = adaptiveMentor && !blockKey.includes("::bonus::")
+          ? recordRun(prev, blockKey, previousRuns, next.runCount, next.results ?? [])
+          : prev;
+        return withMasterySync(nodeId, {
+          ...tracked,
           sandboxDrafts: {
             ...prev.sandboxDrafts,
             [blockKey]: next,
           },
-        }),
-      );
+        });
+      });
     },
-    [mutateState, withMasterySync],
+    [adaptiveMentor, mutateState, withMasterySync],
   );
 
   const getTeachBackState = useCallback(
@@ -967,17 +986,24 @@ export function CourseRuntimeProvider({
 
   const setExerciseSetState = useCallback(
     (nodeId: string, blockKey: string, next: ExerciseSetState) => {
-      mutateState((prev) =>
-        withMasterySync(nodeId, {
-          ...prev,
+      mutateState((prev) => {
+        const id = next.activeExerciseId;
+        const item = next.items[id];
+        const previousRuns = prev.exerciseSets[blockKey]?.items[id]?.runCount ?? 0;
+        const tracked = adaptiveMentor && !blockKey.includes("::bonus::") && item && previousRuns !== item.runCount
+          ? recordRun(prev, `${blockKey}::${id}`, previousRuns, item.runCount,
+              [...(item.visibleResults ?? []), ...(item.hiddenResults ?? [])])
+          : prev;
+        return withMasterySync(nodeId, {
+          ...tracked,
           exerciseSets: {
             ...prev.exerciseSets,
             [blockKey]: next,
           },
-        }),
-      );
+        });
+      });
     },
-    [mutateState, withMasterySync],
+    [adaptiveMentor, mutateState, withMasterySync],
   );
 
   const getDesignDrillState = useCallback(
@@ -1273,6 +1299,17 @@ export function CourseRuntimeProvider({
     [reviewQueue],
   );
 
+  const reviewTomorrow = useCallback((nodeId: string) => {
+    const now = Date.now();
+    mutateState((prev) => {
+      const item = prev.spacedReviews[nodeId];
+      if (!item) return prev;
+      const earlier = bringReviewForward(item, now);
+      if (earlier === item) return prev;
+      return { ...prev, spacedReviews: { ...prev.spacedReviews, [nodeId]: earlier } };
+    });
+  }, [mutateState]);
+
   const recordReviewOutcome = useCallback(
     (nodeId: string, outcome: ReviewOutcome, checked = false) => {
       mutateState((prev) => {
@@ -1355,6 +1392,8 @@ export function CourseRuntimeProvider({
     () => ({
       manifest,
       hydrated: hydratedSlug === slug,
+      returnVisit,
+      reviewTomorrow,
       chapterId,
       calibration: calibrationFor(state, chapterId),
       state,
@@ -1422,6 +1461,8 @@ export function CourseRuntimeProvider({
       activeDayFilter,
       activeNodeId,
       hydratedSlug,
+      returnVisit,
+      reviewTomorrow,
       slug,
       activeView,
       availableDays,

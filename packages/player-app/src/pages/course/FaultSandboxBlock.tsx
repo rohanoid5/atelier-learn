@@ -4,6 +4,7 @@ import { FaultSandbox } from "@atelier/ui-primitives";
 import { useCourseRuntime } from "../../runtime/CourseRuntimeContext";
 import { evaluateSandboxAssertions } from "./sandboxRunner";
 import { OfflinePython } from "./OfflinePython";
+import { PracticeCoach } from "./MentorCoaching";
 
 export { evaluateSandboxAssertions };
 
@@ -53,6 +54,8 @@ export function FaultSandboxBlock({
         onStateChange={(next) => setSandboxState(nodeId, blockKey, next)}
         onEditorFocus={() => signalActivity("fault-sandbox")}
       />
+      <PracticeCoach nodeId={nodeId} blockKey={blockKey} sandbox={state}
+        title={block.scenarioTitle} runtime={block.runtime} hints={block.hintLadder} />
     </div>
   );
 }

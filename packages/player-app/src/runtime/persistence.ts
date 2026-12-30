@@ -80,6 +80,7 @@ export interface ProjectAuditRecord {
 }
 
 export interface ProjectMilestoneProgress {
+  appliedLessonId?: string;
   completed: boolean;
   checkedAcceptanceIndices: number[];
   checkedRubricIndices: number[];
@@ -118,6 +119,10 @@ export interface ExperimentPrediction {
 }
 
 export interface LessonNotes {
+  confidence?: "low" | "medium" | "high";
+  practiceFocus?: "reinforce" | "stretch";
+  dismissedTips?: string[];
+  failureStreak?: number;
   step?: string;
   reflection?: string;
   prediction?: ExperimentPrediction;
@@ -350,6 +355,7 @@ function normalizeProjectWorkspaces(
             : undefined;
 
         milestoneResults[milestoneId] = {
+          appliedLessonId: typeof m.appliedLessonId === "string" ? m.appliedLessonId : undefined,
           completed: m.completed === true,
           checkedAcceptanceIndices: numberIndexList(m.checkedAcceptanceIndices),
           checkedRubricIndices: numberIndexList(m.checkedRubricIndices),
@@ -414,8 +420,15 @@ function validPrediction(value: ExperimentPrediction | undefined): value is Expe
     validSnapshot(value.baseline) && Object.hasOwn(value.baseline.readouts, value.metric));
 }
 
-function normalizeLessonNotes(notes: PersistedCourseState["lessonNotes"] = {}) {
+function normalizeLessonNotes(notes: PersistedCourseState["lessonNotes"] = {}): PersistedCourseState["lessonNotes"] {
   return Object.fromEntries(Object.entries(notes ?? {}).map(([key, entry]) => [key, {
+    confidence: entry?.confidence === "low" || entry?.confidence === "medium" || entry?.confidence === "high"
+      ? entry.confidence : undefined,
+    practiceFocus: entry?.practiceFocus === "reinforce" || entry?.practiceFocus === "stretch"
+      ? entry.practiceFocus : undefined,
+    dismissedTips: entry?.dismissedTips ? stringList(entry.dismissedTips) : undefined,
+    failureStreak: Number.isSafeInteger(entry?.failureStreak) && (entry?.failureStreak ?? 0) > 0
+      ? entry.failureStreak : undefined,
     step: typeof entry?.step === "string" ? entry.step : undefined,
     reflection: typeof entry?.reflection === "string" ? entry.reflection : undefined,
     prediction: validPrediction(entry?.prediction) ? entry.prediction : undefined,
