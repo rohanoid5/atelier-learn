@@ -275,7 +275,7 @@ function SprintPlayerPage({
   }
 
   return (
-    <CourseRuntimeProvider manifest={lookup.manifest}>
+    <CourseRuntimeProvider key={lookup.manifest.request.slug} manifest={lookup.manifest}>
       <CoursePlayerShell navigate={navigate} />
     </CourseRuntimeProvider>
   );

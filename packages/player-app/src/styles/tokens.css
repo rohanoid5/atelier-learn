@@ -19,6 +19,12 @@
   --font-ui: "Instrument Sans", "Inter", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
 
+  /* Compatibility for generated widgets: unresolved SVG fills default to black. */
+  --surface-card: var(--surface-elevated);
+  --surface-raised: var(--surface-elevated);
+  --border-subtle: var(--border-hairline);
+  --font-sans: var(--font-ui);
+
   /* Warm Archival Atelier — Light Mode */
   --surface-canvas: #FAF8F5;
   --surface-elevated: #F3EFEA;

@@ -7,6 +7,7 @@ import {
 import { useCourseRuntime } from "../../runtime/CourseRuntimeContext";
 import { evaluateExerciseAssertions } from "./sandboxRunner";
 import { OfflinePython } from "./OfflinePython";
+import { PracticeCoach } from "./MentorCoaching";
 
 type ExerciseSetBlockData = Extract<
   CourseManifest["nodes"][number]["blocks"][number],
@@ -97,6 +98,7 @@ export function ExerciseSetBlock({
         onRequestVariation={handleRequestVariation}
         onEditorFocus={() => signalActivity("fault-sandbox")}
       />
+      <PracticeCoach nodeId={nodeId} blockKey={blockKey} exercises={block.exercises} set={state} />
     </div>
   );
 }

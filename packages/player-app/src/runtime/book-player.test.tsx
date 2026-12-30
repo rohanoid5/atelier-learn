@@ -138,6 +138,72 @@ describe("Interactive Book player", () => {
     }
   });
 
+  it("offers local coaching, a review change and chapter personalization only on request", async () => {
+    initializeFlags("dev", EMPTY_FLAG_STATE);
+    const key = "ch-01-lexical-search::inverted-index";
+    await openBook(`?node=${key}`);
+    fireEvent.click(await screen.findByRole("button", { name: /Every document, but faster/ }));
+    expect(loadCourseStateSync(SLUG).learnerProfile.misconceptions).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Add to watchlist" }));
+    expect(loadCourseStateSync(SLUG).learnerProfile.misconceptions).toEqual(["Every document, but faster"]);
+    fireEvent.click(screen.getByRole("button", { name: /Only documents in the two/ }));
+    const scheduled = loadCourseStateSync(SLUG).spacedReviews[key]!;
+    expect(screen.queryByTestId("mentor-sidebar")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("mentor-toggle-btn"));
+    fireEvent.click(screen.getByText("Learning signals & suggestions"));
+    fireEvent.change(screen.getByLabelText("Confidence"), { target: { value: "low" } });
+    expect(screen.getByText(/despite low confidence/)).toBeVisible();
+    expect(loadCourseStateSync(SLUG).spacedReviews[key]).toEqual(scheduled);
+    fireEvent.click(screen.getByRole("button", { name: "Move review to tomorrow" }));
+    const earlier = loadCourseStateSync(SLUG).spacedReviews[key]!;
+    expect(Date.parse(earlier.nextReviewAt!)).toBeLessThan(Date.parse(scheduled.nextReviewAt!));
+    expect(earlier.history).toEqual([]);
+    expect(earlier.stage).toBe(scheduled.stage);
+    fireEvent.change(screen.getByLabelText("Practice in future chapters"), { target: { value: "reinforce" } });
+    expect(compiled).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Close Mentor sidebar" }));
+    fireEvent.click(screen.getByRole("button", { name: /Next · 1.2/ }));
+    await heading("BM25 Scoring");
+    const run = screen.getByRole("button", { name: "Run Assertions" });
+    fireEvent.click(run);
+    expect(screen.queryByText(/Try a smaller case/)).not.toBeInTheDocument();
+    fireEvent.click(run);
+    expect(screen.getByText(/Try a smaller case/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Show next hint" }));
+    expect(screen.getByText("Which parameter controls length normalization?")).toBeVisible();
+    fireEvent.change(screen.getByLabelText(/Long documents always win code editor/), {
+      target: { value: '{"b":0.75}' },
+    });
+    fireEvent.click(run);
+    expect(screen.getByText(/Chapter complete/)).toBeVisible();
+    expect(screen.queryByText(/Try a smaller case/)).not.toBeInTheDocument();
+    expect(compiled).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Compile in background" }));
+    expect(compiled[0]?.learnerContext.priorChapters[0]?.practiceFocus).toEqual([
+      { lesson: "The Inverted Index", focus: "reinforce" },
+    ]);
+    expect(JSON.stringify(compiled[0])).not.toContain("confidence");
+    await waitFor(() => expect(screen.queryByTestId("next-chapter-offer")).not.toBeInTheDocument());
+  });
+
+  it("links a milestone to a lesson without awarding mastery and lets the learner unlink it", async () => {
+    initializeFlags("dev", EMPTY_FLAG_STATE);
+    await openBook("?project=proj-01-eval-harness");
+    await heading("Retrieval Eval Harness");
+    const select = screen.getByLabelText(/Which lesson did you apply/);
+    const lesson = "ch-01-lexical-search::inverted-index";
+    fireEvent.change(select, { target: { value: lesson } });
+    const links = () => Object.values(loadCourseStateSync(SLUG).projectWorkspaces["proj-01-eval-harness"]!.milestoneResults);
+    expect(links()[0]?.appliedLessonId).toBe(lesson);
+    expect(loadCourseStateSync(SLUG).mastery[lesson]).toBeUndefined();
+    const backup = await buildProgressBackupBundle([SLUG]);
+    expect(backup.courses[SLUG]?.projectWorkspaces["proj-01-eval-harness"]?.milestoneResults).toEqual(
+      expect.objectContaining({ [bookFixture.projects[0]!.milestones[0]!.id]: expect.objectContaining({ appliedLessonId: lesson }) }),
+    );
+    fireEvent.change(select, { target: { value: "" } });
+    expect(links()[0]?.appliedLessonId).toBeUndefined();
+  });
+
   it("pages one lesson at a time through lessons, projects, and planned chapters", async () => {
     await openBook();
     await heading("The Inverted Index");

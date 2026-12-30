@@ -13,6 +13,7 @@ import {
   type WorkspaceInspection,
 } from "../../platform/projectWorkspace";
 import { useCourseRuntime } from "../../runtime/CourseRuntimeContext";
+import { useFlag } from "../../flags";
 import {
   createEmptyMilestoneProgress,
   type AllowlistedTestRunner,
@@ -132,7 +133,8 @@ export function ProjectBriefPane({
   onSelectProject,
   onOpenProjectsHub,
 }: ProjectBriefPaneProps) {
-  const { getProjectWorkspace, updateProjectWorkspace } = useCourseRuntime();
+  const { manifest, getProjectWorkspace, updateProjectWorkspace } = useCourseRuntime();
+  const coaching = useFlag("adaptive-mentor") === "on";
   const workspace = getProjectWorkspace(project.id);
   const activeMilestone = resolveActiveMilestone(project, workspace);
   const activeIndex = project.milestones.findIndex(
@@ -407,6 +409,19 @@ export function ProjectBriefPane({
           </div>
         ) : null}
 
+        {coaching && (
+          <label className="al-coaching">
+            Which lesson did you apply in this milestone?
+            <select value={milestoneProg.appliedLessonId ?? ""} onChange={(event) => {
+              const appliedLessonId = event.target.value || undefined;
+              updateMilestone((prev) => ({ ...prev, appliedLessonId }));
+            }}>
+              <option value="">Not recorded</option>
+              {manifest.nodes.map((node) => <option key={node.id} value={node.id}>{node.title}</option>)}
+            </select>
+            <small>For your learning history only. This does not award mastery.</small>
+          </label>
+        )}
         <div className="al-project__checklist-block">
           <label
             htmlFor={`milestone-notes-${project.id}-${activeMilestone.id}`}

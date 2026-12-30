@@ -9,6 +9,7 @@ import type {
   NodeMasteryStatus,
   PersistedCourseState,
 } from "./persistence";
+import { getFlag } from "../flags";
 
 const KEY_SEPARATOR = "::";
 
@@ -165,6 +166,7 @@ export interface LearnerContext {
     title: string;
     masteryPercent: number;
     weakSpots: Array<{ lesson: string; reason: string }>;
+    practiceFocus?: Array<{ lesson: string; focus: "reinforce" | "stretch" }>;
   }>;
 }
 
@@ -176,13 +178,19 @@ export function buildLearnerContext(
 ): LearnerContext {
   const index = book.chapters.findIndex((c) => c.id === chapterId);
   const mastered = new Set(state.learnerProfile.masteredConcepts);
+  const adaptive = getFlag("adaptive-mentor") === "on";
 
   const priorChapters = book.chapters.slice(0, Math.max(0, index)).map((chapter) => {
     const progress = chapterProgress(chapter, state.mastery);
     const weakSpots: Array<{ lesson: string; reason: string }> = [];
+    const practiceFocus: Array<{ lesson: string; focus: "reinforce" | "stretch" }> = [];
     for (const lesson of chapter.lessonOutlines) {
       const key = lessonKey(chapter.id, lesson.id);
       const done = isMastered(state.mastery[key]);
+      const focus = state.lessonNotes[key]?.practiceFocus;
+      if (adaptive && focus) {
+        practiceFocus.push({ lesson: lesson.title, focus });
+      }
       const reason = weakSpotReason(key, state) ?? (done ? null : "Not mastered yet");
       if (reason) weakSpots.push({ lesson: lesson.title, reason });
       else mastered.add(lesson.title);
@@ -192,6 +200,7 @@ export function buildLearnerContext(
       title: chapter.title,
       masteryPercent: progress.percent,
       weakSpots,
+      ...(practiceFocus.length ? { practiceFocus } : {}),
     };
   });
 

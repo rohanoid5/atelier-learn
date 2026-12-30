@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { EMPTY_FLAG_STATE, initializeFlags } from "../flags";
+import { lessonSignals } from "./coaching";
+import { completeNodeReview, scheduleNodeReview } from "./spacedReview";
 import type { BookBlueprint } from "@atelier/schema";
 import bookFixture from "../../../schema/fixtures/retrieval-foundations/book.json";
 import { buildLearnerContext, chapterToPrecompile } from "./bookRuntime";
@@ -17,6 +20,43 @@ function stateWith(patch: Partial<PersistedCourseState>): PersistedCourseState {
 }
 
 describe("book runtime", () => {
+  it("suggests reinforcement after repeated hint use, then a harder exercise after verified retention", () => {
+    const node = { id: INDEX, blocks: [] };
+    const state = stateWith({
+      mastery: { [INDEX]: "mastered" },
+      sandboxDrafts: {
+        [`${INDEX}::1`]: { runCount: 1, revealedHints: 2, code: "{}", results: null },
+      },
+    });
+    expect(lessonSignals(node, state).recommendation).toBe("reinforce");
+    const review = scheduleNodeReview(INDEX, "2026-12-01T00:00:00Z");
+    state.spacedReviews[INDEX] = completeNodeReview(review, "pass", "2026-12-04T00:00:00Z", true);
+    expect(lessonSignals(node, state)).toMatchObject({ recommendation: "stretch", retained: 1 });
+    state.lessonNotes[INDEX] = { confidence: "low" };
+    expect(lessonSignals(node, state).recommendation).toBe("reinforce");
+  });
+
+  it("shares only approved practice focus from prior chapters, not local coaching data", () => {
+    const state = stateWith({
+      lessonNotes: {
+        [INDEX]: { confidence: "low", reflection: "private", dismissedTips: ["sources"] },
+        [BM25]: { practiceFocus: "stretch", confidence: "high" },
+        "ch-02-dense-retrieval::ann-indexes": { practiceFocus: "reinforce" },
+      },
+    });
+    const context = () => buildLearnerContext(book, "ch-02-dense-retrieval", state);
+    expect(context().priorChapters[0]?.practiceFocus).toBeUndefined();
+    initializeFlags("dev", EMPTY_FLAG_STATE);
+    try {
+      expect(context().priorChapters[0]?.practiceFocus).toEqual([
+        { lesson: "BM25 Scoring", focus: "stretch" },
+      ]);
+      expect(JSON.stringify(context())).not.toMatch(/confidence|private|dismissedTips/);
+    } finally {
+      initializeFlags("stable", EMPTY_FLAG_STATE);
+    }
+  });
+
   it("reports weak spots and mastered concepts from earlier chapters only", () => {
     const state = stateWith({
       mastery: { [INDEX]: "mastered", [BM25]: "mastered", "ch-02-dense-retrieval::ann-indexes": "mastered" },

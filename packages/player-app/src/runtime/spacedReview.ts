@@ -237,6 +237,17 @@ export function sortCrossCourseReviews(
 
 const MS_PER_DAY = 86_400_000;
 
+export function canBringReviewForward(item: SpacedReviewItem | undefined, now = Date.now()) {
+  return Boolean(item && item.stage < 3 && item.nextReviewAt &&
+    Date.parse(item.nextReviewAt) > now + MS_PER_DAY);
+}
+
+export function bringReviewForward(item: SpacedReviewItem, now = Date.now()): SpacedReviewItem {
+  return canBringReviewForward(item, now)
+    ? { ...item, nextReviewAt: new Date(now + MS_PER_DAY).toISOString() }
+    : item;
+}
+
 function addDaysIso(baseIso: string, days: number): string {
   const baseMs = Date.parse(baseIso);
   const safeBase = Number.isFinite(baseMs) ? baseMs : Date.now();

@@ -26,6 +26,7 @@ import {
 import { normalizeGitHubRepoInput } from "../pages/new/NewCoursePage";
 import { validateBonusExerciseBlock } from "../pages/course/nodeTutor";
 import {
+  bringReviewForward,
   completeNodeReview,
   extractRecallChallenge,
   isReviewDue,
@@ -374,6 +375,11 @@ describe("Multi-Studio Course Runtime Player (/course/:slug)", () => {
     expect(within(table).getByText("18")).toBeVisible();
     expect(within(table).getByText("24")).toBeVisible();
     expect(screen.getByText(/differed from your prediction/)).toBeVisible();
+    expect(screen.getByText(/Move Partitions one step back/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Restore starting values" }));
+    expect(screen.getByTestId("mock-widget-readout")).toHaveTextContent("partitions=6");
+    expect(screen.queryByText(/Test your prediction/)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole("slider", { name: "Partitions slider" }), { target: { value: "8" } });
     fireEvent.change(screen.getByLabelText("What explains the difference?"), {
       target: { value: "Three replicas for each new partition." },
     });
@@ -393,6 +399,23 @@ describe("Multi-Studio Course Runtime Player (/course/:slug)", () => {
     expect(screen.getByTestId("mock-widget-readout")).toHaveTextContent("partitions=8");
     fireEvent.click(screen.getByRole("button", { name: "Remove comparison" }));
     expect(screen.queryByText(/Comparison 1/)).not.toBeInTheDocument();
+  });
+
+  it("offers a return recap after three days and lets the learner dismiss or restore it", async () => {
+    initializeFlags("dev", EMPTY_FLAG_STATE);
+    saveSession("kafka-internals", {
+      nodeId: "partitions-log", savedAt: Date.now() - 4 * 86_400_000, offset: 0, design: "instrument",
+    });
+    window.history.replaceState(null, "", "/course/kafka-internals?studio=instrument");
+    render(<App />);
+    await screen.findByTestId("mock-widget-readout");
+    expect(await screen.findByText(/Welcome back · 4 days away/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /Dismiss Welcome back/ }));
+    expect(screen.queryByText(/Welcome back/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("mentor-toggle-btn"));
+    fireEvent.click(screen.getByTestId("mentor-memory-toggle"));
+    fireEvent.click(screen.getByRole("button", { name: "Restore dismissed tips" }));
+    expect(screen.getByText(/Welcome back · 4 days away/)).toBeVisible();
   });
 
   it("resumes the selected unfinished Sprint lesson, not the first unfinished lesson", async () => {
@@ -763,6 +786,18 @@ describe("Multi-Studio Course Runtime Player (/course/:slug)", () => {
     expect(completeNodeReview(review, "pass", due, true).history[0]?.verified).toBe(true);
     expect(completeNodeReview(review, "pass", early, true).history[0]?.verified).toBeUndefined();
     expect(completeNodeReview(review, "pass", due).history[0]?.verified).toBeUndefined();
+  });
+
+  it("never postpones imminent or overdue reviews and does not revive graduated reviews", () => {
+    const review = scheduleNodeReview("lesson", "2026-12-01T00:00:00Z");
+    const now = Date.parse("2026-12-02T00:00:00Z");
+    expect(bringReviewForward(review, now)).toEqual({
+      ...review, nextReviewAt: "2026-12-03T00:00:00.000Z",
+    });
+    expect(bringReviewForward(review, Date.parse("2026-12-03T12:00:00Z"))).toBe(review);
+    expect(bringReviewForward(review, Date.parse("2026-12-05T12:00:00Z"))).toBe(review);
+    const graduated = completeNodeReview({ ...review, stage: 2 }, "pass");
+    expect(bringReviewForward(graduated, now)).toBe(graduated);
   });
 
   it("keeps a legacy manual pass as completion rather than verified mastery", async () => {
@@ -1202,6 +1237,10 @@ describe("Multi-Studio Course Runtime Player (/course/:slug)", () => {
     const editor = screen.getByLabelText("Code editor for RRF Warmup");
     fireEvent.click(screen.getByRole("button", { name: "Run Tests" }));
     expect(await screen.findByText("Practiced")).toBeInTheDocument();
+    expect(screen.queryByText(/Mentor · Try a smaller case/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Run Tests" }));
+    expect(await screen.findByText(/Mentor · Try a smaller case/)).toBeVisible();
+    expect(screen.queryByTestId("mentor-sidebar")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Mark complete" }));
     expect(screen.getByText("Completed manually")).toBeInTheDocument();
     expect(screen.getByText(/MASTERY 00\/01/)).toBeInTheDocument();
@@ -1213,6 +1252,8 @@ describe("Multi-Studio Course Runtime Player (/course/:slug)", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Run Tests" }));
     expect(await screen.findByText("1 / 1 SOLVED")).toBeInTheDocument();
+    expect(screen.queryByText(/Mentor · Try a smaller case/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Draft a practice request" })).toBeVisible();
 
     fireEvent.click(screen.getByRole("button", { name: /FP32 Flat/i }));
     expect(screen.getByText(/MASTERY 00\/01/)).toBeInTheDocument();
