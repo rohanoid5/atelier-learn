@@ -43,6 +43,8 @@ In browser dev, `?ff_my-feature=on` sets a value for one page load.
 
 A feature usually moves from dev to beta, then optionally Labs, then stable. After that, delete the flag and the old path. The app does not update itself or fetch settings, so changing a default always means shipping a new build.
 
+For the `0.2.0` desktop beta, `daily-sessions`, `evidence-mastery`, `offline-python`, `first-five-minutes`, `guided-workshops` and `adaptive-mentor` are on by default. They remain off in stable and standalone static exports. Onboarding and its tour stay on in beta, and `mcp-sources` stays at `tested`.
+
 ## What flags must not do
 
 - Do not put database migrations behind a flag. Keep migrations additive.
